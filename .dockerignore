@@ -1,0 +1,16 @@
+.git
+.venv
+data/raw
+data/processed
+data/cache
+data/page_images
+models
+results/runs.duckdb-wal
+__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+htmlcov
+.env
+docs/img

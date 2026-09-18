@@ -1,0 +1,2 @@
+run: {name: chart_vlm_table_summary}
+ingest: {chart_handling: vlm_table_summary}

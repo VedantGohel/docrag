@@ -1,0 +1,42 @@
+# Data (regenerable; only the eval goldset and manifests are committed)
+data/raw/*
+!data/raw/.gitkeep
+!data/raw/manifest.json
+data/processed/*
+!data/processed/.gitkeep
+data/cache/*
+!data/cache/.gitkeep
+data/page_images/*
+!data/page_images/.gitkeep
+data/eval/review_progress.json
+data/eval/crops/
+models/
+results/runs.duckdb-wal
+results/*.duckdb.wal
+results/tmp/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+build/
+dist/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

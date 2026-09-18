@@ -1,0 +1,2 @@
+run: {name: retrieval_dense}
+retrieval: {mode: dense}

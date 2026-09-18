@@ -1,0 +1,2 @@
+run: {name: pipeline_B}
+pipeline: B

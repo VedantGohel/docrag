@@ -1,0 +1,2 @@
+run: {name: embedder_bge_small}
+embedder: {name: bge-small}

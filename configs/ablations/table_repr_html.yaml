@@ -1,0 +1,2 @@
+run: {name: table_repr_html}
+ingest: {table_repr: html}

@@ -1,0 +1,2 @@
+run: {name: chart_caption}
+ingest: {chart_handling: caption}

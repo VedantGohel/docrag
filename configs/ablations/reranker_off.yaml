@@ -1,0 +1,2 @@
+run: {name: reranker_off}
+retrieval: {rerank: false}

@@ -1,0 +1,545 @@
+"""Configuration for DocRAG.
+
+Two layers:
+
+* :class:`Settings` - environment-driven runtime settings (API keys, paths, spend ceiling),
+  loaded with pydantic-settings from ``.env`` / the process environment.
+* :class:`PipelineConfig` - the full experimental pipeline definition loaded from
+  ``configs/base.yaml`` with optional overlay files (``configs/ablations/*.yaml``).
+
+Every pipeline component is selected through :class:`PipelineConfig`; nothing in the source
+hardcodes a model name, chunk size, or top-k. Unknown keys fail loudly. A run is identified by
+:meth:`PipelineConfig.run_hash`, the SHA-256 of the canonical JSON of the *functional* config
+(``run.name`` / ``run.notes`` / ``run.arm_kind`` are excluded because they do not change results).
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from collections.abc import Mapping
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_BASE_CONFIG = REPO_ROOT / "configs" / "base.yaml"
+ABLATIONS_DIR = REPO_ROOT / "configs" / "ablations"
+
+# Fields that never influence results and are excluded from the run hash.
+NON_FUNCTIONAL_RUN_FIELDS = {"name", "notes", "arm_kind"}
+
+
+class StrictModel(BaseModel):
+    """Base for all config models: unknown keys are an error."""
+
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+
+
+# --------------------------------------------------------------------------------------
+# Runtime settings (environment)
+# --------------------------------------------------------------------------------------
+
+
+class Settings(BaseSettings):
+    """Runtime settings read from ``.env`` and the environment.
+
+    All keys are documented in ``.env.example``.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=str(REPO_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    anthropic_api_key: str | None = None
+    openai_api_key: str | None = None
+    openai_base_url: str = "https://api.openai.com/v1"
+    gemini_api_key: str | None = None
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    hf_token: str | None = None
+
+    docrag_spend_ceiling_usd: float = 25.0
+    docrag_edgar_user_agent: str = "DocRAG research project your.email@example.com"
+    docrag_edgar_max_rps: float = 8.0
+
+    qdrant_url: str | None = None
+    qdrant_api_key: str | None = None
+
+    docrag_data_dir: Path = Path("data")
+    docrag_results_dir: Path = Path("results")
+    docrag_models_dir: Path = Path("models")
+    docrag_cache_dir: Path = Path("data/cache")
+
+    docrag_device: str = "auto"
+    docrag_log_level: str = "INFO"
+    docrag_log_json: bool = False
+    docrag_api_concurrency: int = 4
+
+    @field_validator(
+        "qdrant_url",
+        "qdrant_api_key",
+        "anthropic_api_key",
+        "openai_api_key",
+        "gemini_api_key",
+        "hf_token",
+        mode="before",
+    )
+    @classmethod
+    def _empty_to_none(cls, v: Any) -> Any:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
+    def _abs(self, p: Path) -> Path:
+        return p if p.is_absolute() else (REPO_ROOT / p)
+
+    @property
+    def data_dir(self) -> Path:
+        return self._abs(self.docrag_data_dir)
+
+    @property
+    def results_dir(self) -> Path:
+        return self._abs(self.docrag_results_dir)
+
+    @property
+    def models_dir(self) -> Path:
+        return self._abs(self.docrag_models_dir)
+
+    @property
+    def cache_dir(self) -> Path:
+        return self._abs(self.docrag_cache_dir)
+
+    @property
+    def raw_dir(self) -> Path:
+        return self.data_dir / "raw"
+
+    @property
+    def processed_dir(self) -> Path:
+        return self.data_dir / "processed"
+
+    @property
+    def page_images_dir(self) -> Path:
+        return self.data_dir / "page_images"
+
+    @property
+    def eval_dir(self) -> Path:
+        return self.data_dir / "eval"
+
+    @property
+    def runs_db(self) -> Path:
+        return self.results_dir / "runs.duckdb"
+
+    def api_key_for_env(self, env_name: str) -> str | None:
+        """Resolve an API key by its environment variable name (e.g. ``OPENAI_API_KEY``)."""
+        return getattr(self, env_name.lower(), None)
+
+    def base_url_for_env(self, env_name: str | None) -> str | None:
+        if not env_name:
+            return None
+        return getattr(self, env_name.lower(), None)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
+
+
+# --------------------------------------------------------------------------------------
+# Pipeline configuration (YAML)
+# --------------------------------------------------------------------------------------
+
+ParserName = Literal["docling", "pymupdf_text"]
+TableRepr = Literal["markdown", "html", "markdown_summary", "linearized"]
+ChartHandling = Literal["none", "caption", "vlm_table", "vlm_table_summary"]
+ChunkStrategy = Literal["fixed", "layout", "parent", "semantic"]
+RetrievalMode = Literal["dense", "sparse", "hybrid"]
+QueryTransform = Literal["none", "rewrite", "hyde", "multi_query"]
+PipelineName = Literal["A", "B", "C"]
+ProviderName = Literal["anthropic", "openai_compatible", "stub"]
+ThinkingMode = Literal["none", "adaptive", "budget"]
+EffortLevel = Literal["low", "medium", "high", "xhigh", "max"]
+
+
+class RunConfig(StrictModel):
+    name: str = "base"
+    seed: int = 42
+    notes: str = ""
+    arm_kind: Literal["ablation", "baseline", "base"] = "ablation"
+
+
+class CorpusConfig(StrictModel):
+    manifest: str = "data/raw/manifest.json"
+    limit: int | None = None
+    max_pages_per_doc: int | None = None
+
+
+class IngestConfig(StrictModel):
+    parser: ParserName = "docling"
+    dpi: int = Field(200, ge=72, le=400)
+    table_repr: TableRepr = "markdown_summary"
+    chart_handling: ChartHandling = "vlm_table"
+    chart_vlm: str = "chart_vlm"
+    table_summarizer: str = "table_llm"
+    prompt_version: str = "v1"
+    min_figure_area_px: int = 40000
+    docling_table_mode: Literal["fast", "accurate"] = "accurate"
+    min_table_rows_for_summary: int = 2
+
+
+class ChunkingConfig(StrictModel):
+    strategy: ChunkStrategy = "layout"
+    chunk_tokens: int = Field(512, ge=32)
+    overlap_tokens: int = Field(64, ge=0)
+    parent_tokens: int = Field(2048, ge=128)
+    semantic_threshold: float = Field(0.35, ge=0.0, le=1.0)
+    tokenizer: str = "cl100k_base"
+
+    @model_validator(mode="after")
+    def _overlap_lt_chunk(self) -> ChunkingConfig:
+        if self.overlap_tokens >= self.chunk_tokens:
+            raise ValueError("chunking.overlap_tokens must be smaller than chunk_tokens")
+        return self
+
+
+class EmbedderSelection(StrictModel):
+    name: str = "bge-m3"
+    batch_size: int = Field(8, ge=1)
+    max_length: int = Field(1024, ge=64)
+
+
+class RetrievalConfig(StrictModel):
+    mode: RetrievalMode = "hybrid"
+    top_k: int = Field(5, ge=1)
+    candidate_k: int = Field(40, ge=1)
+    rrf_k: int = Field(60, ge=1)
+    rerank: bool = True
+    reranker: str = "bge-reranker-v2-m3"
+    rerank_top_n: int = Field(20, ge=1)
+    query_transform: QueryTransform = "none"
+    multi_query_n: int = Field(3, ge=1)
+    transform_model: str = "transform_llm"
+
+
+class VisionConfig(StrictModel):
+    embedder: str = "colsmol-256m"
+    top_k_pages: int = Field(3, ge=1)
+    batch_size: int = Field(2, ge=1)
+    max_docs: int | None = None
+    image_max_side: int = Field(1024, ge=256)
+
+
+class GenerationConfig(StrictModel):
+    model: str = "answerer"
+    max_context_tokens: int = Field(6000, ge=256)
+    include_page_crops: bool = True
+    max_crops: int = Field(3, ge=0)
+    prompt_version: str = "v1"
+    temperature: float = Field(0.0, ge=0.0, le=2.0)
+    max_output_tokens: int = Field(1024, ge=16)
+
+
+class EvalConfig(StrictModel):
+    goldset: str = "data/eval/goldset.jsonl"
+    judge: str = "judge"
+    question_generator: str = "question_generator"
+    k_values: list[int] = Field(default_factory=lambda: [1, 3, 5, 10])
+    numeric_default_tolerance: float = Field(0.01, ge=0.0)
+
+
+class LLMModelConfig(StrictModel):
+    provider: ProviderName
+    model: str
+    family: str
+    api_key_env: str | None = None
+    base_url_env: str | None = None
+    input_price_per_m: float = Field(0.0, ge=0.0)
+    output_price_per_m: float = Field(0.0, ge=0.0)
+    max_tokens: int = Field(1024, ge=1)
+    thinking: ThinkingMode = "none"
+    effort: EffortLevel | None = None
+    thinking_budget: int | None = None
+    temperature_supported: bool = True
+    supports_images: bool = True
+
+
+class EmbedderModelConfig(StrictModel):
+    hf_id: str
+    dim: int = Field(..., ge=1)
+    normalize: bool = True
+    query_prefix: str = ""
+    doc_prefix: str = ""
+
+
+class RerankerModelConfig(StrictModel):
+    hf_id: str
+    max_length: int = Field(1024, ge=64)
+
+
+class VisionEmbedderModelConfig(StrictModel):
+    hf_id: str
+    backend: Literal["colpali", "stub"] = "colpali"
+    dim: int = Field(128, ge=1)
+
+
+class ModelsConfig(StrictModel):
+    """Registry of every model the pipeline may use.
+
+    ``embedders`` / ``rerankers`` / ``vision_embedders`` are fixed sub-registries; every other
+    key is an LLM entry (validated as :class:`LLMModelConfig`).
+    """
+
+    model_config = ConfigDict(extra="allow", validate_assignment=True)
+
+    embedders: dict[str, EmbedderModelConfig]
+    rerankers: dict[str, RerankerModelConfig]
+    vision_embedders: dict[str, VisionEmbedderModelConfig]
+
+    @model_validator(mode="after")
+    def _validate_llm_entries(self) -> ModelsConfig:
+        extra = self.model_extra or {}
+        for key, val in list(extra.items()):
+            if not isinstance(val, LLMModelConfig):
+                try:
+                    extra[key] = LLMModelConfig.model_validate(val)
+                except Exception as e:
+                    raise ValueError(f"models.{key}: invalid LLM entry: {e}") from e
+        return self
+
+    def llm(self, key: str) -> LLMModelConfig:
+        extra = self.model_extra or {}
+        if key not in extra:
+            raise KeyError(f"models.{key} is not defined in the config (known: {sorted(extra)})")
+        val = extra[key]
+        return val if isinstance(val, LLMModelConfig) else LLMModelConfig.model_validate(val)
+
+    def llm_keys(self) -> list[str]:
+        return sorted(self.model_extra or {})
+
+
+class PipelineConfig(StrictModel):
+    run: RunConfig = Field(default_factory=RunConfig)
+    corpus: CorpusConfig = Field(default_factory=CorpusConfig)
+    ingest: IngestConfig = Field(default_factory=IngestConfig)
+    chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
+    embedder: EmbedderSelection = Field(default_factory=EmbedderSelection)
+    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
+    pipeline: PipelineName = "A"
+    vision: VisionConfig = Field(default_factory=VisionConfig)
+    generation: GenerationConfig = Field(default_factory=GenerationConfig)
+    eval: EvalConfig = Field(default_factory=EvalConfig)
+    models: ModelsConfig
+
+    # -- cross references -------------------------------------------------------------
+    @model_validator(mode="after")
+    def _check_references(self) -> PipelineConfig:
+        if self.embedder.name not in self.models.embedders:
+            raise ValueError(f"embedder.name={self.embedder.name!r} not in models.embedders")
+        if self.retrieval.rerank and self.retrieval.reranker not in self.models.rerankers:
+            raise ValueError(
+                f"retrieval.reranker={self.retrieval.reranker!r} not in models.rerankers"
+            )
+        if self.vision.embedder not in self.models.vision_embedders:
+            raise ValueError(
+                f"vision.embedder={self.vision.embedder!r} not in models.vision_embedders"
+            )
+        for ref in (
+            self.generation.model,
+            self.eval.judge,
+            self.eval.question_generator,
+            self.ingest.chart_vlm,
+            self.ingest.table_summarizer,
+            self.retrieval.transform_model,
+        ):
+            try:
+                self.models.llm(ref)
+            except KeyError as e:
+                raise ValueError(str(e)) from e
+        if self.retrieval.top_k > self.retrieval.candidate_k:
+            raise ValueError("retrieval.top_k cannot exceed retrieval.candidate_k")
+        return self
+
+    # -- convenience accessors ---------------------------------------------------------
+    @property
+    def embedder_model(self) -> EmbedderModelConfig:
+        return self.models.embedders[self.embedder.name]
+
+    @property
+    def reranker_model(self) -> RerankerModelConfig:
+        return self.models.rerankers[self.retrieval.reranker]
+
+    @property
+    def vision_embedder_model(self) -> VisionEmbedderModelConfig:
+        return self.models.vision_embedders[self.vision.embedder]
+
+    @property
+    def answerer_model(self) -> LLMModelConfig:
+        return self.models.llm(self.generation.model)
+
+    def assert_generator_differs_from_answerer(self) -> None:
+        """The eval-question generator must be a different model family from the answerer.
+
+        A circular eval (same family proposes and answers) invalidates the whole study.
+        """
+        gen = self.models.llm(self.eval.question_generator)
+        ans = self.models.llm(self.generation.model)
+        if gen.family == ans.family or gen.model == ans.model:
+            raise ValueError(
+                "Circular eval: question_generator family "
+                f"{gen.family!r}/{gen.model!r} must differ from answerer "
+                f"{ans.family!r}/{ans.model!r}"
+            )
+
+    # -- hashing -----------------------------------------------------------------------
+    def functional_dict(self) -> dict[str, Any]:
+        d = self.model_dump(mode="json")
+        d["run"] = {k: v for k, v in d["run"].items() if k not in NON_FUNCTIONAL_RUN_FIELDS}
+        return d
+
+    def canonical_json(self) -> str:
+        return json.dumps(self.functional_dict(), sort_keys=True, separators=(",", ":"))
+
+    def run_hash(self) -> str:
+        return hashlib.sha256(self.canonical_json().encode("utf-8")).hexdigest()[:16]
+
+    def parse_signature(self) -> str:
+        """Hash of the factors that determine *parsing* output (independent of chunking)."""
+        d = self.functional_dict()
+        ingest = {
+            k: v for k, v in d["ingest"].items() if k not in ("table_repr", "chart_handling")
+        }
+        ingest["chart_vlm_model"] = d["models"][self.ingest.chart_vlm]["model"]
+        ingest["table_summarizer_model"] = d["models"][self.ingest.table_summarizer]["model"]
+        keep = {"corpus": d["corpus"], "ingest": ingest}
+        return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
+
+    def index_signature(self) -> str:
+        """Hash of the factors that determine the *text index* (arms can share indexes)."""
+        d = self.functional_dict()
+        keep = {
+            "corpus": d["corpus"],
+            "ingest": d["ingest"],
+            "chunking": d["chunking"],
+            "embedder": d["embedder"],
+            "embedder_model": d["models"]["embedders"][self.embedder.name],
+        }
+        return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
+
+    def vision_index_signature(self) -> str:
+        d = self.functional_dict()
+        keep = {
+            "corpus": d["corpus"],
+            "dpi": d["ingest"]["dpi"],
+            "vision": {k: v for k, v in d["vision"].items() if k in ("embedder", "max_docs")},
+            "vision_model": d["models"]["vision_embedders"][self.vision.embedder],
+        }
+        return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
+
+
+# --------------------------------------------------------------------------------------
+# Loading / overlaying
+# --------------------------------------------------------------------------------------
+
+
+def deep_merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
+    """Recursively merge ``override`` into ``base`` (dicts merge, everything else replaces)."""
+    out: dict[str, Any] = copy.deepcopy(dict(base))
+    for k, v in override.items():
+        if isinstance(v, Mapping) and isinstance(out.get(k), Mapping):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def load_yaml(path: str | Path) -> dict[str, Any]:
+    with open(path, encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: top level must be a mapping")
+    return data
+
+
+def expand_dotted(flat: Mapping[str, Any]) -> dict[str, Any]:
+    """``{"retrieval.top_k": 3}`` -> ``{"retrieval": {"top_k": 3}}``."""
+    out: dict[str, Any] = {}
+    for key, val in flat.items():
+        parts = key.split(".")
+        cur = out
+        for p in parts[:-1]:
+            cur = cur.setdefault(p, {})
+        cur[parts[-1]] = val
+    return out
+
+
+def load_config(
+    base: str | Path = DEFAULT_BASE_CONFIG,
+    overrides: list[str | Path] | None = None,
+    inline: Mapping[str, Any] | None = None,
+) -> PipelineConfig:
+    """Load ``base`` then overlay each override file, then ``inline`` (dotted keys allowed)."""
+    data = load_yaml(base)
+    for ov in overrides or []:
+        data = deep_merge(data, load_yaml(ov))
+    if inline:
+        data = deep_merge(data, expand_dotted(inline))
+    return PipelineConfig.model_validate(data)
+
+
+def flatten(d: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in d.items():
+        key = f"{prefix}.{k}" if prefix else k
+        if isinstance(v, Mapping):
+            out.update(flatten(v, key))
+        else:
+            out[key] = v
+    return out
+
+
+def diff_factors(a: PipelineConfig, b: PipelineConfig) -> list[str]:
+    """Dotted paths of every functional field that differs between two configs."""
+    fa, fb = flatten(a.functional_dict()), flatten(b.functional_dict())
+    return sorted(k for k in set(fa) | set(fb) if fa.get(k) != fb.get(k))
+
+
+# Ablation factor groups: an arm may only change keys within ONE of these groups.
+FACTOR_GROUPS: dict[str, tuple[str, ...]] = {
+    "chunking": ("chunking.strategy",),
+    "table_repr": ("ingest.table_repr",),
+    "chart_handling": ("ingest.chart_handling",),
+    "embedder": ("embedder.name",),
+    "retrieval_mode": ("retrieval.mode",),
+    "reranker": ("retrieval.rerank",),
+    "query_transform": ("retrieval.query_transform",),
+    "pipeline": ("pipeline",),
+    "top_k": ("retrieval.top_k",),
+    "generator": ("generation.model",),
+}
+
+
+def ablation_factor(base: PipelineConfig, arm: PipelineConfig) -> str:
+    """Return the single factor group an arm varies, or raise if it varies more than one."""
+    changed = diff_factors(base, arm)
+    if not changed:
+        raise ValueError(f"arm {arm.run.name!r} does not differ from base")
+    groups = {g for g, keys in FACTOR_GROUPS.items() if any(c in keys for c in changed)}
+    unknown = [c for c in changed if not any(c in keys for keys in FACTOR_GROUPS.values())]
+    if unknown:
+        raise ValueError(f"arm {arm.run.name!r} changes non-factor keys: {unknown}")
+    if len(groups) != 1:
+        raise ValueError(
+            f"arm {arm.run.name!r} varies {len(groups)} factors {sorted(groups)}; must be exactly 1"
+        )
+    return groups.pop()
+
+
+def list_ablation_files(directory: str | Path = ABLATIONS_DIR) -> list[Path]:
+    return sorted(Path(directory).glob("*.yaml"))

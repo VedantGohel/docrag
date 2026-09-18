@@ -1,0 +1,7 @@
+# The intentionally-bad Phase 2 baseline. It is NOT a single-factor arm; it anchors every chart.
+# Marked with run.arm_kind=baseline so the runner exempts it from the one-factor check.
+run: {name: naive_baseline, arm_kind: baseline}
+ingest: {parser: pymupdf_text, table_repr: markdown, chart_handling: none}
+chunking: {strategy: fixed}
+retrieval: {mode: dense, top_k: 5, rerank: false, query_transform: none}
+pipeline: A

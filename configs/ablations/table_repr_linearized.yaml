@@ -1,0 +1,2 @@
+run: {name: table_repr_linearized}
+ingest: {table_repr: linearized}

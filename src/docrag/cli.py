@@ -1,0 +1,292 @@
+"""DocRAG command-line interface (``uv run docrag ...``).
+
+Heavy modules are imported inside each command so the CLI stays fast and works before
+optional runtime dependencies (models, API keys) are configured.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from docrag.config import (
+    ABLATIONS_DIR,
+    DEFAULT_BASE_CONFIG,
+    PipelineConfig,
+    ablation_factor,
+    diff_factors,
+    get_settings,
+    list_ablation_files,
+    load_config,
+)
+from docrag.utils.logging import configure_logging
+
+app = typer.Typer(
+    help="DocRAG: multimodal RAG over documents with tables and charts.", no_args_is_help=True
+)
+config_app = typer.Typer(help="Inspect resolved configs and run hashes.")
+app.add_typer(config_app, name="config")
+console = Console()
+
+ArmOpt = Annotated[
+    str | None,
+    typer.Option("--arm", "-a", help="Ablation arm name (file stem in configs/ablations/)."),
+]
+BaseOpt = Annotated[Path, typer.Option("--base", help="Base config YAML.")]
+LimitOpt = Annotated[int | None, typer.Option("--limit", "-n", help="Process at most N documents.")]
+SetOpt = Annotated[
+    list[str] | None,
+    typer.Option("--set", "-s", help="Inline override key=value (dotted keys, YAML values)."),
+]
+
+
+def _resolve(
+    arm: str | None, base: Path, sets: list[str] | None, limit: int | None = None
+) -> PipelineConfig:
+    import yaml
+
+    overrides: list[str | Path] = []
+    if arm:
+        p = Path(arm)
+        if not p.exists():
+            p = ABLATIONS_DIR / f"{arm}.yaml"
+        if not p.exists():
+            raise typer.BadParameter(f"arm {arm!r} not found (looked for {p})")
+        overrides.append(p)
+    inline: dict[str, object] = {}
+    for kv in sets or []:
+        if "=" not in kv:
+            raise typer.BadParameter(f"--set expects key=value, got {kv!r}")
+        k, v = kv.split("=", 1)
+        inline[k.strip()] = yaml.safe_load(v)
+    if limit is not None:
+        inline["corpus.limit"] = limit
+    return load_config(base, overrides, inline)
+
+
+@app.callback()
+def _main(
+    log_level: Annotated[str, typer.Option(help="Log level.")] = "INFO",
+    json_logs: Annotated[bool, typer.Option(help="Emit JSON lines instead of rich logs.")] = False,
+) -> None:
+    settings = get_settings()
+    configure_logging(log_level or settings.docrag_log_level, json_logs or settings.docrag_log_json)
+
+
+# ---------------------------------------------------------------------------------------
+# Phase 0
+# ---------------------------------------------------------------------------------------
+
+
+@app.command()
+def env(out: Annotated[Path | None, typer.Option(help="Where to write env.json")] = None) -> None:
+    """Detect the hardware/software profile and write results/env.json."""
+    from docrag.utils.env import write_env_json
+
+    path = write_env_json(out)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    t = Table(title=f"Environment profile: {data['profile']}")
+    t.add_column("item")
+    t.add_column("value")
+    t.add_row("python", data["python"])
+    t.add_row("cpu", f"{data['cpu']['model']} x{data['cpu']['logical_cores']}")
+    t.add_row("memory", json.dumps(data["memory"]))
+    gpu = data["gpu"]
+    t.add_row(
+        "gpu",
+        f"{gpu.get('name', 'none')} vram={gpu.get('vram_total_mb', 0)}MB "
+        f"torch_cuda={gpu.get('torch_cuda_available')}",
+    )
+    t.add_row("docker", json.dumps(data["docker"]))
+    t.add_row(
+        "disk free", f"{data['disk']['free_gb']} GB (enough={data['disk']['enough_for_plan']})"
+    )
+    console.print(t)
+    console.print(f"wrote {path}")
+
+
+@config_app.command("show")
+def config_show(
+    arm: ArmOpt = None, base: BaseOpt = DEFAULT_BASE_CONFIG, set_: SetOpt = None
+) -> None:
+    """Print the resolved config and its run hash."""
+    cfg = _resolve(arm, base, set_)
+    console.print_json(json.dumps(cfg.model_dump(mode="json")))
+    console.print(f"run_hash={cfg.run_hash()} index_signature={cfg.index_signature()}")
+
+
+@config_app.command("arms")
+def config_arms(base: BaseOpt = DEFAULT_BASE_CONFIG) -> None:
+    """List all ablation arms with the single factor each one varies (validates one-factor rule)."""
+    base_cfg = load_config(base)
+    t = Table(title="Ablation arms")
+    for col in ("arm", "factor", "changed keys", "run_hash"):
+        t.add_column(col)
+    bad = 0
+    for f in list_ablation_files():
+        cfg = load_config(base, [f])
+        if cfg.run.arm_kind == "baseline":
+            t.add_row(
+                cfg.run.name, "[baseline]", ", ".join(diff_factors(base_cfg, cfg)), cfg.run_hash()
+            )
+            continue
+        try:
+            factor = ablation_factor(base_cfg, cfg)
+            t.add_row(cfg.run.name, factor, ", ".join(diff_factors(base_cfg, cfg)), cfg.run_hash())
+        except ValueError as e:
+            bad += 1
+            t.add_row(cfg.run.name, "[red]INVALID[/red]", str(e), "")
+    console.print(t)
+    if bad:
+        raise typer.Exit(code=1)
+
+
+# ---------------------------------------------------------------------------------------
+# Phase 1+
+# ---------------------------------------------------------------------------------------
+
+
+@app.command()
+def acquire(
+    limit: LimitOpt = None,
+    plan: Annotated[Path, typer.Option(help="Corpus plan YAML")] = Path("configs/corpus.yaml"),
+    force: Annotated[bool, typer.Option(help="Re-download even if the PDF exists")] = False,
+) -> None:
+    """Download SEC 10-K filings from EDGAR and convert them to PDF."""
+    from docrag.ingest.acquire import acquire_corpus
+
+    acquire_corpus(plan_path=plan, limit=limit, force=force)
+
+
+@app.command()
+def ingest(
+    arm: ArmOpt = None,
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    limit: LimitOpt = None,
+    set_: SetOpt = None,
+) -> None:
+    """Parse the corpus (render, layout, tables, figures) into typed elements."""
+    from docrag.ingest.pipeline import ingest_corpus
+
+    cfg = _resolve(arm, base, set_, limit)
+    ingest_corpus(cfg)
+
+
+@app.command()
+def index(
+    arm: ArmOpt = None,
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    limit: LimitOpt = None,
+    set_: SetOpt = None,
+) -> None:
+    """Chunk, embed and store the parsed corpus for the given config."""
+    from docrag.index.store import build_index
+
+    cfg = _resolve(arm, base, set_, limit)
+    build_index(cfg)
+
+
+@app.command("eval-candidates")
+def eval_candidates(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    n: Annotated[int, typer.Option(help="Number of candidates to generate")] = 260,
+    limit: LimitOpt = None,
+    set_: SetOpt = None,
+) -> None:
+    """Generate candidate Q/A pairs with the (different-family) question generator."""
+    from docrag.eval.generate_candidates import generate_candidates
+
+    cfg = _resolve(None, base, set_, limit)
+    generate_candidates(cfg, n_candidates=n)
+
+
+@app.command("eval-review")
+def eval_review(
+    candidates: Annotated[Path, typer.Option()] = Path("data/eval/candidates.jsonl"),
+    goldset: Annotated[Path, typer.Option()] = Path("data/eval/goldset.jsonl"),
+    reviewer: Annotated[str, typer.Option(help="Your name/handle for verified_by")] = "human",
+) -> None:
+    """Human review of candidates (rich TUI)."""
+    from docrag.eval.review_cli import run_review
+
+    run_review(candidates, goldset, reviewer)
+
+
+@app.command()
+def run(
+    arm: ArmOpt = None,
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    limit: LimitOpt = None,
+    set_: SetOpt = None,
+    max_questions: Annotated[int | None, typer.Option(help="Evaluate at most N questions")] = None,
+    stub: Annotated[bool, typer.Option(help="Use the stub LLM (no API calls)")] = False,
+) -> None:
+    """Run one full evaluation for a config and write a row to results/runs.duckdb."""
+    from docrag.eval.runner import run_eval
+
+    cfg = _resolve(arm, base, set_, limit)
+    summary = run_eval(cfg, max_questions=max_questions, stub=stub)
+    console.print_json(json.dumps({"run_hash": summary.run_hash, "metrics": summary.metrics}))
+
+
+@app.command()
+def ablate(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    only: Annotated[list[str] | None, typer.Option(help="Run only these arms")] = None,
+    limit: LimitOpt = None,
+    max_questions: Annotated[int | None, typer.Option()] = None,
+    stub: Annotated[bool, typer.Option(help="Use the stub LLM (no API calls)")] = False,
+    dry_run: Annotated[bool, typer.Option(help="Only project cost and validate arms")] = False,
+) -> None:
+    """Run every ablation arm (one factor at a time) plus base and baseline."""
+    from docrag.eval.runner import run_ablations
+
+    run_ablations(
+        base, only=only, limit=limit, max_questions=max_questions, stub=stub, dry_run=dry_run
+    )
+
+
+@app.command()
+def report() -> None:
+    """Regenerate results/tables and results/figures from results/runs.duckdb."""
+    from docrag.eval.report import build_report
+
+    build_report()
+
+
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option()] = "0.0.0.0",
+    port: Annotated[int, typer.Option()] = 8000,
+    arm: ArmOpt = None,
+    reload: Annotated[bool, typer.Option()] = False,
+) -> None:
+    """Start the FastAPI service."""
+    import os
+
+    import uvicorn
+
+    if arm:
+        os.environ["DOCRAG_ARM"] = arm
+    uvicorn.run("docrag.api.main:app", host=host, port=port, reload=reload, log_config=None)
+
+
+@app.command()
+def spend() -> None:
+    """Show cumulative API spend versus the ceiling."""
+    from docrag.utils.cost import get_tracker
+
+    tr = get_tracker()
+    console.print(
+        f"spent=${tr.total_usd:.4f} of ceiling=${tr.ceiling_usd:.2f} "
+        f"({tr.total_calls} calls); remaining=${tr.remaining_usd:.2f}"
+    )
+
+
+if __name__ == "__main__":
+    app()

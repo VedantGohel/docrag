@@ -1,0 +1,17 @@
+# Corpus acquisition plan: SEC 10-K filings from EDGAR.
+# 20 large-cap companies x 3 fiscal years = 60 filings, balanced across 3 sectors.
+# Financials are deliberately excluded: their 10-Ks run 300+ pages, which is infeasible for
+# CPU-only layout parsing in the time budget (see PROGRESS.md D5).
+form_types: ["10-K"]
+fiscal_years: [2023, 2024, 2025]     # fiscal year = year of the filing's reportDate (period end)
+target_count: 60
+sectors:
+  technology: [AAPL, MSFT, NVDA, GOOGL, META, ADBE, CSCO, ORCL, INTC, AMD]
+  healthcare: [JNJ, PFE, MRK, ABBV, LLY, UNH, TMO, ABT, AMGN, GILD]
+  consumer:   [PG, KO, PEP, WMT, COST, NKE, MCD, HD, SBUX, TGT]
+pdf:
+  page_format: Letter
+  margin_in: 0.6
+  # Chromium print scale; <1 shrinks wide iXBRL tables so they fit the page width
+  scale: 0.9
+  timeout_s: 240

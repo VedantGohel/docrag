@@ -1,0 +1,2 @@
+run: {name: table_repr_markdown}
+ingest: {table_repr: markdown}

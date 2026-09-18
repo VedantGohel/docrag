@@ -1,0 +1,2 @@
+run: {name: chunking_fixed}
+chunking: {strategy: fixed}

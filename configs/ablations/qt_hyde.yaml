@@ -1,0 +1,2 @@
+run: {name: qt_hyde}
+retrieval: {query_transform: hyde}

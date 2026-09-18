@@ -1,0 +1,2 @@
+run: {name: embedder_e5_base}
+embedder: {name: e5-base}

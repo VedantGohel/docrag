@@ -1,0 +1,2 @@
+run: {name: chunking_parent}
+chunking: {strategy: parent}

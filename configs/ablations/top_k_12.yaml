@@ -1,0 +1,2 @@
+run: {name: top_k_12}
+retrieval: {top_k: 12}

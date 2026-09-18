@@ -1,0 +1,2 @@
+run: {name: qt_multi_query}
+retrieval: {query_transform: multi_query}

@@ -1,0 +1,113 @@
+"""API tests over the synthetic corpus with the stub pipeline (no keys, no model downloads)."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from docrag.eval.runner import ensure_indexes
+from docrag.ingest.pipeline import ingest_corpus
+from tests.test_integration import _cfg, corpus  # noqa: F401  (fixture re-export)
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def client(corpus: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]  # noqa: F811
+    manifest, gold = corpus
+    cfg = _cfg(manifest, gold)
+    ingest_corpus(cfg, stub=True)
+    ensure_indexes(cfg, stub=True)
+    import docrag.api.main as main
+
+    monkeypatch.setenv("DOCRAG_STUB", "1")
+    monkeypatch.setenv("DOCRAG_EAGER_LOAD", "false")
+    state = main.AppState()
+    state.cfg = cfg
+    from docrag.generate.answerer import Answerer
+    from docrag.retrieve.router import build_retriever
+
+    state.retriever = build_retriever(cfg, stub=True)
+    state.answerer = Answerer(cfg, state.retriever, stub=True)
+    state.stub = True
+    state.ready = True
+    monkeypatch.setattr(main, "state", state)
+    import docrag.api.routes as routes
+
+    monkeypatch.setattr(routes, "state", state)
+    with TestClient(main.app) as c:
+        yield c
+
+
+def test_health_and_config(client: TestClient) -> None:
+    h = client.get("/health").json()
+    assert h["status"] == "ok" and h["ready"] is True and h["qdrant"] is True
+    c = client.get("/config").json()
+    assert c["run_hash"] == h["run_hash"] and c["config"]["pipeline"] == "A"
+    assert "x-request-id" in client.get("/health").headers
+
+
+def test_query_json(client: TestClient) -> None:
+    r = client.post("/query", json={"question": "How many manufacturing plants does Bolt operate?"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["answer"] and d["context"] and d["run_hash"]
+    assert set(d["citations"]) <= {e["element_id"] for e in d["cited_elements"]} | set(
+        d["ungrounded_citations"]
+    )
+    assert d["ungrounded_citations"] == []
+    for e in d["cited_elements"]:
+        assert 0.0 <= e["bbox"]["l"] <= e["bbox"]["r"] <= 1.0
+    r2 = client.post("/query", json={"question": "hi"})
+    assert r2.status_code == 422
+
+
+def test_query_stream_sse(client: TestClient) -> None:
+    with client.stream(
+        "POST", "/query", json={"question": "Who is Bolt's auditor?", "stream": True}
+    ) as r:
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("text/event-stream")
+        body = "".join(r.iter_text())
+    events = [
+        line.split(":", 1)[1].strip() for line in body.splitlines() if line.startswith("event:")
+    ]
+    assert (
+        events[0] == "status"
+        and "retrieved" in events
+        and "answer" in events
+        and events[-1] == "done"
+    )
+    assert "answer_delta" in events
+    payloads = [
+        json.loads(line.split(":", 1)[1])
+        for line in body.splitlines()
+        if line.startswith("data:") and line.split(":", 1)[1].strip()
+    ]
+    final = next(p for p in payloads if "cited_elements" in p)
+    assert final["answer"]
+
+
+def test_page_png_and_elements(client: TestClient) -> None:
+    r = client.get("/docs/ACME_2024/page/1.png")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert client.get("/docs/NOPE_2024/page/1.png").status_code == 404
+    e = client.get("/elements/ACME_2024:p1:text0").json()
+    assert e["page"] == 1 and e["type"] == "text"
+    assert client.get("/elements/nope").status_code == 404
+
+
+def test_metrics_and_index_page(client: TestClient) -> None:
+    client.post("/query", json={"question": "What was the effective tax rate in 2024?"})
+    m = client.get("/metrics").json()
+    assert m["requests"] >= 1 and m["latency_p50_ms"] is not None
+    assert "spend_ceiling_usd" in m and m["cache"]["hits"] >= 0
+    html = client.get("/").text
+    assert "<title>DocRAG Demo</title>" in html and "/query" in html
+    docs = client.get("/documents").json()
+    assert {d["doc_id"] for d in docs} == {"ACME_2024", "BOLT_2024", "CORE_2024"}
+    assert os.environ.get("DOCRAG_STUB") == "1"

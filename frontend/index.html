@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocRAG Demo</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --surface: #ffffff; --ink: #14130f; --ink-2: #5a584f; --ink-3: #8b8980;
+    --line: #e3e1d9; --accent: #2a78d6; --accent-ink: #ffffff; --warn: #eb6834; --good: #1baf7a;
+    --hl: rgba(42,120,214,.18); --hl-stroke: #2a78d6; --hl-active: rgba(235,104,52,.22); --hl-active-stroke: #eb6834;
+    --radius: 12px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #171614; --surface: #1f1e1b; --ink: #f2f1ec; --ink-2: #c3c2b7; --ink-3: #8b8980; --line: #33322d;
+            --accent: #3987e5; --hl: rgba(57,135,229,.28); --hl-stroke: #3987e5; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; }
+  header { display: flex; align-items: baseline; gap: 14px; padding: 18px 24px 8px; }
+  header h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
+  header .sub { color: var(--ink-3); font-size: 13px; }
+  header .status { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
+  header .status b { color: var(--good); font-weight: 600; }
+  main { display: grid; grid-template-columns: minmax(360px, 5fr) minmax(360px, 6fr); gap: 18px; padding: 8px 24px 24px; height: calc(100% - 58px); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; }
+  .panel-h { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
+  .panel-b { padding: 16px; overflow: auto; flex: 1; min-height: 0; }
+  form { display: flex; gap: 8px; }
+  input[type=text] { flex: 1; font: inherit; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); }
+  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+  button { font: inherit; font-weight: 600; padding: 12px 18px; border-radius: 10px; border: none; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
+  button[disabled] { opacity: .5; cursor: wait; }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .examples button { background: transparent; color: var(--ink-2); border: 1px solid var(--line); padding: 6px 10px; font-weight: 500; font-size: 12.5px; }
+  .stage { font-family: var(--mono); font-size: 12px; color: var(--ink-3); margin: 14px 0 6px; min-height: 16px; }
+  .answer { font-size: 17px; line-height: 1.55; white-space: pre-wrap; min-height: 28px; }
+  .answer.refusal { color: var(--warn); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .chip { font-family: var(--mono); font-size: 12px; padding: 5px 9px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); background: transparent; cursor: pointer; }
+  .chip.active { background: var(--accent); color: var(--accent-ink); }
+  .chip.ungrounded { border-color: var(--warn); color: var(--warn); text-decoration: line-through; cursor: default; }
+  .meta { font-family: var(--mono); font-size: 12px; color: var(--ink-3); margin-top: 12px; }
+  details { margin-top: 16px; }
+  summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
+  .ctx { border-left: 3px solid var(--line); padding: 6px 10px; margin: 8px 0; font-size: 13px; color: var(--ink-2); }
+  .ctx b { color: var(--ink); font-family: var(--mono); font-size: 12px; }
+  .ctx.cited { border-left-color: var(--accent); }
+  .viewer { position: relative; display: inline-block; max-width: 100%; }
+  .viewer img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .viewer svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .viewer rect { fill: var(--hl); stroke: var(--hl-stroke); stroke-width: 3; rx: 4; }
+  .viewer rect.active { fill: var(--hl-active); stroke: var(--hl-active-stroke); }
+  .pages { display: flex; gap: 6px; align-items: center; margin-left: auto; }
+  .pages button { padding: 4px 9px; font-size: 12px; background: transparent; color: var(--ink-2); border: 1px solid var(--line); }
+  .pages button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .empty { color: var(--ink-3); font-size: 14px; }
+  .err { color: var(--warn); font-family: var(--mono); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>DocRAG</h1>
+  <span class="sub">ask a question about the 10-K corpus; every answer cites the exact page region it came from</span>
+  <span class="status" id="status">connecting…</span>
+</header>
+<main>
+  <section class="panel">
+    <div class="panel-h">Question</div>
+    <div class="panel-b">
+      <form id="form">
+        <input id="q" type="text" placeholder="e.g. What was Apple's total net sales in fiscal 2024?" autocomplete="off">
+        <button id="go" type="submit">Ask</button>
+      </form>
+      <div class="examples" id="examples"></div>
+      <div class="stage" id="stage"></div>
+      <div class="answer" id="answer"></div>
+      <div class="chips" id="chips"></div>
+      <div class="meta" id="meta"></div>
+      <div class="err" id="err"></div>
+      <details id="ctxwrap"><summary>Retrieved context</summary><div id="ctx"></div></details>
+    </div>
+  </section>
+  <section class="panel">
+    <div class="panel-h"><span id="pagetitle">Source page</span><div class="pages" id="pages"></div></div>
+    <div class="panel-b" id="viewerwrap"><div class="empty">Cited regions are drawn on the source page here.</div></div>
+  </section>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const EXAMPLES = [
+    "What was Apple's total net sales in fiscal 2024?",
+    "How many employees did Microsoft have at the end of fiscal 2025?",
+    "What was Merck's effective tax rate in 2023?",
+    "Which segment generated the most revenue for Alphabet in 2025?",
+  ];
+  let current = { elements: [], pagesByDoc: {}, active: null };
+
+  async function refreshStatus() {
+    try {
+      const h = await (await fetch('/health')).json();
+      $('status').innerHTML = h.ready ? `<b>ready</b> · run ${h.run_hash}${h.stub ? ' · stub' : ''}` : (h.error ? `error: ${h.error}` : 'loading models…');
+      if (!h.ready && !h.error) setTimeout(refreshStatus, 2500);
+    } catch (e) { $('status').textContent = 'offline'; setTimeout(refreshStatus, 4000); }
+  }
+  refreshStatus();
+
+  for (const ex of EXAMPLES) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = ex;
+    b.onclick = () => { $('q').value = ex; ask(ex); };
+    $('examples').appendChild(b);
+  }
+
+  $('form').addEventListener('submit', (e) => { e.preventDefault(); const q = $('q').value.trim(); if (q) ask(q); });
+
+  function reset() {
+    $('answer').textContent = ''; $('answer').classList.remove('refusal'); $('chips').innerHTML = '';
+    $('meta').textContent = ''; $('err').textContent = ''; $('ctx').innerHTML = ''; $('stage').textContent = '';
+    $('viewerwrap').innerHTML = '<div class="empty">Cited regions are drawn on the source page here.</div>';
+    $('pages').innerHTML = ''; $('pagetitle').textContent = 'Source page';
+    current = { elements: [], pagesByDoc: {}, active: null };
+  }
+
+  async function ask(question) {
+    reset(); $('go').disabled = true; $('stage').textContent = 'sending…';
+    try {
+      const res = await fetch('/query', { method: 'POST', headers: { 'content-type': 'application/json', 'accept': 'text/event-stream' }, body: JSON.stringify({ question, stream: true }) });
+      if (!res.ok) { throw new Error(`${res.status} ${await res.text()}`); }
+      await readSSE(res, onEvent);
+    } catch (e) { $('err').textContent = String(e); }
+    finally { $('go').disabled = false; }
+  }
+
+  async function readSSE(res, handler) {
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+    while (true) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const raw = buf.slice(0, idx); buf = buf.slice(idx + 2);
+        let ev = 'message', data = '';
+        for (const line of raw.split('\n')) {
+          if (line.startsWith('event:')) ev = line.slice(6).trim();
+          else if (line.startsWith('data:')) data += line.slice(5).trim();
+        }
+        if (data) handler(ev, JSON.parse(data));
+      }
+    }
+  }
+
+  function onEvent(ev, d) {
+    if (ev === 'status') $('stage').textContent = d.stage === 'retrieving' ? 'retrieving context…' : 'generating answer…';
+    else if (ev === 'retrieved') renderContext(d.context, []);
+    else if (ev === 'answer_delta') $('answer').textContent += d.text;
+    else if (ev === 'answer') finish(d);
+    else if (ev === 'done') $('stage').textContent = '';
+  }
+
+  function finish(d) {
+    $('answer').textContent = d.answer; if (d.is_refusal) $('answer').classList.add('refusal');
+    current.elements = d.cited_elements;
+    $('meta').textContent = `${d.latency_ms} ms · $${d.cost_usd.toFixed(4)} · ${d.citations.length} citation(s), ${d.ungrounded_citations.length} ungrounded · run ${d.run_hash}`;
+    const chips = $('chips'); chips.innerHTML = '';
+    for (const el of d.cited_elements) {
+      const c = document.createElement('span'); c.className = 'chip'; c.textContent = el.element_id; c.title = el.text_preview;
+      c.onclick = () => showElement(el); chips.appendChild(c);
+    }
+    for (const u of d.ungrounded_citations) { const c = document.createElement('span'); c.className = 'chip ungrounded'; c.textContent = u; c.title = 'cited but not in the retrieved context'; chips.appendChild(c); }
+    renderContext(null, d.citations);
+    if (d.cited_elements.length) showElement(d.cited_elements[0]);
+  }
+
+  function renderContext(ctx, citations) {
+    if (ctx) current.ctx = ctx;
+    const box = $('ctx'); box.innerHTML = '';
+    for (const c of (current.ctx || [])) {
+      const div = document.createElement('div'); div.className = 'ctx' + (c.element_ids.some(e => citations.includes(e)) ? ' cited' : '');
+      div.innerHTML = `<b>#${c.rank} ${c.doc_id} p${c.pages.join(',')} · ${c.kind} · ${c.score.toFixed(3)}</b><br>${escapeHtml(c.text_preview)}`;
+      box.appendChild(div);
+    }
+  }
+
+  function showElement(el) {
+    current.active = el.element_id;
+    document.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.textContent === el.element_id));
+    showPage(el.doc_id, el.page);
+  }
+
+  function showPage(docId, page) {
+    const els = current.elements.filter(e => e.doc_id === docId && e.page === page);
+    $('pagetitle').textContent = `${docId} · page ${page}`;
+    const pagesBox = $('pages'); pagesBox.innerHTML = '';
+    const uniq = [...new Map(current.elements.map(e => [`${e.doc_id}:${e.page}`, e])).values()];
+    for (const e of uniq) {
+      const b = document.createElement('button'); b.textContent = `${e.doc_id} p${e.page}`;
+      b.className = (e.doc_id === docId && e.page === page) ? 'active' : ''; b.onclick = () => showPage(e.doc_id, e.page); pagesBox.appendChild(b);
+    }
+    const wrap = $('viewerwrap'); wrap.innerHTML = '';
+    const v = document.createElement('div'); v.className = 'viewer';
+    const img = document.createElement('img'); img.src = `/docs/${encodeURIComponent(docId)}/page/${page}.png`; img.alt = `${docId} page ${page}`;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 1000 1000'); svg.setAttribute('preserveAspectRatio', 'none');
+    for (const e of els) {
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      const b = e.bbox; r.setAttribute('x', b.l * 1000); r.setAttribute('y', b.t * 1000); r.setAttribute('width', (b.r - b.l) * 1000); r.setAttribute('height', (b.b - b.t) * 1000);
+      if (e.element_id === current.active) r.classList.add('active');
+      r.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(r);
+    }
+    v.appendChild(img); v.appendChild(svg); wrap.appendChild(v);
+    const active = els.find(e => e.element_id === current.active);
+    if (active) img.onload = () => { const y = (active.bbox.t) * img.clientHeight; wrap.scrollTo({ top: Math.max(0, y - 80), behavior: 'smooth' }); };
+  }
+
+  function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+})();
+</script>
+</body>
+</html>

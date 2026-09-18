@@ -190,7 +190,8 @@ class IngestConfig(StrictModel):
     table_summarizer: str = "table_llm"
     prompt_version: str = "v1"
     min_figure_area_px: int = 40000
-    docling_table_mode: Literal["fast", "accurate"] = "accurate"
+    docling_table_mode: Literal["fast", "accurate"] = "fast"
+    layout_version: str = "v2"  # bump when layout.py parsing logic changes
     min_table_rows_for_summary: int = 2
 
 
@@ -409,6 +410,18 @@ class PipelineConfig(StrictModel):
 
     def run_hash(self) -> str:
         return hashlib.sha256(self.canonical_json().encode("utf-8")).hexdigest()[:16]
+
+    def layout_signature(self) -> str:
+        """Hash of the factors that determine the raw *layout parse* (no LLM enrichment)."""
+        d = self.functional_dict()
+        keep = {
+            "corpus": d["corpus"],
+            "parser": d["ingest"]["parser"],
+            "dpi": d["ingest"]["dpi"],
+            "docling_table_mode": d["ingest"]["docling_table_mode"],
+            "layout_version": d["ingest"]["layout_version"],
+        }
+        return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
 
     def parse_signature(self) -> str:
         """Hash of the factors that determine *parsing* output (independent of chunking)."""

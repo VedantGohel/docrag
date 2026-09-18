@@ -304,7 +304,7 @@ def build_index(
         if vs.exists() and vs.count() == meta.get("n_embedded", -1):
             log.info("index %s already built (%d chunks)", cfg.index_signature(), meta["n_chunks"])
             return meta
-    parsed_docs = parsed_docs if parsed_docs is not None else load_parsed_corpus(cfg)
+    parsed_docs = parsed_docs if parsed_docs is not None else load_parsed_corpus(cfg, stub=stub)
     embedder = get_embedder(cfg, stub=stub)
     tok = Tokenizer(cfg.chunking.tokenizer)
     t0 = time.time()

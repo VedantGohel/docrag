@@ -223,7 +223,7 @@ def test_ingest_index_retrieve(corpus: tuple[Path, Path]) -> None:
     report = ingest_corpus(cfg, stub=True)
     assert report["n_docs"] == 3 and report["n_pages"] == 6
     assert report["elements_by_type"] == {"text": 6}
-    parsed = load_parsed_corpus(cfg)
+    parsed = load_parsed_corpus(cfg, stub=True)
     meta = build_index(cfg, parsed, stub=True)
     assert meta["n_embedded"] >= meta["n_docs"] == 3
     index = load_index(cfg)

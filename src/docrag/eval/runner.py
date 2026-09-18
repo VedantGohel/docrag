@@ -207,7 +207,7 @@ def aggregate(
 def ensure_indexes(
     cfg: PipelineConfig, stub: bool = False
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    parsed = load_parsed_corpus(cfg)
+    parsed = load_parsed_corpus(cfg, stub=stub)
     meta = (
         build_index(cfg, parsed, stub=stub)
         if cfg.pipeline in ("A", "C")
@@ -249,7 +249,7 @@ def run_eval(
     if max_questions:
         gold = gold[:max_questions]
     if cfg.corpus.limit:
-        doc_ids = {d.doc.doc_id for d in load_parsed_corpus(cfg)}
+        doc_ids = {d.doc.doc_id for d in load_parsed_corpus(cfg, stub=stub)}
         gold = [g for g in gold if g.gold_doc_id in doc_ids]
     started = datetime.now(UTC).isoformat()
     t0 = time.time()

@@ -392,29 +392,56 @@ def _stub_call(
 
 
 _STUB_ID_RE = re.compile(r"\[element_ids?=([^\]]+)\]")
+_STUB_ELEMENT_RE = re.compile(r"[A-Z0-9]+_[0-9]{4}:p[0-9]+:[a-z_]+[0-9]+")
 
 
-def _stub_fill(schema: dict[str, Any], seed_text: str, key: str = "") -> Any:
+def _stub_fill(
+    schema: dict[str, Any], seed_text: str, key: str = "", root: dict[str, Any] | None = None
+) -> Any:
+    """Fill a JSON schema with deterministic, context-derived values (offline stand-in)."""
+    root = root if root is not None else schema
+    if "$ref" in schema:
+        name = schema["$ref"].split("/")[-1]
+        schema = root.get("$defs", {}).get(name, {})
     t = schema.get("type")
     if key == "citations":
         ids: list[str] = []
         for m in _STUB_ID_RE.finditer(seed_text):
             ids.extend(x.strip() for x in m.group(1).split(";") if x.strip())
         return ids[:2]
+    if key == "gold_element_ids":
+        return list(dict.fromkeys(_STUB_ELEMENT_RE.findall(seed_text)))[:1]
     if key == "answer":
         mm = _STUB_ID_RE.search(seed_text)
         if mm:
-            after = seed_text[mm.end() :].split("\n", 2)
+            after = seed_text[mm.end() :].split(chr(10), 2)
             body = after[1] if len(after) > 1 else ""
             return (body.strip() or "stub answer")[:200]
         return "stub answer"
+    if key == "question":
+        ids = _STUB_ELEMENT_RE.findall(seed_text)
+        return (
+            f"What does {ids[0]} state?"
+            if ids
+            else f"Stub question {abs(hash(seed_text)) % 10_000}?"
+        )
     if key == "queries":
         return ["stub query"]
+    if key == "rationale":
+        return "stub rationale"
     if "enum" in schema:
         return schema["enum"][0]
     if t == "object":
-        return {k: _stub_fill(v, seed_text, k) for k, v in schema.get("properties", {}).items()}
+        return {
+            k: _stub_fill(v, seed_text, k, root) for k, v in schema.get("properties", {}).items()
+        }
     if t == "array":
+        items = schema.get("items", {})
+        resolved = items
+        if "$ref" in items:
+            resolved = root.get("$defs", {}).get(items["$ref"].split("/")[-1], {})
+        if resolved.get("type") == "object":
+            return [_stub_fill(items, seed_text, "", root)]
         return []
     if t == "string":
         return "stub"
@@ -425,9 +452,7 @@ def _stub_fill(schema: dict[str, Any], seed_text: str, key: str = "") -> Any:
     if t == "boolean":
         return False
     if "anyOf" in schema:
-        return _stub_fill(schema["anyOf"][0], seed_text)
-    if "$ref" in schema:
-        return None
+        return _stub_fill(schema["anyOf"][0], seed_text, key, root)
     return None
 
 

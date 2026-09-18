@@ -37,6 +37,21 @@ Profile name: `cpu_api` (see `results/env.json`).
   `ablation_factor()` enforces the one-factor rule against `FACTOR_GROUPS`; tests cover every arm file.
 - **D7 (Phase 0)** Bash heredocs for large files failed in this transport; large files are written with the editor
   tool instead. No effect on the repo.
+- **D8 (Phase 2)** Hugging Face Hub symlinks are disabled process-wide (`HF_HUB_DISABLE_SYMLINKS=1`, set in
+  `docrag/__init__.py`) and `HF_HOME` defaults to `models/hf`. Windows without Developer Mode cannot create
+  symlinks and Docling's model download failed hard instead of falling back to copies.
+- **D9 (Phase 2)** Docling TableFormer runs in `fast` mode for the full corpus: measured 35 s for 12 warm pages
+  (~3 s/page) versus roughly double for `accurate`, i.e. ~6-8 h vs ~14 h for 6,521 pages on this CPU.
+  `ingest.docling_table_mode` stays configurable; it is deliberately NOT an ablation factor.
+- **D10 (Phase 2)** Ingestion is split into a cached layout stage (`data/processed/layout/<layout_signature>/`,
+  CPU only, no API calls) and an enrichment stage (`data/processed/parsed/<parse_signature>/`, VLM figure
+  readings + table summaries, every call content-cached). The layout parse therefore runs before any API key
+  exists and is shared by every enrichment variant. Stub-enriched output goes to a `-stub` suffixed directory so
+  it can never be mistaken for real enrichment.
+- **D11 (Phase 3)** Question generator = `gpt-5-mini` through the `openai` SDK (family `openai`), answerer =
+  Claude (family `anthropic`); `assert_generator_differs_from_answerer()` runs at the start of candidate
+  generation and every eval run. Candidates are proposed 2 per sampled page from a seeded, document-balanced,
+  stratified page sample (figure / table / text pages).
 
 ## Phase log
 
@@ -49,8 +64,23 @@ Profile name: `cpu_api` (see `results/env.json`).
 - [x] Makefile / make.ps1 / bootstrap.ps1 / Dockerfile / docker-compose.yml
 - [x] Tests: config resolution & hash stability, spend ceiling, content cache
 
-### Phase 1 — Corpus acquisition
-- [ ] pending
+### Phase 1 — Corpus acquisition (done 2026-09-18)
+- [x] `docrag acquire`: EDGAR ticker map -> submissions JSON -> primary 10-K document + all images,
+  rate-limited to 8 req/s with a descriptive User-Agent; HTML printed to PDF by headless Chromium
+- [x] 60 filings / 6,521 pages / 0.51 GB raw; manifest committed with cik, ticker, year, form, url, page count
+- Sector balance: technology 20 (2,048 p), healthcare 21 (2,498 p), consumer 19 (1,975 p); years 19/21/20
+- Known gap: WMT and META have only 2 of 3 fiscal years because EDGAR's `recent` block is capped at ~1,000
+  filings and heavy Form-4 filers push the FY2023 10-K into the paginated archive. The round-robin filled
+  the slots with the next companies (ORCL/INTC/AMD... were not needed; MCD/HD/SBUX partially). Future work:
+  read `filings.files[]`.
+- Full acquisition wall-clock: ~9 minutes (network + Chromium), 397 EDGAR requests.
+
+### Phase 2 — Naive baseline + eval harness skeleton (code done; real run blocked on API keys)
+- [x] `configs/ablations/naive_baseline.yaml`: pymupdf text dump, fixed 512-token chunks, bge-m3 dense-only top-5, no rerank
+- [x] Metrics module (hand-computed fixtures), DuckDB results store, runner, ablation sweep with one-factor validation
+- [x] Integration test: 3 synthetic PDFs -> ingest -> index -> pipelines A/B/C with stub LLM -> DuckDB rows
+- [ ] Real baseline run over the goldset (needs goldset from Phase 3 and API keys)
+- Docling smoke test: blocked by a Windows symlink privilege error in the HF hub cache (see D8)
 
 ## Open questions
 - API keys are required from Phase 3 onward (and for the non-stub Phase 2 run). See the stop notice.

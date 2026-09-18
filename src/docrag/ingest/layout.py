@@ -161,6 +161,23 @@ _LABEL_MAP: dict[str, ElementType] = {
 }
 
 
+_PART_RE = re.compile(r"^PART\s+[IVX]+\b", re.I)
+_ITEM_RE = re.compile(r"^Item\s+\d+[A-C]?\.", re.I)
+
+
+def heading_level(text: str, docling_level: int) -> int:
+    """10-K aware heading depth: PART (1) > Item N. (2) > everything else (3+).
+
+    Docling reports level 1 for nearly all headings in printed filings, so the filing's own
+    conventions are used to build a useful ``section_path``.
+    """
+    if _PART_RE.match(text):
+        return 1
+    if _ITEM_RE.match(text):
+        return 2
+    return max(3, docling_level + 2)
+
+
 def _norm_bbox(bbox: Any, width: float, height: float) -> BBox:
     tl = bbox.to_top_left_origin(height) if hasattr(bbox, "to_top_left_origin") else bbox
 
@@ -272,7 +289,7 @@ def parse_with_docling(doc: Document, cfg: PipelineConfig) -> ParsedDocument:
         if not text:
             continue
         if etype == ElementType.HEADING:
-            level = int(getattr(item, "level", 1) or 1)
+            level = heading_level(text, int(getattr(item, "level", 1) or 1))
             heading_stack = [(lv, t) for lv, t in heading_stack if lv < level] + [(level, text)]
         elements.append(
             Element(

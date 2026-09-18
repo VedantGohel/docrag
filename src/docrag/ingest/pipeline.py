@@ -1,13 +1,15 @@
 """Ingestion orchestration: render -> layout -> enrich (figures via VLM, table summaries).
 
-Output lives under ``data/processed/parsed/<parse_signature>/``:
+Two cached stages so the expensive CPU work is never repeated:
 
-* ``<doc_id>.json``   - the :class:`ParsedDocument`
-* ``crops/*.png``     - figure crops used for VLM reading, review, and the demo
-* ``ingest_report.json`` - element counts by type, cache hit rate, cost, wall-clock
+* ``data/processed/layout/<layout_signature>/<doc_id>.json`` - raw layout parse (Docling or
+  PyMuPDF). Depends only on corpus, parser, dpi and table mode. Hours on CPU, no API calls.
+* ``data/processed/parsed/<parse_signature>[-stub]/<doc_id>.json`` - the layout parse plus
+  VLM figure readings and table summaries. Minutes of (cached) API calls.
 
-Enrichment is computed once per parse signature regardless of ``table_repr`` /
-``chart_handling``; those arms only change how the enrichment is *used* at chunking time.
+``crops/*.png`` figure crops live under the layout directory. Enrichment is computed once per
+parse signature regardless of ``table_repr`` / ``chart_handling``; those arms only change how
+the enrichment is *used* at chunking time.
 """
 
 from __future__ import annotations
@@ -37,23 +39,40 @@ log = get_logger(__name__)
 console = Console()
 
 
-def parsed_dir(cfg: PipelineConfig) -> Path:
-    return get_settings().processed_dir / "parsed" / cfg.parse_signature()
+# ---------------------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------------------
 
 
-def parsed_path(cfg: PipelineConfig, doc_id: str) -> Path:
-    return parsed_dir(cfg) / f"{doc_id}.json"
+def layout_dir(cfg: PipelineConfig) -> Path:
+    return get_settings().processed_dir / "layout" / cfg.layout_signature()
 
 
-def save_parsed(cfg: PipelineConfig, parsed: ParsedDocument) -> Path:
-    path = parsed_path(cfg, parsed.doc.doc_id)
+def layout_path(cfg: PipelineConfig, doc_id: str) -> Path:
+    return layout_dir(cfg) / f"{doc_id}.json"
+
+
+def parsed_dir(cfg: PipelineConfig, stub: bool = False) -> Path:
+    suffix = "-stub" if stub else ""
+    return get_settings().processed_dir / "parsed" / f"{cfg.parse_signature()}{suffix}"
+
+
+def parsed_path(cfg: PipelineConfig, doc_id: str, stub: bool = False) -> Path:
+    return parsed_dir(cfg, stub) / f"{doc_id}.json"
+
+
+def _save(path: Path, parsed: ParsedDocument) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(parsed.model_dump(mode="json")), encoding="utf-8")
     return path
 
 
-def load_parsed(cfg: PipelineConfig, doc_id: str) -> ParsedDocument:
-    return ParsedDocument.model_validate_json(parsed_path(cfg, doc_id).read_text(encoding="utf-8"))
+def _load(path: Path) -> ParsedDocument:
+    return ParsedDocument.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def load_parsed(cfg: PipelineConfig, doc_id: str, stub: bool = False) -> ParsedDocument:
+    return _load(parsed_path(cfg, doc_id, stub))
 
 
 def corpus_documents(cfg: PipelineConfig) -> list[Document]:
@@ -62,22 +81,29 @@ def corpus_documents(cfg: PipelineConfig) -> list[Document]:
     return load_documents(manifest, cfg.corpus.limit)
 
 
-def load_parsed_corpus(cfg: PipelineConfig) -> list[ParsedDocument]:
+def load_parsed_corpus(cfg: PipelineConfig, stub: bool = False) -> list[ParsedDocument]:
+    """Enriched parsed documents for the config. Falls back to the stub-enriched directory
+    when ``stub`` is set (tests / offline runs)."""
     docs = corpus_documents(cfg)
-    out = []
-    missing = []
+    out, missing = [], []
     for d in docs:
-        p = parsed_path(cfg, d.doc_id)
+        p = parsed_path(cfg, d.doc_id, stub)
         if p.exists():
-            out.append(load_parsed(cfg, d.doc_id))
+            out.append(_load(p))
         else:
             missing.append(d.doc_id)
     if missing:
         raise FileNotFoundError(
-            f"{len(missing)} documents not parsed for parse signature {cfg.parse_signature()} "
-            f"(e.g. {missing[:3]}). Run: docrag ingest"
+            f"{len(missing)} documents not parsed for parse signature {cfg.parse_signature()}"
+            f"{'-stub' if stub else ''} (e.g. {missing[:3]}). Run: docrag ingest"
+            f"{' --stub' if stub else ''}"
         )
     return out
+
+
+def load_layout_corpus(cfg: PipelineConfig) -> list[ParsedDocument]:
+    docs = corpus_documents(cfg)
+    return [_load(layout_path(cfg, d.doc_id)) for d in docs if layout_path(cfg, d.doc_id).exists()]
 
 
 def _rel(path: Path) -> str:
@@ -88,15 +114,49 @@ def _rel(path: Path) -> str:
     )
 
 
+# ---------------------------------------------------------------------------------------
+# Stages
+# ---------------------------------------------------------------------------------------
+
+
+def layout_document(
+    doc: Document, cfg: PipelineConfig, force: bool = False
+) -> tuple[ParsedDocument, dict[str, Any]]:
+    """Stage 1: render pages + layout parse + figure crops (no API calls). Cached."""
+    path = layout_path(cfg, doc.doc_id)
+    if path.exists() and not force:
+        return _load(path), {"layout_cached": True}
+    t0 = time.time()
+    render_document(doc, cfg.ingest.dpi, cfg.corpus.max_pages_per_doc)
+    t_render = time.time() - t0
+    parsed = parse_layout(doc, cfg)
+    t_parse = time.time() - t0 - t_render
+    crops = layout_dir(cfg) / "crops"
+    n_crops = 0
+    for el in parsed.elements:
+        if el.type == ElementType.FIGURE:
+            page_img = page_image_path(doc.doc_id, el.page, cfg.ingest.dpi)
+            if page_img.exists():
+                cpath, _, _ = crop_figure(page_img, el, crops, cfg.vision.image_max_side)
+                el.image_path = _rel(cpath)
+                n_crops += 1
+    _save(path, parsed)
+    return parsed, {
+        "layout_cached": False,
+        "render_s": round(t_render, 1),
+        "parse_s": round(t_parse, 1),
+        "crops": n_crops,
+    }
+
+
 def enrich(
     parsed: ParsedDocument,
     cfg: PipelineConfig,
     figures: FigureExtractor | None,
     tables: TableSummarizer | None,
 ) -> dict[str, Any]:
-    """Attach VLM figure readings and table summaries in place. Returns counters."""
-    out_dir = parsed_dir(cfg) / "crops"
-    stats = {
+    """Stage 2: VLM figure readings + table summaries, in place. Every call is cached."""
+    stats: dict[str, Any] = {
         "figures": 0,
         "figures_skipped_small": 0,
         "figures_cached": 0,
@@ -105,21 +165,26 @@ def enrich(
         "cost_usd": 0.0,
     }
     for el in parsed.elements:
-        if el.type == ElementType.FIGURE:
-            page_img = page_image_path(parsed.doc.doc_id, el.page, cfg.ingest.dpi)
-            if not page_img.exists():
+        if el.type == ElementType.FIGURE and figures is not None:
+            if not el.image_path:
                 continue
-            path, png, area = crop_figure(page_img, el, out_dir, cfg.vision.image_max_side)
-            el.image_path = _rel(path)
+            crop = Path(el.image_path)
+            crop = crop if crop.is_absolute() else REPO_ROOT / crop
+            if not crop.exists():
+                continue
+            png = crop.read_bytes()
+            from PIL import Image
+
+            with Image.open(crop) as im:
+                area = im.size[0] * im.size[1]
             if area < cfg.ingest.min_figure_area_px:
                 stats["figures_skipped_small"] += 1
                 continue
-            if figures is not None:
-                fig, cost, cached = figures.extract(png, el.caption_text)
-                el.figure = fig
-                stats["figures"] += 1
-                stats["figures_cached"] += int(cached)
-                stats["cost_usd"] += cost
+            fig, cost, cached = figures.extract(png, el.caption_text)
+            el.figure = fig
+            stats["figures"] += 1
+            stats["figures_cached"] += int(cached)
+            stats["cost_usd"] += cost
         elif el.type == ElementType.TABLE and tables is not None and tables.wants(el):
             summary, cost, cached = tables.summarize(el)
             el.table_summary = summary
@@ -134,24 +199,21 @@ def ingest_document(
     cfg: PipelineConfig,
     figures: FigureExtractor | None,
     tables: TableSummarizer | None,
+    stub: bool = False,
     force: bool = False,
 ) -> tuple[ParsedDocument, dict[str, Any]]:
-    path = parsed_path(cfg, doc.doc_id)
+    path = parsed_path(cfg, doc.doc_id, stub)
     if path.exists() and not force:
-        parsed = load_parsed(cfg, doc.doc_id)
-        return parsed, {"cached_doc": True, "cost_usd": 0.0}
+        return _load(path), {"cached_doc": True, "cost_usd": 0.0}
     t0 = time.time()
-    render_document(doc, cfg.ingest.dpi, cfg.corpus.max_pages_per_doc)
-    t_render = time.time() - t0
-    parsed = parse_layout(doc, cfg)
-    t_parse = time.time() - t0 - t_render
-    stats: dict[str, Any] = {"cached_doc": False, "cost_usd": 0.0}
+    parsed, stats = layout_document(doc, cfg, force=force)
+    stats["cached_doc"] = False
+    stats["cost_usd"] = 0.0
     if cfg.ingest.parser != "pymupdf_text":
         stats.update(enrich(parsed, cfg, figures, tables))
-    save_parsed(cfg, parsed)
-    stats.update(
-        render_s=round(t_render, 1), parse_s=round(t_parse, 1), total_s=round(time.time() - t0, 1)
-    )
+    parsed.parse_signature = cfg.parse_signature()
+    _save(path, parsed)
+    stats["total_s"] = round(time.time() - t0, 1)
     return parsed, stats
 
 
@@ -172,14 +234,15 @@ def ingest_corpus(cfg: PipelineConfig, stub: bool = False, force: bool = False) 
     n_cached_docs = 0
     per_doc: list[dict[str, Any]] = []
     log.info(
-        "ingest: %d docs, parser=%s, parse_signature=%s -> %s",
+        "ingest: %d docs, parser=%s, layout=%s, parse=%s%s",
         len(docs),
         cfg.ingest.parser,
+        cfg.layout_signature(),
         cfg.parse_signature(),
-        parsed_dir(cfg),
+        "-stub" if stub else "",
     )
     for i, doc in enumerate(docs, start=1):
-        parsed, stats = ingest_document(doc, cfg, figures, tables, force=force)
+        parsed, stats = ingest_document(doc, cfg, figures, tables, stub=stub, force=force)
         n_cached_docs += int(stats.get("cached_doc", False))
         n_pages += len(parsed.pages)
         for k, v in parsed.counts_by_type().items():
@@ -188,17 +251,19 @@ def ingest_corpus(cfg: PipelineConfig, stub: bool = False, force: bool = False) 
             {"doc_id": doc.doc_id, "pages": len(parsed.pages), **parsed.counts_by_type(), **stats}
         )
         log.info(
-            "[%d/%d] %s: %d pages, %s (%s)",
+            "[%d/%d] %s: %d pages, %s (%s) elapsed=%.0fs",
             i,
             len(docs),
             doc.doc_id,
             len(parsed.pages),
             parsed.counts_by_type(),
             stats,
+            time.time() - t0,
         )
     wall = time.time() - t0
     report = {
-        "parse_signature": cfg.parse_signature(),
+        "parse_signature": cfg.parse_signature() + ("-stub" if stub else ""),
+        "layout_signature": cfg.layout_signature(),
         "parser": cfg.ingest.parser,
         "started_at": started,
         "n_docs": len(docs),
@@ -213,8 +278,8 @@ def ingest_corpus(cfg: PipelineConfig, stub: bool = False, force: bool = False) 
         "per_doc": per_doc,
         "data_dir": str(settings.processed_dir),
     }
-    parsed_dir(cfg).mkdir(parents=True, exist_ok=True)
-    (parsed_dir(cfg) / "ingest_report.json").write_text(
+    parsed_dir(cfg, stub).mkdir(parents=True, exist_ok=True)
+    (parsed_dir(cfg, stub) / "ingest_report.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"
     )
     insert_ingest_run(report)
@@ -230,9 +295,10 @@ def _print_report(report: dict[str, Any]) -> None:
     t.add_row("pages", str(report["n_pages"]))
     for k, v in sorted(report["elements_by_type"].items()):
         t.add_row(f"elements: {k}", str(v))
+    cs = report["cache_stats"]
     t.add_row(
         "API cache hit rate",
-        f"{report['cache_hit_rate']:.1%} ({report['cache_stats']['hits']}/{report['cache_stats']['hits'] + report['cache_stats']['misses']})",
+        f"{report['cache_hit_rate']:.1%} ({cs['hits']}/{cs['hits'] + cs['misses']})",
     )
     t.add_row("cost (USD)", f"{report['cost_usd']:.4f}")
     t.add_row("wall-clock (s)", str(report["wall_seconds"]))

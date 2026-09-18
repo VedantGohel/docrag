@@ -195,7 +195,7 @@ def index(
 
     cfg = _resolve(arm, base, set_, limit)
     if force:
-        build_index(cfg, load_parsed_corpus(cfg), stub=stub, force=True)
+        build_index(cfg, load_parsed_corpus(cfg, stub=stub), stub=stub, force=True)
     meta, vmeta = ensure_indexes(cfg, stub=stub)
     console.print_json(json.dumps({"text": meta, "vision": vmeta}, default=str))
 
@@ -206,12 +206,13 @@ def eval_candidates(
     n: Annotated[int, typer.Option(help="Number of candidates to generate")] = 260,
     limit: LimitOpt = None,
     set_: SetOpt = None,
+    stub: Annotated[bool, typer.Option(help="Use the stub generator (no API calls)")] = False,
 ) -> None:
     """Generate candidate Q/A pairs with the (different-family) question generator."""
     from docrag.eval.generate_candidates import generate_candidates
 
     cfg = _resolve(None, base, set_, limit)
-    generate_candidates(cfg, n_candidates=n)
+    generate_candidates(cfg, n_candidates=n, stub=stub)
 
 
 @app.command("eval-review")
@@ -283,6 +284,39 @@ def serve(
     if arm:
         os.environ["DOCRAG_ARM"] = arm
     uvicorn.run("docrag.api.main:app", host=host, port=port, reload=reload, log_config=None)
+
+
+@app.command("judge-validate")
+def judge_validate(
+    run_hash: Annotated[
+        str | None, typer.Option(help="Run hash to validate (default: base run)")
+    ] = None,
+    n: Annotated[int, typer.Option(help="Sample size")] = 50,
+    labeler: Annotated[str, typer.Option()] = "human",
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+) -> None:
+    """Label a sample of judged answers by hand and compute Cohen's kappa vs the LLM judge."""
+    from docrag.eval.judge_validation import run_labeling, write_report
+
+    rh = run_hash or load_config(base, inline={"run.arm_kind": "base"}).run_hash()
+    labels = run_labeling(rh, n=n, labeler=labeler)
+    console.print(f"wrote {write_report(labels, rh)}")
+
+
+@app.command("chart-label")
+def chart_label(
+    n: Annotated[int, typer.Option(help="Charts to label")] = 40,
+    labeler: Annotated[str, typer.Option()] = "human",
+    tolerance: Annotated[float, typer.Option(help="Relative tolerance for 'within_tol'")] = 0.02,
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    set_: SetOpt = None,
+) -> None:
+    """Hand-label ground truth for sampled charts and compute VLM hallucination rates by chart type."""
+    from docrag.eval.chart_labels import run_labeling, write_results
+
+    cfg = _resolve(None, base, set_)
+    labels = run_labeling(cfg, n=n, labeler=labeler)
+    console.print(f"wrote {write_results(labels, tol=tolerance)}")
 
 
 @app.command()

@@ -21,6 +21,9 @@ ingest:
   table_summarizer: table_llm    # key into models.*
   prompt_version: v1
   min_figure_area_px: 40000      # ignore tiny decorative images (at 200 DPI)
+  docling_table_mode: fast       # fast | accurate (TableFormer); fast = ~3 s/page on this CPU, accurate ~2x slower
+  layout_version: v2
+  min_table_rows_for_summary: 2
 
 chunking:
   strategy: layout        # fixed | layout | parent | semantic

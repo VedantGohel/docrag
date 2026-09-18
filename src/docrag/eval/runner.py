@@ -1,0 +1,419 @@
+"""Evaluation runner: one config -> retrieval + generation over the goldset -> scored rows.
+
+``run_eval`` is the unit of work; ``run_ablations`` validates the one-factor rule for every
+arm, projects the spend, and runs base + baseline + arms sequentially, skipping runs whose
+hash is already in ``results/runs.duckdb``.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+import time
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from rich.console import Console
+from rich.table import Table
+
+from docrag.config import (
+    REPO_ROOT,
+    PipelineConfig,
+    ablation_factor,
+    get_settings,
+    list_ablation_files,
+    load_config,
+)
+from docrag.eval import results_db
+from docrag.eval.judge import Judge
+from docrag.eval.metrics import (
+    boolean_match,
+    mean,
+    mrr,
+    ndcg_at_k,
+    numeric_match,
+    percentile,
+    recall_at_k,
+    refusal_correct,
+)
+from docrag.generate.answerer import Answerer
+from docrag.generate.citations import verify_citations
+from docrag.index.store import build_index
+from docrag.index.vision_index import build_vision_index
+from docrag.ingest.pipeline import load_parsed_corpus
+from docrag.retrieve.router import Retriever, build_retriever
+from docrag.schemas import (
+    CATEGORIES,
+    GoldRecord,
+    QueryResult,
+    QuestionScore,
+    RunSummary,
+)
+from docrag.utils.cost import SpendCeilingExceeded, get_tracker
+from docrag.utils.logging import get_logger, new_request_id
+
+log = get_logger(__name__)
+console = Console()
+
+
+def load_goldset(path: str | Path) -> list[GoldRecord]:
+    p = Path(path)
+    p = p if p.is_absolute() else REPO_ROOT / p
+    if not p.exists():
+        raise FileNotFoundError(
+            f"goldset not found: {p}. Generate candidates and run the review CLI first."
+        )
+    out = []
+    with open(p, encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                out.append(GoldRecord.model_validate_json(line))
+    return out
+
+
+def git_commit() -> str | None:
+    try:
+        return (
+            subprocess.run(
+                ["git", "rev-parse", "--short", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=REPO_ROOT,
+            ).stdout.strip()
+            or None
+        )
+    except FileNotFoundError:
+        return None
+
+
+# ---------------------------------------------------------------------------------------
+# Scoring
+# ---------------------------------------------------------------------------------------
+
+
+def score_question(
+    gold: GoldRecord, res: QueryResult, judge: Judge | None, cfg: PipelineConfig
+) -> QuestionScore:
+    ks = cfg.eval.k_values
+    retrieved = res.retrieved
+    s = QuestionScore(
+        qid=gold.qid,
+        category=gold.category,
+        answer_type=gold.answer_type,
+        difficulty=gold.difficulty,
+        predicted=res.answer.answer,
+        gold=gold.answer,
+        latency_ms=res.latency_ms,
+        cost_usd=res.cost_usd,
+        retrieved_ids=[it.chunk_id for it in retrieved],
+    )
+    if gold.answer_type != "unanswerable":
+        s.element_recall = {
+            str(k): recall_at_k(retrieved, gold.gold_elements, k, "element", gold.gold_doc_id)
+            for k in ks
+        }
+        s.page_recall = {
+            str(k): recall_at_k(retrieved, gold.gold_pages, k, "page", gold.gold_doc_id) for k in ks
+        }
+        s.ndcg10 = ndcg_at_k(retrieved, gold.gold_elements, gold.gold_pages, 10, gold.gold_doc_id)
+        s.mrr = mrr(retrieved, gold.gold_elements, gold.gold_pages, gold.gold_doc_id)
+    s.refusal_correct = refusal_correct(res.answer.is_refusal, gold.answer_type)
+    rep = res.citation_report
+    s.citation_precision = rep.precision
+    s.n_ungrounded = len(rep.ungrounded)
+    s.n_cited = len(rep.cited)
+
+    if gold.answer_type == "unanswerable":
+        s.correct = res.answer.is_refusal
+    elif res.answer.is_refusal:
+        s.correct = False
+    elif gold.answer_type == "numeric":
+        em = numeric_match(
+            res.answer.answer, gold.answer, gold.tolerance, cfg.eval.numeric_default_tolerance
+        )
+        s.exact_match = em
+        s.correct = bool(em)
+    elif gold.answer_type == "boolean":
+        bm = boolean_match(res.answer.answer, gold.answer)
+        s.exact_match = bm
+        s.correct = bool(bm)
+    else:
+        if judge is not None:
+            ok, why, cost = judge.judge(
+                gold.question, gold.answer, res.answer.answer, gold.tolerance
+            )
+            s.judge_score = 1.0 if ok else 0.0
+            s.judge_rationale = why
+            s.cost_usd += cost
+            s.correct = ok
+        else:
+            s.correct = None
+    return s
+
+
+def _agg(scores: Sequence[QuestionScore], ks: Sequence[int]) -> dict[str, float]:
+    answerable = [s for s in scores if s.answer_type != "unanswerable"]
+    unans = [s for s in scores if s.answer_type == "unanswerable"]
+    numeric = [s for s in scores if s.answer_type == "numeric"]
+    judged = [s for s in scores if s.judge_score is not None]
+    m: dict[str, float] = {"n": float(len(scores))}
+    m["accuracy"] = mean([None if s.correct is None else float(s.correct) for s in scores])
+    m["accuracy_answerable"] = mean(
+        [None if s.correct is None else float(s.correct) for s in answerable]
+    )
+    m["numeric_exact_match"] = mean(
+        [None if s.exact_match is None else float(s.exact_match) for s in numeric]
+    )
+    m["judge_accuracy"] = mean([s.judge_score for s in judged])
+    m["refusal_accuracy"] = mean([float(bool(s.refusal_correct)) for s in unans])
+    m["false_refusal_rate"] = mean([float(not s.refusal_correct) for s in answerable])
+    for k in ks:
+        m[f"element_recall@{k}"] = mean([s.element_recall.get(str(k)) for s in answerable])
+        m[f"page_recall@{k}"] = mean([s.page_recall.get(str(k)) for s in answerable])
+    m["ndcg@10"] = mean([s.ndcg10 for s in answerable])
+    m["mrr"] = mean([s.mrr for s in answerable])
+    m["citation_precision"] = mean([s.citation_precision for s in scores])
+    m["ungrounded_citation_rate"] = mean([float(s.n_ungrounded > 0) for s in scores])
+    m["citations_per_answer"] = mean([float(s.n_cited) for s in scores])
+    m["latency_p50_ms"] = percentile([s.latency_ms for s in scores], 0.5)
+    m["latency_p95_ms"] = percentile([s.latency_ms for s in scores], 0.95)
+    m["cost_per_query_usd"] = mean([s.cost_usd for s in scores])
+    return {
+        k: (round(v, 4) if isinstance(v, float) and not math.isnan(v) else v) for k, v in m.items()
+    }
+
+
+def aggregate(
+    scores: Sequence[QuestionScore], ks: Sequence[int]
+) -> tuple[dict[str, float], dict[str, dict[str, float]]]:
+    overall = _agg(scores, ks)
+    per_cat = {}
+    for cat in CATEGORIES:
+        sub = [s for s in scores if s.category == cat]
+        if sub:
+            per_cat[cat] = _agg(sub, ks)
+    return overall, per_cat
+
+
+# ---------------------------------------------------------------------------------------
+# One run
+# ---------------------------------------------------------------------------------------
+
+
+def ensure_indexes(
+    cfg: PipelineConfig, stub: bool = False
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    parsed = load_parsed_corpus(cfg)
+    meta = (
+        build_index(cfg, parsed, stub=stub)
+        if cfg.pipeline in ("A", "C")
+        else {"index_bytes": 0, "build_seconds": 0.0}
+    )
+    vmeta = build_vision_index(cfg, parsed, stub=stub) if cfg.pipeline in ("B", "C") else None
+    return meta, vmeta
+
+
+def answer_one(gold: GoldRecord, retriever: Retriever, answerer: Answerer) -> QueryResult:
+    new_request_id()
+    t0 = time.perf_counter()
+    ro = retriever.retrieve(gold.question)
+    answer, used = answerer.answer(gold.question, ro.items)
+    latency = (time.perf_counter() - t0) * 1000.0
+    rep = verify_citations(answer, used, gold.gold_elements)
+    return QueryResult(
+        qid=gold.qid,
+        question=gold.question,
+        retrieved=ro.items,
+        answer=answer,
+        citation_report=rep,
+        latency_ms=latency,
+        cost_usd=ro.cost_usd + answer.usage.cost_usd,
+        transformed_queries=ro.queries,
+    )
+
+
+def run_eval(
+    cfg: PipelineConfig,
+    max_questions: int | None = None,
+    stub: bool = False,
+    goldset: Sequence[GoldRecord] | None = None,
+    arm_factor: str | None = None,
+    db_path: Path | None = None,
+) -> RunSummary:
+    cfg.assert_generator_differs_from_answerer()
+    gold = list(goldset) if goldset is not None else load_goldset(cfg.eval.goldset)
+    if max_questions:
+        gold = gold[:max_questions]
+    if cfg.corpus.limit:
+        doc_ids = {d.doc.doc_id for d in load_parsed_corpus(cfg)}
+        gold = [g for g in gold if g.gold_doc_id in doc_ids]
+    started = datetime.now(UTC).isoformat()
+    t0 = time.time()
+    meta, vmeta = ensure_indexes(cfg, stub=stub)
+    retriever = build_retriever(cfg, stub=stub)
+    answerer = Answerer(cfg, retriever, stub=stub)
+    judge = Judge(cfg, stub=stub)
+    scores: list[QuestionScore] = []
+    log.info(
+        "run %s (%s): %d questions, pipeline %s",
+        cfg.run.name,
+        cfg.run_hash(),
+        len(gold),
+        cfg.pipeline,
+    )
+    for i, g in enumerate(gold, start=1):
+        res = answer_one(g, retriever, answerer)
+        scores.append(score_question(g, res, judge, cfg))
+        if i % 25 == 0 or i == len(gold):
+            log.info(
+                "  %d/%d  acc so far=%.3f  spent=$%.3f",
+                i,
+                len(gold),
+                mean([None if s.correct is None else float(s.correct) for s in scores]),
+                get_tracker().total_usd,
+            )
+    metrics, per_cat = aggregate(scores, cfg.eval.k_values)
+    index_bytes = int(meta.get("index_bytes", 0)) + int((vmeta or {}).get("index_bytes", 0))
+    ingest_s = float(meta.get("build_seconds", 0.0)) + float(
+        (vmeta or {}).get("build_seconds", 0.0)
+    )
+    config = cfg.model_dump(mode="json")
+    config["_index_signature"] = cfg.index_signature()
+    config["_parse_signature"] = cfg.parse_signature()
+    summary = RunSummary(
+        run_hash=cfg.run_hash(),
+        run_name=cfg.run.name,
+        arm_factor=arm_factor or ("base" if cfg.run.arm_kind == "base" else cfg.run.arm_kind),
+        arm_kind=cfg.run.arm_kind,
+        config=config,
+        n_questions=len(scores),
+        metrics=metrics,
+        per_category=per_cat,
+        latency_p50_ms=metrics.get("latency_p50_ms", float("nan")),
+        latency_p95_ms=metrics.get("latency_p95_ms", float("nan")),
+        cost_usd=round(sum(s.cost_usd for s in scores), 4),
+        index_size_mb=round(index_bytes / 1024**2, 2),
+        ingest_seconds=round(ingest_s, 1),
+        started_at=started,
+        finished_at=datetime.now(UTC).isoformat(),
+        git_commit=git_commit(),
+        env_profile=_env_profile(),
+    )
+    results_db.upsert_run(summary, scores, stub=stub, path=db_path)
+    _dump_run_json(summary, scores)
+    log.info(
+        "run %s done in %.0fs: accuracy=%.3f cost=$%.3f",
+        cfg.run.name,
+        time.time() - t0,
+        metrics.get("accuracy", float("nan")),
+        summary.cost_usd,
+    )
+    return summary
+
+
+def _env_profile() -> str:
+    p = REPO_ROOT / "results" / "env.json"
+    if p.exists():
+        try:
+            return str(json.loads(p.read_text(encoding="utf-8")).get("profile", ""))
+        except json.JSONDecodeError:
+            return ""
+    return ""
+
+
+def _dump_run_json(summary: RunSummary, scores: Sequence[QuestionScore]) -> None:
+    out = get_settings().results_dir / "runs"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{summary.run_hash}_{summary.run_name}.json").write_text(
+        json.dumps(
+            {
+                "summary": summary.model_dump(mode="json"),
+                "questions": [s.model_dump(mode="json") for s in scores],
+            },
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
+
+
+# ---------------------------------------------------------------------------------------
+# Ablation sweep
+# ---------------------------------------------------------------------------------------
+
+
+def project_run_cost(cfg: PipelineConfig, n_questions: int) -> float:
+    """Rough upper bound: answer + judge (+ transform) per question at configured prices."""
+    ans = cfg.answerer_model
+    judge = cfg.models.llm(cfg.eval.judge)
+    ctx_tokens = cfg.generation.max_context_tokens + 400
+    per_q = ans.input_price_per_m * ctx_tokens / 1e6 + ans.output_price_per_m * 200 / 1e6
+    per_q += judge.input_price_per_m * 500 / 1e6 + judge.output_price_per_m * 60 / 1e6
+    if cfg.retrieval.query_transform != "none":
+        t = cfg.models.llm(cfg.retrieval.transform_model)
+        per_q += t.input_price_per_m * 250 / 1e6 + t.output_price_per_m * 150 / 1e6
+    if cfg.pipeline in ("B", "C") and ans.supports_images:
+        per_q += ans.input_price_per_m * 1500 * cfg.generation.max_crops / 1e6
+    return per_q * n_questions
+
+
+def run_ablations(
+    base: Path,
+    only: Sequence[str] | None = None,
+    limit: int | None = None,
+    max_questions: int | None = None,
+    stub: bool = False,
+    dry_run: bool = False,
+    force: bool = False,
+) -> list[RunSummary]:
+    inline: dict[str, Any] = {"corpus.limit": limit} if limit else {}
+    base_cfg = load_config(base, inline={**inline, "run.arm_kind": "base"})
+    arms: list[tuple[PipelineConfig, str]] = [(base_cfg, "base")]
+    for f in list_ablation_files():
+        cfg = load_config(base, [f], inline)
+        if only and cfg.run.name not in only and f.stem not in only:
+            continue
+        factor = "baseline" if cfg.run.arm_kind == "baseline" else ablation_factor(base_cfg, cfg)
+        arms.append((cfg, factor))
+    if only and "base" not in only:
+        arms = [a for a in arms if a[1] != "base"]
+    gold = load_goldset(base_cfg.eval.goldset)
+    n_q = min(len(gold), max_questions) if max_questions else len(gold)
+    t = Table(title="Ablation plan")
+    for c in ("arm", "factor", "run_hash", "status", "projected $"):
+        t.add_column(c)
+    todo: list[tuple[PipelineConfig, str]] = []
+    projected = 0.0
+    for cfg, factor in arms:
+        done = results_db.run_exists(cfg.run_hash()) and not force
+        cost = 0.0 if (done or stub) else project_run_cost(cfg, n_q)
+        projected += cost
+        t.add_row(
+            cfg.run.name, factor, cfg.run_hash(), "done" if done else "pending", f"{cost:.2f}"
+        )
+        if not done:
+            todo.append((cfg, factor))
+    console.print(t)
+    tracker = get_tracker()
+    console.print(
+        f"projected spend ${projected:.2f}; spent so far ${tracker.total_usd:.2f}; ceiling ${tracker.ceiling_usd:.2f}"
+    )
+    if not stub:
+        tracker.check_projection(projected, what="ablation sweep")
+    if dry_run:
+        return []
+    out: list[RunSummary] = []
+    for cfg, factor in todo:
+        try:
+            out.append(
+                run_eval(
+                    cfg, max_questions=max_questions, stub=stub, goldset=gold, arm_factor=factor
+                )
+            )
+        except SpendCeilingExceeded:
+            log.error("spend ceiling hit during %s; stopping sweep", cfg.run.name)
+            raise
+    return out

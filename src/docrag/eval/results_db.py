@@ -1,0 +1,222 @@
+"""DuckDB results store: one row per run (keyed by run hash) plus per-question rows."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from docrag.config import get_settings
+from docrag.schemas import QuestionScore, RunSummary
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+    run_hash VARCHAR PRIMARY KEY,
+    run_name VARCHAR,
+    arm_factor VARCHAR,
+    arm_kind VARCHAR,
+    config_json VARCHAR,
+    index_signature VARCHAR,
+    n_questions INTEGER,
+    metrics_json VARCHAR,
+    per_category_json VARCHAR,
+    latency_p50_ms DOUBLE,
+    latency_p95_ms DOUBLE,
+    cost_usd DOUBLE,
+    index_size_mb DOUBLE,
+    ingest_seconds DOUBLE,
+    started_at VARCHAR,
+    finished_at VARCHAR,
+    git_commit VARCHAR,
+    env_profile VARCHAR,
+    stub BOOLEAN DEFAULT FALSE
+);
+CREATE TABLE IF NOT EXISTS question_results (
+    run_hash VARCHAR,
+    qid VARCHAR,
+    category VARCHAR,
+    answer_type VARCHAR,
+    difficulty VARCHAR,
+    predicted VARCHAR,
+    gold VARCHAR,
+    correct BOOLEAN,
+    exact_match BOOLEAN,
+    judge_score DOUBLE,
+    judge_rationale VARCHAR,
+    refusal_correct BOOLEAN,
+    element_recall_json VARCHAR,
+    page_recall_json VARCHAR,
+    ndcg10 DOUBLE,
+    mrr DOUBLE,
+    citation_precision DOUBLE,
+    n_ungrounded INTEGER,
+    n_cited INTEGER,
+    latency_ms DOUBLE,
+    cost_usd DOUBLE,
+    retrieved_ids_json VARCHAR,
+    PRIMARY KEY (run_hash, qid)
+);
+CREATE TABLE IF NOT EXISTS ingest_runs (
+    parse_signature VARCHAR,
+    started_at VARCHAR,
+    n_docs INTEGER,
+    n_pages INTEGER,
+    elements_by_type_json VARCHAR,
+    cache_hit_rate DOUBLE,
+    wall_seconds DOUBLE,
+    cost_usd DOUBLE,
+    parser VARCHAR
+);
+CREATE TABLE IF NOT EXISTS chart_hallucination (
+    element_id VARCHAR PRIMARY KEY,
+    doc_id VARCHAR,
+    chart_type VARCHAR,
+    n_values INTEGER,
+    n_within_tol INTEGER,
+    n_missing INTEGER,
+    n_fabricated INTEGER,
+    mean_abs_rel_err DOUBLE,
+    labeled_by VARCHAR,
+    notes VARCHAR
+);
+"""
+
+
+def connect(path: Path | None = None) -> duckdb.DuckDBPyConnection:
+    path = path or get_settings().runs_db
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = duckdb.connect(str(path))
+    con.execute(SCHEMA)
+    return con
+
+
+def run_exists(run_hash: str, path: Path | None = None) -> bool:
+    con = connect(path)
+    try:
+        row = con.execute("SELECT 1 FROM runs WHERE run_hash = ?", [run_hash]).fetchone()
+        return row is not None
+    finally:
+        con.close()
+
+
+def upsert_run(
+    summary: RunSummary,
+    scores: Sequence[QuestionScore],
+    stub: bool = False,
+    path: Path | None = None,
+) -> None:
+    con = connect(path)
+    try:
+        con.execute("DELETE FROM question_results WHERE run_hash = ?", [summary.run_hash])
+        con.execute("DELETE FROM runs WHERE run_hash = ?", [summary.run_hash])
+        con.execute(
+            "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                summary.run_hash,
+                summary.run_name,
+                summary.arm_factor,
+                summary.arm_kind,
+                json.dumps(summary.config, sort_keys=True),
+                summary.config.get("_index_signature", ""),
+                summary.n_questions,
+                json.dumps(summary.metrics),
+                json.dumps(summary.per_category),
+                summary.latency_p50_ms,
+                summary.latency_p95_ms,
+                summary.cost_usd,
+                summary.index_size_mb,
+                summary.ingest_seconds,
+                summary.started_at,
+                summary.finished_at,
+                summary.git_commit,
+                summary.env_profile,
+                stub,
+            ],
+        )
+        rows = [
+            [
+                summary.run_hash,
+                s.qid,
+                s.category,
+                s.answer_type,
+                s.difficulty,
+                s.predicted,
+                s.gold,
+                s.correct,
+                s.exact_match,
+                s.judge_score,
+                s.judge_rationale,
+                s.refusal_correct,
+                json.dumps(s.element_recall),
+                json.dumps(s.page_recall),
+                s.ndcg10,
+                s.mrr,
+                s.citation_precision,
+                s.n_ungrounded,
+                s.n_cited,
+                s.latency_ms,
+                s.cost_usd,
+                json.dumps(s.retrieved_ids),
+            ]
+            for s in scores
+        ]
+        if rows:
+            con.executemany(
+                "INSERT INTO question_results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+    finally:
+        con.close()
+
+
+def insert_ingest_run(row: dict[str, Any], path: Path | None = None) -> None:
+    con = connect(path)
+    try:
+        con.execute(
+            "INSERT INTO ingest_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                row["parse_signature"],
+                row["started_at"],
+                row["n_docs"],
+                row["n_pages"],
+                json.dumps(row["elements_by_type"]),
+                row["cache_hit_rate"],
+                row["wall_seconds"],
+                row["cost_usd"],
+                row["parser"],
+            ],
+        )
+    finally:
+        con.close()
+
+
+def fetch_runs(path: Path | None = None) -> list[dict[str, Any]]:
+    con = connect(path)
+    try:
+        cur = con.execute("SELECT * FROM runs ORDER BY arm_kind, arm_factor, run_name")
+        cols = [d[0] for d in cur.description]
+        out = []
+        for r in cur.fetchall():
+            d = dict(zip(cols, r, strict=True))
+            d["metrics"] = json.loads(d.pop("metrics_json") or "{}")
+            d["per_category"] = json.loads(d.pop("per_category_json") or "{}")
+            d["config"] = json.loads(d.pop("config_json") or "{}")
+            out.append(d)
+        return out
+    finally:
+        con.close()
+
+
+def fetch_question_results(run_hash: str, path: Path | None = None) -> list[dict[str, Any]]:
+    con = connect(path)
+    try:
+        cur = con.execute(
+            "SELECT * FROM question_results WHERE run_hash = ? ORDER BY qid", [run_hash]
+        )
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
+    finally:
+        con.close()

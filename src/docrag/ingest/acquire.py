@@ -336,7 +336,11 @@ def load_documents(manifest_path: Path | None = None, limit: int | None = None) 
     settings = get_settings()
     manifest_path = manifest_path or (settings.raw_dir / "manifest.json")
     manifest = load_manifest(manifest_path)
-    docs = [Document.model_validate(d) for d in manifest["documents"]]
+    docs = []
+    for d in manifest["documents"]:
+        d = dict(d)
+        d["pdf_path"] = str(d["pdf_path"]).replace("\\", "/")
+        docs.append(Document.model_validate(d))
     docs.sort(key=lambda d: d.doc_id)
     return docs[:limit] if limit else docs
 
@@ -444,9 +448,11 @@ def _acquire_one(
         filing_date=ref.filing_date,
         accession=ref.accession,
         url=ref.url,
-        pdf_path=str(pdf_path.relative_to(REPO_ROOT))
-        if pdf_path.is_relative_to(REPO_ROOT)
-        else str(pdf_path),
+        pdf_path=(
+            pdf_path.relative_to(REPO_ROOT).as_posix()
+            if pdf_path.is_relative_to(REPO_ROOT)
+            else pdf_path.as_posix()
+        ),
         n_pages=n_pages,
         source_format="ixbrl_html",
     )

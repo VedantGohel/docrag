@@ -39,7 +39,7 @@ def _relevant_ranks(
 
 def recall_at_k(
     retrieved: Sequence[RetrievedItem],
-    gold: Iterable[str],
+    gold: Iterable[str | int],
     k: int,
     level: str = "element",
     doc_id: str | None = None,

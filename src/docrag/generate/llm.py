@@ -65,7 +65,7 @@ class Message:
 class LLMResponse:
     text: str
     usage: Usage
-    parsed: Any | None = None
+    parsed: Any = None
     stop_reason: str | None = None
     cached: bool = False
 
@@ -116,8 +116,8 @@ class LLMClient:
         prompt_version: str = "v1",
     ) -> None:
         self.cfg = cfg
-        self.cache = cache or get_cache()
-        self.tracker = tracker or get_tracker()
+        self.cache = cache if cache is not None else get_cache()
+        self.tracker = tracker if tracker is not None else get_tracker()
         self.prompt_version = prompt_version
         self._client: Any = None
         self._lock = threading.Lock()
@@ -391,12 +391,29 @@ def _stub_call(
     return LLMResponse(text=text, usage=usage, stop_reason="end_turn")
 
 
-def _stub_fill(schema: dict[str, Any], seed_text: str) -> Any:
+_STUB_ID_RE = re.compile(r"\[element_ids?=([^\]]+)\]")
+
+
+def _stub_fill(schema: dict[str, Any], seed_text: str, key: str = "") -> Any:
     t = schema.get("type")
+    if key == "citations":
+        ids: list[str] = []
+        for m in _STUB_ID_RE.finditer(seed_text):
+            ids.extend(x.strip() for x in m.group(1).split(";") if x.strip())
+        return ids[:2]
+    if key == "answer":
+        mm = _STUB_ID_RE.search(seed_text)
+        if mm:
+            after = seed_text[mm.end() :].split("\n", 2)
+            body = after[1] if len(after) > 1 else ""
+            return (body.strip() or "stub answer")[:200]
+        return "stub answer"
+    if key == "queries":
+        return ["stub query"]
     if "enum" in schema:
         return schema["enum"][0]
     if t == "object":
-        return {k: _stub_fill(v, seed_text) for k, v in schema.get("properties", {}).items()}
+        return {k: _stub_fill(v, seed_text, k) for k, v in schema.get("properties", {}).items()}
     if t == "array":
         return []
     if t == "string":

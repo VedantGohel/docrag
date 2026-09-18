@@ -286,6 +286,7 @@ class RerankerModelConfig(StrictModel):
 class VisionEmbedderModelConfig(StrictModel):
     hf_id: str
     backend: Literal["colpali", "stub"] = "colpali"
+    arch: Literal["idefics3", "qwen2", "qwen2_5", "paligemma"] = "idefics3"
     dim: int = Field(128, ge=1)
 
 
@@ -412,9 +413,7 @@ class PipelineConfig(StrictModel):
     def parse_signature(self) -> str:
         """Hash of the factors that determine *parsing* output (independent of chunking)."""
         d = self.functional_dict()
-        ingest = {
-            k: v for k, v in d["ingest"].items() if k not in ("table_repr", "chart_handling")
-        }
+        ingest = {k: v for k, v in d["ingest"].items() if k not in ("table_repr", "chart_handling")}
         ingest["chart_vlm_model"] = d["models"][self.ingest.chart_vlm]["model"]
         ingest["table_summarizer_model"] = d["models"][self.ingest.table_summarizer]["model"]
         keep = {"corpus": d["corpus"], "ingest": ingest}

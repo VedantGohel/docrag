@@ -1,0 +1,271 @@
+"""Pipeline B: vision-native page retrieval with a late-interaction (multi-vector) embedder.
+
+Page images are embedded into ``[n_patches, dim]`` matrices with a ColPali-family model
+(``models.vision_embedders.<name>``) and stored in a Qdrant multivector collection scored with
+MaxSim. On CPU-only hosts ``vision.max_docs`` restricts the indexed subset.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, Protocol
+
+import numpy as np
+from PIL import Image
+
+from docrag.config import PipelineConfig, VisionEmbedderModelConfig, get_settings
+from docrag.index.embedders import HashEmbedder, resolve_device
+from docrag.index.store import (
+    MultiVectorStore,
+    dir_size_bytes,
+    qdrant_local_path,
+    read_jsonl,
+    write_jsonl,
+)
+from docrag.ingest.layout import page_texts
+from docrag.ingest.render import page_image_path, render_document
+from docrag.schemas import Chunk, ParsedDocument, RetrievedItem
+from docrag.utils.logging import get_logger
+
+log = get_logger(__name__)
+
+
+class VisionEmbedder(Protocol):
+    model_id: str
+    dim: int
+
+    def embed_images(self, images: Sequence[Image.Image]) -> list[np.ndarray]: ...
+
+    def embed_queries(self, queries: Sequence[str]) -> list[np.ndarray]: ...
+
+
+class ColPaliEmbedder:
+    """colpali-engine backed embedder; architecture class chosen from ``arch`` in config."""
+
+    def __init__(
+        self, model_cfg: VisionEmbedderModelConfig, batch_size: int = 2, device: str | None = None
+    ) -> None:
+        self.model_cfg = model_cfg
+        self.model_id = model_cfg.hf_id
+        self.dim = model_cfg.dim
+        self.batch_size = batch_size
+        self.device = device or resolve_device(get_settings().docrag_device)
+        self._model: Any = None
+        self._proc: Any = None
+
+    def _load(self) -> None:
+        if self._model is not None:
+            return
+        import torch
+        from colpali_engine import models as cm
+
+        arch = self.model_cfg.arch
+        classes = {
+            "idefics3": ("ColIdefics3", "ColIdefics3Processor"),
+            "qwen2": ("ColQwen2", "ColQwen2Processor"),
+            "qwen2_5": ("ColQwen2_5", "ColQwen2_5_Processor"),
+            "paligemma": ("ColPali", "ColPaliProcessor"),
+        }
+        if arch not in classes:
+            raise ValueError(f"unknown vision arch {arch}")
+        mcls, pcls = (getattr(cm, n) for n in classes[arch])
+        dtype = torch.bfloat16 if self.device == "cuda" else torch.float32
+        log.info("loading vision embedder %s (%s) on %s", self.model_id, arch, self.device)
+        self._model = mcls.from_pretrained(
+            self.model_id,
+            torch_dtype=dtype,
+            device_map=self.device,
+            cache_dir=str(get_settings().models_dir / "hf"),
+        ).eval()
+        self._proc = pcls.from_pretrained(
+            self.model_id, cache_dir=str(get_settings().models_dir / "hf")
+        )
+
+    def embed_images(self, images: Sequence[Image.Image]) -> list[np.ndarray]:
+        import torch
+
+        self._load()
+        out: list[np.ndarray] = []
+        for i in range(0, len(images), self.batch_size):
+            batch = self._proc.process_images(list(images[i : i + self.batch_size])).to(
+                self._model.device
+            )
+            with torch.no_grad():
+                embs = self._model(**batch)
+            for e in embs:
+                out.append(e.float().cpu().numpy())
+        return out
+
+    def embed_queries(self, queries: Sequence[str]) -> list[np.ndarray]:
+        import torch
+
+        self._load()
+        batch = self._proc.process_queries(list(queries)).to(self._model.device)
+        with torch.no_grad():
+            embs = self._model(**batch)
+        return [e.float().cpu().numpy() for e in embs]
+
+
+class HashVisionEmbedder:
+    """Offline stand-in: hashes the page *text* into a few pseudo-patch vectors (tests/CI)."""
+
+    def __init__(self, dim: int = 128) -> None:
+        self.dim = dim
+        self.model_id = "hash-vision"
+        self._h = HashEmbedder(dim=dim)
+        self._texts: dict[int, str] = {}
+
+    def attach_text(self, image: Image.Image, text: str) -> None:
+        self._texts[id(image)] = text
+
+    def embed_images(self, images: Sequence[Image.Image]) -> list[np.ndarray]:
+        out = []
+        for img in images:
+            text = self._texts.get(id(img), "")
+            words = re.findall(r"\S+", text)
+            parts = [" ".join(words[i : i + 40]) for i in range(0, max(len(words), 1), 40)] or [""]
+            out.append(self._h.embed_docs(parts))
+        return out
+
+    def embed_queries(self, queries: Sequence[str]) -> list[np.ndarray]:
+        return [self._h.embed_queries([q]) for q in queries]
+
+
+def get_vision_embedder(cfg: PipelineConfig, stub: bool = False) -> VisionEmbedder:
+    if stub or cfg.vision_embedder_model.backend == "stub":
+        return HashVisionEmbedder(dim=cfg.vision_embedder_model.dim)
+    return ColPaliEmbedder(cfg.vision_embedder_model, batch_size=cfg.vision.batch_size)
+
+
+# ---------------------------------------------------------------------------------------
+# Index build / load
+# ---------------------------------------------------------------------------------------
+
+
+def vision_dir(cfg: PipelineConfig) -> Path:
+    return get_settings().processed_dir / "vision" / cfg.vision_index_signature()
+
+
+def vision_collection(cfg: PipelineConfig) -> str:
+    return f"docrag_vision_{cfg.vision_index_signature()}"
+
+
+def page_chunk_id(doc_id: str, page: int) -> str:
+    return f"{doc_id}:page:{page}"
+
+
+def build_vision_index(
+    cfg: PipelineConfig,
+    parsed_docs: Sequence[ParsedDocument],
+    stub: bool = False,
+    force: bool = False,
+) -> dict[str, Any]:
+    out = vision_dir(cfg)
+    meta_path = out / "meta.json"
+    store = MultiVectorStore(vision_collection(cfg), cfg.vision_embedder_model.dim)
+    docs = list(parsed_docs)[: cfg.vision.max_docs] if cfg.vision.max_docs else list(parsed_docs)
+    expected = sum(len(p.pages) for p in docs)
+    if meta_path.exists() and not force and store.exists() and store.count() == expected:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        log.info("vision index %s already built (%d pages)", cfg.vision_index_signature(), expected)
+        return meta
+    embedder = get_vision_embedder(cfg, stub=stub)
+    if force or not store.exists():
+        store.recreate()
+    have = store.existing_ids()
+    t0 = time.time()
+    page_chunks: list[Chunk] = []
+    n_new = 0
+    for pd in docs:
+        texts = page_texts(pd.doc, cfg.corpus.max_pages_per_doc)
+        render_document(pd.doc, cfg.ingest.dpi, cfg.corpus.max_pages_per_doc)
+        pending: list[tuple[str, int, Image.Image]] = []
+        for pg in pd.pages:
+            cid = page_chunk_id(pd.doc.doc_id, pg.page)
+            page_chunks.append(
+                Chunk(
+                    chunk_id=cid,
+                    doc_id=pd.doc.doc_id,
+                    kind="page",
+                    text=texts.get(pg.page, ""),
+                    element_ids=[e.element_id for e in pd.elements if e.page == pg.page],
+                    pages=[pg.page],
+                    token_count=0,
+                    order=pg.page,
+                )
+            )
+            if cid in have:
+                continue
+            img = Image.open(page_image_path(pd.doc.doc_id, pg.page, cfg.ingest.dpi)).convert("RGB")
+            if isinstance(embedder, HashVisionEmbedder):
+                embedder.attach_text(img, texts.get(pg.page, ""))
+            pending.append((cid, pg.page, img))
+        for i in range(0, len(pending), 8):
+            batch = pending[i : i + 8]
+            mvs = embedder.embed_images([b[2] for b in batch])
+            store.upsert_pages(
+                (cid, pd.doc.doc_id, page, mv)
+                for (cid, page, _), mv in zip(batch, mvs, strict=True)
+            )
+            n_new += len(batch)
+        log.info(
+            "vision index: %s done (%d pages, %d new)", pd.doc.doc_id, len(pd.pages), len(pending)
+        )
+    out.mkdir(parents=True, exist_ok=True)
+    write_jsonl(out / "pages.jsonl", page_chunks)
+    meta = {
+        "vision_index_signature": cfg.vision_index_signature(),
+        "collection": vision_collection(cfg),
+        "embedder": embedder.model_id,
+        "n_docs": len(docs),
+        "n_pages": len(page_chunks),
+        "n_new_pages": n_new,
+        "build_seconds": round(time.time() - t0, 1),
+        "index_bytes": dir_size_bytes(out)
+        + dir_size_bytes(qdrant_local_path() / "collection" / vision_collection(cfg)),
+        "stub": stub,
+    }
+    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return meta
+
+
+class VisionIndex:
+    def __init__(self, cfg: PipelineConfig, embedder: VisionEmbedder) -> None:
+        self.cfg = cfg
+        self.embedder = embedder
+        out = vision_dir(cfg)
+        self.meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+        self.pages: dict[str, Chunk] = {
+            c["chunk_id"]: Chunk.model_validate(c) for c in read_jsonl(out / "pages.jsonl")
+        }
+        self.store = MultiVectorStore(vision_collection(cfg), cfg.vision_embedder_model.dim)
+
+    def search(self, query: str, k: int) -> list[RetrievedItem]:
+        qv = self.embedder.embed_queries([query])[0]
+        hits = self.store.search(qv, k)
+        out = []
+        for rank, (cid, score) in enumerate(hits, start=1):
+            c = self.pages.get(cid)
+            if c is None:
+                continue
+            out.append(
+                RetrievedItem(
+                    chunk_id=cid,
+                    doc_id=c.doc_id,
+                    score=score,
+                    rank=rank,
+                    source="vision",
+                    element_ids=list(c.element_ids),
+                    pages=list(c.pages),
+                    kind="page",
+                )
+            )
+        return out
+
+
+def load_vision_index(cfg: PipelineConfig, stub: bool = False) -> VisionIndex:
+    return VisionIndex(cfg, get_vision_embedder(cfg, stub=stub))

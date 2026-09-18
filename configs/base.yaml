@@ -169,8 +169,10 @@ models:
     colsmol-256m:
       hf_id: vidore/colSmol-256M
       backend: colpali
+      arch: idefics3
       dim: 128
     colqwen2.5:
       hf_id: vidore/colqwen2.5-v0.2
       backend: colpali
+      arch: qwen2_5
       dim: 128

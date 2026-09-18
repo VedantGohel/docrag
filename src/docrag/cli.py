@@ -169,12 +169,14 @@ def ingest(
     base: BaseOpt = DEFAULT_BASE_CONFIG,
     limit: LimitOpt = None,
     set_: SetOpt = None,
+    stub: Annotated[bool, typer.Option(help="Use the stub LLM/VLM (no API calls)")] = False,
+    force: Annotated[bool, typer.Option(help="Re-parse even if cached")] = False,
 ) -> None:
     """Parse the corpus (render, layout, tables, figures) into typed elements."""
     from docrag.ingest.pipeline import ingest_corpus
 
     cfg = _resolve(arm, base, set_, limit)
-    ingest_corpus(cfg)
+    ingest_corpus(cfg, stub=stub, force=force)
 
 
 @app.command()
@@ -183,12 +185,19 @@ def index(
     base: BaseOpt = DEFAULT_BASE_CONFIG,
     limit: LimitOpt = None,
     set_: SetOpt = None,
+    stub: Annotated[bool, typer.Option(help="Use the offline hash embedder")] = False,
+    force: Annotated[bool, typer.Option(help="Rebuild even if present")] = False,
 ) -> None:
-    """Chunk, embed and store the parsed corpus for the given config."""
+    """Chunk, embed and store the parsed corpus for the given config (text + vision as needed)."""
+    from docrag.eval.runner import ensure_indexes
     from docrag.index.store import build_index
+    from docrag.ingest.pipeline import load_parsed_corpus
 
     cfg = _resolve(arm, base, set_, limit)
-    build_index(cfg)
+    if force:
+        build_index(cfg, load_parsed_corpus(cfg), stub=stub, force=True)
+    meta, vmeta = ensure_indexes(cfg, stub=stub)
+    console.print_json(json.dumps({"text": meta, "vision": vmeta}, default=str))
 
 
 @app.command("eval-candidates")

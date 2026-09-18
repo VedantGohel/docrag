@@ -234,6 +234,7 @@ class VisionConfig(StrictModel):
     top_k_pages: int = Field(3, ge=1)
     batch_size: int = Field(2, ge=1)
     max_docs: int | None = None
+    doc_ids: list[str] | None = None  # explicit subset for CPU-only hosts (overrides max_docs)
     image_max_side: int = Field(1024, ge=256)
 
 
@@ -449,7 +450,9 @@ class PipelineConfig(StrictModel):
         keep = {
             "corpus": d["corpus"],
             "dpi": d["ingest"]["dpi"],
-            "vision": {k: v for k, v in d["vision"].items() if k in ("embedder", "max_docs")},
+            "vision": {
+                k: v for k, v in d["vision"].items() if k in ("embedder", "max_docs", "doc_ids")
+            },
             "vision_model": d["models"]["vision_embedders"][self.vision.embedder],
         }
         return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]

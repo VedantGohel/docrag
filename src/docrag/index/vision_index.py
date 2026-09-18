@@ -146,6 +146,20 @@ def get_vision_embedder(cfg: PipelineConfig, stub: bool = False) -> VisionEmbedd
 # ---------------------------------------------------------------------------------------
 
 
+def vision_subset(
+    cfg: PipelineConfig, parsed_docs: Sequence[ParsedDocument]
+) -> list[ParsedDocument]:
+    """Documents pipeline B indexes: an explicit ``vision.doc_ids`` list, else the first
+    ``vision.max_docs`` documents (sorted by doc id), else everything."""
+    docs = sorted(parsed_docs, key=lambda p: p.doc.doc_id)
+    if cfg.vision.doc_ids:
+        wanted = set(cfg.vision.doc_ids)
+        return [p for p in docs if p.doc.doc_id in wanted]
+    if cfg.vision.max_docs:
+        return docs[: cfg.vision.max_docs]
+    return docs
+
+
 def vision_dir(cfg: PipelineConfig) -> Path:
     return get_settings().processed_dir / "vision" / cfg.vision_index_signature()
 
@@ -167,7 +181,7 @@ def build_vision_index(
     out = vision_dir(cfg)
     meta_path = out / "meta.json"
     store = MultiVectorStore(vision_collection(cfg), cfg.vision_embedder_model.dim)
-    docs = list(parsed_docs)[: cfg.vision.max_docs] if cfg.vision.max_docs else list(parsed_docs)
+    docs = vision_subset(cfg, parsed_docs)
     expected = sum(len(p.pages) for p in docs)
     if meta_path.exists() and not force and store.exists() and store.count() == expected:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))

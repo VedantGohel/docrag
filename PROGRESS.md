@@ -48,6 +48,13 @@ Profile name: `cpu_api` (see `results/env.json`).
   readings + table summaries, every call content-cached). The layout parse therefore runs before any API key
   exists and is shared by every enrichment variant. Stub-enriched output goes to a `-stub` suffixed directory so
   it can never be mistaken for real enrichment.
+- **D12 (Phase 5)** ColSmol-256M measured on this CPU: model load 268 s, then ~60 s/page while sharing the CPU
+  with the Docling parse (expect ~30 s/page alone; 1,139 patches x 128 dims per page). The full corpus would take
+  2-4 days, so pipeline B indexes an explicit document subset (`vision.doc_ids`, else the first `vision.max_docs`
+  documents). Runs for pipelines B and C evaluate only questions whose gold document is in that subset, and the
+  report compares A, B and C on that common question subset. The subset will be chosen after the goldset exists
+  as the documents with the most verified questions, so that evaluation power is maximised; retrieval still
+  runs over every page of those documents.
 - **D11 (Phase 3)** Question generator = `gpt-5-mini` through the `openai` SDK (family `openai`), answerer =
   Claude (family `anthropic`); `assert_generator_differs_from_answerer()` runs at the start of candidate
   generation and every eval run. Candidates are proposed 2 per sampled page from a seeded, document-balanced,

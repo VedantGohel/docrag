@@ -251,6 +251,17 @@ def run_eval(
     if cfg.corpus.limit:
         doc_ids = {d.doc.doc_id for d in load_parsed_corpus(cfg, stub=stub)}
         gold = [g for g in gold if g.gold_doc_id in doc_ids]
+    if cfg.pipeline in ("B", "C") and (cfg.vision.doc_ids or cfg.vision.max_docs):
+        from docrag.index.vision_index import vision_subset
+
+        vision_ids = {d.doc.doc_id for d in vision_subset(cfg, load_parsed_corpus(cfg, stub=stub))}
+        gold = [g for g in gold if g.gold_doc_id in vision_ids]
+        log.info(
+            "pipeline %s restricted to vision subset: %d docs, %d questions",
+            cfg.pipeline,
+            len(vision_ids),
+            len(gold),
+        )
     started = datetime.now(UTC).isoformat()
     t0 = time.time()
     meta, vmeta = ensure_indexes(cfg, stub=stub)

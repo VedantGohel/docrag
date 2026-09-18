@@ -282,3 +282,15 @@ def test_parent_chunking_end_to_end(corpus: tuple[Path, Path]) -> None:
     index = load_index(cfg)
     child = next(c for c in index.chunks.values() if c.kind == "text" and c.parent_id)
     assert len(index.generation_text(child.chunk_id)) >= len(child.text)
+
+
+def test_vision_subset_restricts_pipeline_b_questions(corpus: tuple[Path, Path]) -> None:
+    manifest, gold = corpus
+    cfg = _cfg(manifest, gold, pipeline="B", **{"vision.doc_ids": ["BOLT_2024"]})
+    ingest_corpus(cfg, stub=True)
+    summary = run_eval(cfg, stub=True)
+    assert summary.n_questions == 3  # only BOLT questions
+    assert set(summary.per_category) == {"text_lookup", "numeric_computation"}
+    cfg2 = _cfg(manifest, gold, pipeline="B", **{"vision.max_docs": 1})
+    assert cfg2.vision_index_signature() != cfg.vision_index_signature()
+    assert run_eval(cfg2, stub=True).n_questions == 2  # ACME_2024 sorts first

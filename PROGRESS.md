@@ -75,6 +75,12 @@ Profile name: `cpu_api` (see `results/env.json`).
   read `filings.files[]`.
 - Full acquisition wall-clock: ~9 minutes (network + Chromium), 397 EDGAR requests.
 
+### Layout parse of the full corpus (running in background, started 2026-09-18 21:39 local)
+- `docrag ingest --stub` -> `data/processed/layout/<layout_signature>/` (Docling FAST, 200 DPI renders, figure crops)
+- Measured on full filings: AAPL_2023 61 pages in 5.5 min, AAPL_2024 60 pages in 5.6 min = **~5.5 s/page**
+  (front-matter-only estimate was 3 s/page; financial-statement pages are table-dense). Projected ~10 h for 6,521 pages.
+- Log: `results/logs/ingest_layout_full.log`. Resumable: already-parsed documents are skipped.
+
 ### Phase 2 — Naive baseline + eval harness skeleton (code done; real run blocked on API keys)
 - [x] `configs/ablations/naive_baseline.yaml`: pymupdf text dump, fixed 512-token chunks, bge-m3 dense-only top-5, no rerank
 - [x] Metrics module (hand-computed fixtures), DuckDB results store, runner, ablation sweep with one-factor validation

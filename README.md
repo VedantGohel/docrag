@@ -39,14 +39,35 @@ git clone <repo> docrag; cd docrag
 powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1   # uv, python, deps, chromium, env.json, tests
 Copy-Item .env.example .env           # fill in ANTHROPIC_API_KEY and OPENAI_API_KEY
 .\make.ps1 acquire -Limit 3           # smoke: 3 filings from EDGAR
-.\make.ps1 ingest  -Limit 3           # parse + enrich
+.\make.ps1 ingest  -Limit 3 -Stub     # key-free layout pass (CPU only, no API calls)
+.\make.ps1 ingest  -Limit 3           # enrichment (API): reuses the cached layout
 .\make.ps1 index   -Limit 3           # chunk + embed + store
 .\make.ps1 serve                      # http://localhost:8000  (demo UI at /)
 ```
 
-Linux/macOS: `make setup`, `make acquire LIMIT=3`, etc. Docker: `docker compose up --build`
-starts the app and Qdrant (`QDRANT_URL` is set automatically); without Docker, Qdrant runs in
-embedded local mode under `data/processed/qdrant`.
+Linux/macOS: `make setup`, `make acquire LIMIT=3`, `make ingest STUB=1`, etc. Docker:
+`docker compose up --build` starts the app and Qdrant (`QDRANT_URL` is set automatically);
+without Docker, Qdrant runs in embedded local mode under `data/processed/qdrant`.
+
+### The key-free layout pass
+
+Ingestion has two stages. `.\make.ps1 ingest -Stub` (= `uv run docrag ingest --stub`) runs
+the first one without any API key: page rendering, Docling layout parsing and figure crops
+for every filing, written to `data/processed/layout/<layout_signature>/`. This is the
+expensive part (about 5.5 s/page, roughly 10 h for the 6,521-page corpus on a 4-core CPU).
+
+* **Resumable.** Each filing is saved as soon as it is parsed; re-running the same command
+  skips filings that are already on disk, so the pass can be stopped and restarted freely.
+* **Reused by real enrichment.** `.\make.ps1 ingest` (no `-Stub`) loads the cached layout and
+  only makes the API calls (figure readings, table summaries), each of which is
+  content-cached. Stub-enriched output lives in a separate `parsed/<signature>-stub/`
+  directory and is never mistaken for real enrichment.
+* `-Force` re-does cached work, **including the layout parse**; do not pass it to `ingest`
+  unless you intend to spend the CPU hours again.
+
+Every `docrag` command also writes a plain-text UTF-8 log to
+`results/logs/<command>_<YYYYmmdd-HHMMSS>.log` (same content as the console, without colour
+codes), so there is no need to pipe output through `Tee-Object`.
 
 Offline smoke of the whole pipeline (no keys, no model downloads): `uv run pytest -q`
 runs a 3-document synthetic corpus through pipelines A, B and C with stub models.
@@ -69,7 +90,7 @@ sweep's cost before starting.
 |---|---|
 | `docrag env` | detect hardware/software profile → `results/env.json` |
 | `docrag acquire [--limit N]` | download 10-K filings, convert to PDF, write manifest |
-| `docrag ingest [--arm A] [--limit N] [--stub]` | render, layout-parse, enrich (figures via VLM, table summaries) |
+| `docrag ingest [--arm A] [--limit N] [--stub]` | render, layout-parse, enrich (figures via VLM, table summaries); `--stub` = key-free layout pass |
 | `docrag index [--arm A]` | chunk, embed, store (text and/or vision index) |
 | `docrag eval-candidates` | propose ~260 Q/A candidates with the different-family generator |
 | `docrag eval-review` | human verification TUI → `data/eval/goldset.jsonl` |

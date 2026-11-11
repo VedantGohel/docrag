@@ -20,7 +20,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from rich.console import Console
 from rich.table import Table
 
 from docrag.config import REPO_ROOT, PipelineConfig, get_settings
@@ -33,10 +32,10 @@ from docrag.ingest.tables import TableSummarizer
 from docrag.schemas import Document, ElementType, ParsedDocument
 from docrag.utils.cache import get_cache
 from docrag.utils.cost import get_tracker
-from docrag.utils.logging import get_logger
+from docrag.utils.logging import get_console, get_logger
 
 log = get_logger(__name__)
-console = Console()
+console = get_console()
 
 
 # ---------------------------------------------------------------------------------------

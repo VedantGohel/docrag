@@ -1,24 +1,33 @@
 <#
 .SYNOPSIS
-  Windows equivalent of the Makefile.  Usage:  .\make.ps1 <target> [-Arm name] [-Limit n]
+  Windows equivalent of the Makefile.  Usage:  .\make.ps1 <target> [-Arm name] [-Limit n] [-Stub] [-Force] [-DryRun]
   Targets: setup acquire ingest index eval-candidates eval-review ablate report serve test lint fmt docker-up docker-down env spend
+  -Stub   key-free pass: stub LLM/VLM and offline hash embedder (ingest, index, eval-candidates, ablate)
+  -Force  redo work that is already cached (acquire, ingest, index). CAUTION: ingest -Force re-runs the ~10 h layout parse.
+  -DryRun print the commands without running them
 #>
 param(
     [Parameter(Position = 0)][string]$Target = "help",
     [string]$Arm = "",
-    [int]$Limit = 0
+    [int]$Limit = 0,
+    [switch]$Stub,
+    [switch]$Force,
+    [switch]$DryRun
 )
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 function Invoke-Step([string[]]$cmd) {
     Write-Host ">> $($cmd -join ' ')" -ForegroundColor Cyan
+    if ($DryRun) { return }
     & $cmd[0] $cmd[1..($cmd.Length - 1)]
-    if ($LASTEXITCODE -ne 0) { throw "command failed with exit code $LASTEXITCODE: $($cmd -join ' ')" }
+    if ($LASTEXITCODE -ne 0) { throw "command failed with exit code ${LASTEXITCODE}: $($cmd -join ' ')" }
 }
 
 $armFlag = @(); if ($Arm) { $armFlag = @("--arm", $Arm) }
 $limitFlag = @(); if ($Limit -gt 0) { $limitFlag = @("--limit", "$Limit") }
+$stubFlag = @(); if ($Stub) { $stubFlag = @("--stub") }
+$forceFlag = @(); if ($Force) { $forceFlag = @("--force") }
 
 switch ($Target) {
     "setup" {
@@ -27,12 +36,12 @@ switch ($Target) {
         Invoke-Step @("uv", "run", "docrag", "env")
     }
     "env"             { Invoke-Step (@("uv", "run", "docrag", "env")) }
-    "acquire"         { Invoke-Step (@("uv", "run", "docrag", "acquire") + $limitFlag) }
-    "ingest"          { Invoke-Step (@("uv", "run", "docrag", "ingest") + $armFlag + $limitFlag) }
-    "index"           { Invoke-Step (@("uv", "run", "docrag", "index") + $armFlag + $limitFlag) }
-    "eval-candidates" { Invoke-Step (@("uv", "run", "docrag", "eval-candidates") + $limitFlag) }
+    "acquire"         { Invoke-Step (@("uv", "run", "docrag", "acquire") + $limitFlag + $forceFlag) }
+    "ingest"          { Invoke-Step (@("uv", "run", "docrag", "ingest") + $armFlag + $limitFlag + $stubFlag + $forceFlag) }
+    "index"           { Invoke-Step (@("uv", "run", "docrag", "index") + $armFlag + $limitFlag + $stubFlag + $forceFlag) }
+    "eval-candidates" { Invoke-Step (@("uv", "run", "docrag", "eval-candidates") + $limitFlag + $stubFlag) }
     "eval-review"     { Invoke-Step (@("uv", "run", "docrag", "eval-review")) }
-    "ablate"          { Invoke-Step (@("uv", "run", "docrag", "ablate") + $limitFlag) }
+    "ablate"          { Invoke-Step (@("uv", "run", "docrag", "ablate") + $limitFlag + $stubFlag) }
     "report"          { Invoke-Step (@("uv", "run", "docrag", "report")) }
     "serve"           { Invoke-Step (@("uv", "run", "docrag", "serve") + $armFlag) }
     "test"            { Invoke-Step @("uv", "run", "pytest", "--cov=docrag", "--cov-report=term-missing") }
@@ -49,6 +58,6 @@ switch ($Target) {
     "docker-up"   { Invoke-Step @("docker", "compose", "up", "--build", "-d") }
     "docker-down" { Invoke-Step @("docker", "compose", "down") }
     default {
-        Get-Content $PSCommandPath | Select-Object -First 5
+        Get-Content $PSCommandPath | Select-Object -First 8
     }
 }

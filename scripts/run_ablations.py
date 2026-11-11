@@ -4,7 +4,8 @@ Usage:
     uv run python scripts/run_ablations.py [--only arm ...] [--max-questions N] [--stub] [--dry-run]
 
 Equivalent to ``docrag ablate`` followed by ``docrag report``; kept as a script so the sweep can be
-launched with nohup / Task Scheduler and its log captured in results/logs/.
+launched with nohup / Task Scheduler; like every docrag command it writes a plain-text UTF-8
+log to results/logs/ablate_<YYYYmmdd-HHMMSS>.log.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from docrag.config import DEFAULT_BASE_CONFIG, get_settings
 from docrag.eval.report import build_report
 from docrag.eval.runner import run_ablations
 from docrag.utils.cost import SpendCeilingExceeded
-from docrag.utils.logging import configure_logging
+from docrag.utils.logging import command_log_path, configure_logging, write_log_header
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,7 +33,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-report", action="store_true")
     args = p.parse_args(argv)
     settings = get_settings()
-    configure_logging(settings.docrag_log_level, settings.docrag_log_json)
+    configure_logging(
+        settings.docrag_log_level,
+        settings.docrag_log_json,
+        log_file=command_log_path("ablate", settings.results_dir / "logs"),
+    )
+    write_log_header("scripts/run_ablations.py " + " ".join(sys.argv[1:] if argv is None else argv))
     try:
         run_ablations(
             args.base,

@@ -22,7 +22,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import Prompt
 
@@ -32,8 +31,9 @@ from docrag.eval.metrics import parse_numbers
 from docrag.eval.review_cli import open_image
 from docrag.ingest.pipeline import load_parsed_corpus
 from docrag.schemas import Element, ElementType, ParsedDocument
+from docrag.utils.logging import get_console
 
-console = Console()
+console = get_console()
 CHART_TYPES = [
     "simple_bar",
     "grouped_bar",

@@ -3,8 +3,14 @@ UV ?= uv
 RUN := $(UV) run
 ARM ?=
 LIMIT ?=
+# STUB=1: key-free pass (stub LLM/VLM, offline hash embedder). FORCE=1: redo cached work
+# (CAUTION: ingest FORCE=1 re-runs the ~10 h layout parse).
+STUB ?=
+FORCE ?=
 ARMFLAG := $(if $(ARM),--arm $(ARM),)
 LIMITFLAG := $(if $(LIMIT),--limit $(LIMIT),)
+STUBFLAG := $(if $(STUB),--stub,)
+FORCEFLAG := $(if $(FORCE),--force,)
 
 .PHONY: setup acquire ingest index eval-candidates eval-review ablate report serve test lint docker-up docker-down env spend
 
@@ -16,23 +22,23 @@ setup:            ## Create venv, install pinned deps, playwright chromium, writ
 env:
 	$(RUN) docrag env
 
-acquire:          ## Download 10-K filings from EDGAR (LIMIT=n for smoke runs)
-	$(RUN) docrag acquire $(LIMITFLAG)
+acquire:          ## Download 10-K filings from EDGAR (LIMIT=n for smoke runs, FORCE=1)
+	$(RUN) docrag acquire $(LIMITFLAG) $(FORCEFLAG)
 
-ingest:           ## Parse corpus into typed elements (ARM=..., LIMIT=n)
-	$(RUN) docrag ingest $(ARMFLAG) $(LIMITFLAG)
+ingest:           ## Parse corpus into typed elements (ARM=..., LIMIT=n, STUB=1 = key-free layout pass, FORCE=1)
+	$(RUN) docrag ingest $(ARMFLAG) $(LIMITFLAG) $(STUBFLAG) $(FORCEFLAG)
 
-index:            ## Chunk + embed + store (ARM=..., LIMIT=n)
-	$(RUN) docrag index $(ARMFLAG) $(LIMITFLAG)
+index:            ## Chunk + embed + store (ARM=..., LIMIT=n, STUB=1, FORCE=1)
+	$(RUN) docrag index $(ARMFLAG) $(LIMITFLAG) $(STUBFLAG) $(FORCEFLAG)
 
-eval-candidates:  ## Generate candidate Q/A pairs for human review
-	$(RUN) docrag eval-candidates $(LIMITFLAG)
+eval-candidates:  ## Generate candidate Q/A pairs for human review (STUB=1)
+	$(RUN) docrag eval-candidates $(LIMITFLAG) $(STUBFLAG)
 
 eval-review:      ## Human review TUI for candidates -> goldset
 	$(RUN) docrag eval-review
 
-ablate:           ## Run all ablation arms
-	$(RUN) docrag ablate $(LIMITFLAG)
+ablate:           ## Run all ablation arms (STUB=1)
+	$(RUN) docrag ablate $(LIMITFLAG) $(STUBFLAG)
 
 report:           ## Regenerate results/tables and results/figures
 	$(RUN) docrag report

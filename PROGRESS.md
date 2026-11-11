@@ -60,6 +60,13 @@ Profile name: `cpu_api` (see `results/env.json`).
   generation and every eval run. Candidates are proposed 2 per sampled page from a seeded, document-balanced,
   stratified page sample (figure / table / text pages).
 
+- **D13 (free-tier pass, Task 1)** Every `docrag` command writes its own plain-text UTF-8 log,
+  `results/logs/<command>_<YYYYmmdd-HHMMSS>.log`: log records through a plain formatter plus a mirror of
+  everything printed on the shared rich console (`docrag.utils.logging.get_console()`), without colour or
+  markup. Reason: PowerShell 5.1 `Tee-Object` writes UTF-16 and left `ingest_layout_full.log` with mixed
+  encodings. The console output is unchanged. `make.ps1` gained `-Stub`, `-Force` and `-DryRun`
+  (Makefile: `STUB=1`, `FORCE=1`, and `make -n`), passed to every command that accepts them.
+
 ## Phase log
 
 ### Phase 0 — Scaffold and environment

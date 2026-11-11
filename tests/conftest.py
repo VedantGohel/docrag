@@ -30,6 +30,9 @@ def _isolated_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     reset_tracker_singleton()
     reset_llm_clients()
     yield
+    from docrag.utils.logging import close_log_file
+
+    close_log_file()
     get_settings.cache_clear()
     reset_cache_singleton()
     reset_tracker_singleton()

@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw
-from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.table import Table
@@ -30,8 +29,9 @@ from docrag.config import REPO_ROOT, get_settings
 from docrag.eval.generate_candidates import TARGET_MIX
 from docrag.ingest.render import page_image_path
 from docrag.schemas import CandidateRecord, GoldRecord
+from docrag.utils.logging import get_console
 
-console = Console()
+console = get_console()
 
 ACTIONS = {"a": "accepted", "e": "edited", "r": "rejected", "s": "skipped", "q": "quit"}
 

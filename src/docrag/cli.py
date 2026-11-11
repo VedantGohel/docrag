@@ -7,11 +7,11 @@ optional runtime dependencies (models, API keys) are configured.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Annotated
 
 import typer
-from rich.console import Console
 from rich.table import Table
 
 from docrag.config import (
@@ -24,14 +24,19 @@ from docrag.config import (
     list_ablation_files,
     load_config,
 )
-from docrag.utils.logging import configure_logging
+from docrag.utils.logging import (
+    command_log_path,
+    configure_logging,
+    get_console,
+    write_log_header,
+)
 
 app = typer.Typer(
     help="DocRAG: multimodal RAG over documents with tables and charts.", no_args_is_help=True
 )
 config_app = typer.Typer(help="Inspect resolved configs and run hashes.")
 app.add_typer(config_app, name="config")
-console = Console()
+console = get_console()
 
 ArmOpt = Annotated[
     str | None,
@@ -71,11 +76,22 @@ def _resolve(
 
 @app.callback()
 def _main(
-    log_level: Annotated[str, typer.Option(help="Log level.")] = "INFO",
+    ctx: typer.Context,
+    log_level: Annotated[
+        str | None, typer.Option(help="Log level (default: DOCRAG_LOG_LEVEL).")
+    ] = None,
     json_logs: Annotated[bool, typer.Option(help="Emit JSON lines instead of rich logs.")] = False,
 ) -> None:
     settings = get_settings()
-    configure_logging(log_level or settings.docrag_log_level, json_logs or settings.docrag_log_json)
+    command = ctx.invoked_subcommand
+    log_file = command_log_path(command, settings.results_dir / "logs") if command else None
+    configure_logging(
+        log_level or settings.docrag_log_level,
+        json_logs or settings.docrag_log_json,
+        force=True,
+        log_file=log_file,
+    )
+    write_log_header(f"docrag {' '.join(sys.argv[1:])}")
 
 
 # ---------------------------------------------------------------------------------------

@@ -13,15 +13,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import Prompt
 
 from docrag.config import get_settings
 from docrag.eval import results_db
 from docrag.eval.metrics import cohens_kappa
+from docrag.utils.logging import get_console
 
-console = Console()
+console = get_console()
 
 
 def sample_for_validation(

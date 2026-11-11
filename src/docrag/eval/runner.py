@@ -16,7 +16,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from rich.console import Console
 from rich.table import Table
 
 from docrag.config import (
@@ -53,10 +52,10 @@ from docrag.schemas import (
     RunSummary,
 )
 from docrag.utils.cost import SpendCeilingExceeded, get_tracker
-from docrag.utils.logging import get_logger, new_request_id
+from docrag.utils.logging import get_console, get_logger, new_request_id
 
 log = get_logger(__name__)
-console = Console()
+console = get_console()
 
 
 def load_goldset(path: str | Path) -> list[GoldRecord]:

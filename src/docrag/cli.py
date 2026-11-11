@@ -314,7 +314,9 @@ def judge_validate(
     """Label a sample of judged answers by hand and compute Cohen's kappa vs the LLM judge."""
     from docrag.eval.judge_validation import run_labeling, write_report
 
-    rh = run_hash or load_config(base, inline={"run.arm_kind": "base"}).run_hash()
+    cfg = load_config(base, inline={"run.arm_kind": "base"})
+    cfg.assert_eval_families()
+    rh = run_hash or cfg.run_hash()
     labels = run_labeling(rh, n=n, labeler=labeler)
     console.print(f"wrote {write_report(labels, rh)}")
 
@@ -333,6 +335,47 @@ def chart_label(
     cfg = _resolve(None, base, set_)
     labels = run_labeling(cfg, n=n, labeler=labeler)
     console.print(f"wrote {write_results(labels, tol=tolerance)}")
+
+
+@app.command("check-models")
+def check_models_cmd(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    probe: Annotated[
+        bool, typer.Option(help="Also send one text and one image call per configured model")
+    ] = True,
+    max_calls: Annotated[int, typer.Option(help="Hard cap on real API calls")] = 10,
+) -> None:
+    """Check configured model ids against the providers' model lists and probe text + image calls."""
+    from docrag.generate.model_check import check_models
+
+    cfg = load_config(base)
+    result = check_models(cfg, probe=probe, max_calls=max_calls)
+
+    def mark(v: bool | None) -> str:
+        return "-" if v is None else ("yes" if v else "NO")
+
+    t = Table(title=f"Configured models ({base.name})")
+    for col in ("roles", "model", "key set", "listed", "vision", "text", "image", "notes"):
+        t.add_column(col, overflow="fold")
+    for m in result.models:
+        t.add_row(
+            ", ".join(m.roles),
+            m.cfg.model,
+            "yes" if m.key_set else "no",
+            mark(m.listed),
+            mark(m.vision),
+            mark(m.text_ok),
+            mark(m.image_ok),
+            "; ".join(m.notes),
+        )
+    console.print(t)
+    for endpoint, entries in result.available.items():
+        ids = [e["id"] + (" [vision]" if e["vision"] else "") for e in entries]
+        console.print(f"{endpoint}: {len(ids)} models listed")
+        console.print("  " + ", ".join(ids), soft_wrap=True, markup=False, highlight=False)
+    console.print(f"real API calls made: {result.calls_made} (cap {max_calls})")
+    if not result.ok:
+        raise typer.Exit(code=1)
 
 
 @app.command()

@@ -243,7 +243,7 @@ def run_eval(
     arm_factor: str | None = None,
     db_path: Path | None = None,
 ) -> RunSummary:
-    cfg.assert_generator_differs_from_answerer()
+    cfg.assert_eval_families()
     gold = list(goldset) if goldset is not None else load_goldset(cfg.eval.goldset)
     if max_questions:
         gold = gold[:max_questions]
@@ -390,6 +390,8 @@ def run_ablations(
         arms.append((cfg, factor))
     if only and "base" not in only:
         arms = [a for a in arms if a[1] != "base"]
+    for cfg, _ in arms:  # family rules for every arm, before anything is spent
+        cfg.assert_eval_families()
     gold = load_goldset(base_cfg.eval.goldset)
     n_q = min(len(gold), max_questions) if max_questions else len(gold)
     t = Table(title="Ablation plan")

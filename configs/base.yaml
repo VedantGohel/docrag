@@ -1,6 +1,9 @@
-# DocRAG base pipeline configuration.
+# DocRAG base pipeline configuration (free API tiers, $0 API cost).
 # Every ablation arm in configs/ablations/ overrides EXACTLY ONE factor of this file.
 # The run hash (sha256 of the resolved functional config) is the primary key in results/runs.duckdb.
+#
+# The original paid stack (Claude + gpt-5-mini) is kept unchanged in configs/base_paid.yaml and is
+# selected with `--base configs/base_paid.yaml`. Only the `models:` LLM entries differ.
 
 run:
   name: base
@@ -70,81 +73,86 @@ generation:
 
 eval:
   goldset: data/eval/goldset.jsonl
-  judge: judge            # key into models.*
+  judge: judge            # key into models.*  (family MUST differ from answerer)
   question_generator: question_generator  # key into models.*  (family MUST differ from answerer)
   k_values: [1, 3, 5, 10]
   numeric_default_tolerance: 0.01   # relative tolerance for numeric exact-match when a question sets none
 
+# ---------------------------------------------------------------------------------------------
+# Models. All LLM/VLM roles go through the `openai_compatible` provider on free API tiers.
+#
+#   family "mistral": answerer, table_llm, transform_llm (Mistral Small), generator_alt (Mistral Large)
+#   family "google" : chart_vlm, question_generator, judge (Gemini Flash-Lite)
+#
+# The question generator AND the judge are a different family from the answerer; both rules
+# are asserted at the start of eval-candidates, run, ablate and judge-validate.
+#
+# !! MODEL IDS BELOW ARE UNVERIFIED PLACEHOLDERS !!  They were taken from the providers' public
+# docs on 2026-11-11 because no API keys were available to call the model-list endpoints.
+# After putting MISTRAL_API_KEY and GEMINI_API_KEY in .env, run
+#     uv run docrag check-models          # lists models, checks every ID below, probes text+image
+# and replace any ID it reports as missing. Changing chart_vlm / table_llm IDs changes the
+# parse signature (enrichment is redone for the new model; the layout parse is not).
+# ---------------------------------------------------------------------------------------------
 models:
-  answerer:
-    provider: anthropic
-    model: claude-haiku-4-5
-    family: anthropic
-    input_price_per_m: 1.00
-    output_price_per_m: 5.00
-    max_tokens: 1024
-    thinking: none
-    effort: null
-  generator_alt:
-    provider: anthropic
-    model: claude-sonnet-5
-    family: anthropic
-    input_price_per_m: 2.00
-    output_price_per_m: 10.00
-    max_tokens: 1024
-    thinking: adaptive
-    effort: low
-    temperature_supported: false
-  judge:
-    provider: anthropic
-    model: claude-sonnet-5
-    family: anthropic
-    input_price_per_m: 2.00
-    output_price_per_m: 10.00
-    max_tokens: 512
-    thinking: none
-    effort: null
-    temperature_supported: false
-  chart_vlm:
-    provider: anthropic
-    model: claude-sonnet-5
-    family: anthropic
-    input_price_per_m: 2.00
-    output_price_per_m: 10.00
-    max_tokens: 2048
-    thinking: none
-    effort: null
-    temperature_supported: false
-  table_llm:
-    provider: anthropic
-    model: claude-haiku-4-5
-    family: anthropic
-    input_price_per_m: 1.00
-    output_price_per_m: 5.00
-    max_tokens: 300
-    thinking: none
-    effort: null
-  transform_llm:
-    provider: anthropic
-    model: claude-haiku-4-5
-    family: anthropic
-    input_price_per_m: 1.00
-    output_price_per_m: 5.00
-    max_tokens: 512
-    thinking: none
-    effort: null
-  question_generator:
+  # ---- Mistral Small: default answerer, table summaries, query transforms ----
+  answerer: &mistral_small
     provider: openai_compatible
-    model: gpt-5-mini
-    family: openai
-    api_key_env: OPENAI_API_KEY
-    base_url_env: OPENAI_BASE_URL
-    input_price_per_m: 0.25
-    output_price_per_m: 2.00
+    model: mistral-small-2603          # PLACEHOLDER (Mistral Small 4, v26.03). Vision support NOT confirmed
+                                       # in the public model card: check `capabilities.vision` in check-models.
+    family: mistral
+    api_key_env: MISTRAL_API_KEY
+    base_url: https://api.mistral.ai/v1
+    input_price_per_m: 0.0             # free tier; tokens are still recorded in the usage ledger
+    output_price_per_m: 0.0
+    max_tokens: 1024
+    max_tokens_param: max_tokens       # Mistral does not accept max_completion_tokens
+    temperature_supported: true
+    structured_output: json_schema     # fallback if the endpoint rejects a schema: json_object
+    reasoning_effort: null             # provider default; set e.g. "none" / "low" after check-models
+    supports_images: true
+    image_max_side: null               # callers already cap images at vision.image_max_side
+    max_images: 8                      # CONFIRM in Mistral docs/console (per-request image cap)
+    max_image_bytes: 10000000          # CONFIRM (10 MB per image)
+  table_llm:
+    <<: *mistral_small
+    max_tokens: 300
+  transform_llm:
+    <<: *mistral_small
+    max_tokens: 512
+
+  # ---- Mistral Large: the generator ablation arm (configs/ablations/generator_alt.yaml) ----
+  generator_alt:
+    <<: *mistral_small
+    model: mistral-large-latest        # PLACEHOLDER alias (Mistral Large 4, v26.10): replace with the dated
+                                       # ID from check-models so runs are pinned to one model version.
+    max_tokens: 1024
+
+  # ---- Gemini Flash-Lite: chart VLM, question generator, judge ----
+  chart_vlm: &gemini_flash_lite
+    provider: openai_compatible
+    model: gemini-3.5-flash-lite       # PLACEHOLDER (newest stable Flash-Lite in the public model list)
+    family: google
+    api_key_env: GEMINI_API_KEY
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    input_price_per_m: 0.0
+    output_price_per_m: 0.0
+    max_tokens: 4096                   # includes thinking tokens: Gemini 3.x cannot disable thinking
+    max_tokens_param: max_tokens
+    temperature_supported: false       # Google advises leaving temperature at its default for Gemini 3.x
+    structured_output: json_schema     # fallback: json_object
+    reasoning_effort: low              # lowest documented setting that Gemini 3.x accepts everywhere
+    supports_images: true
+    image_max_side: null
+    max_images: null
+    max_image_bytes: 15000000          # CONFIRM (inline requests are limited to ~20 MB in total)
+  question_generator:
+    <<: *gemini_flash_lite
     max_tokens: 4096
-    thinking: none
-    effort: null
-    temperature_supported: false
+  judge:
+    <<: *gemini_flash_lite
+    max_tokens: 1024
+
   embedders:
     bge-m3:
       hf_id: BAAI/bge-m3

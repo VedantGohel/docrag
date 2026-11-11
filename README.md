@@ -37,7 +37,7 @@ See `PROGRESS.md` for the decision log.
 ```powershell
 git clone <repo> docrag; cd docrag
 powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1   # uv, python, deps, chromium, env.json, tests
-Copy-Item .env.example .env           # fill in ANTHROPIC_API_KEY and OPENAI_API_KEY
+Copy-Item .env.example .env           # fill in MISTRAL_API_KEY and GEMINI_API_KEY (free tiers)
 .\make.ps1 acquire -Limit 3           # smoke: 3 filings from EDGAR
 .\make.ps1 ingest  -Limit 3 -Stub     # key-free layout pass (CPU only, no API calls)
 .\make.ps1 ingest  -Limit 3           # enrichment (API): reuses the cached layout

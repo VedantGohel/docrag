@@ -1,0 +1,4 @@
+# Generator ablation arm: swaps the answerer for models.generator_alt of the selected base config
+# (free stack: the larger Mistral model; base_paid.yaml: Claude Sonnet).
+run: {name: generator_alt}
+generation: {model: generator_alt}

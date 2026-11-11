@@ -187,7 +187,7 @@ def generate_candidates(
     stub: bool = False,
     parsed_docs: list[ParsedDocument] | None = None,
 ) -> list[CandidateRecord]:
-    cfg.assert_generator_differs_from_answerer()
+    cfg.assert_eval_families()
     settings = get_settings()
     out_path = out_path or (settings.eval_dir / "candidates.jsonl")
     parsed_docs = parsed_docs if parsed_docs is not None else load_parsed_corpus(cfg, stub=stub)

@@ -1,2 +1,0 @@
-run: {name: generator_sonnet}
-generation: {model: generator_alt}

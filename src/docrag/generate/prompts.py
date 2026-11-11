@@ -24,6 +24,12 @@ PROMPTS: dict[str, dict[str, str]] = {
             'Respond with JSON: {{"answer": string, "citations": [element_id, ...], '
             '"refused": boolean, "reasoning": one short sentence}}.'
         ),
+        # Appended to the system prompt when a model's structured_output mode is not
+        # "json_schema" (the endpoint does not enforce the schema itself).
+        "json_schema_instruction": (
+            "Respond with a single JSON object and nothing else (no prose, no code fences). "
+            "The object must conform to this JSON Schema:\n{schema}"
+        ),
         "chart_system": (
             "You are an expert at reading charts from financial reports. Extract the data faithfully. "
             "Never invent values: if a value cannot be read, use an empty string."
@@ -91,8 +97,9 @@ PROMPTS: dict[str, dict[str, str]] = {
             "- unanswerable: a plausible question about this company that this page (and typical 10-Ks) "
             "cannot answer; answer must be 'unanswerable'\n"
             "For each pair give: question, answer (short), answer_type (numeric|string|boolean|unanswerable), "
-            "tolerance (relative, e.g. 0.01, numeric only), gold_element_hint (the table/figure/paragraph the "
-            "answer comes from, described briefly), difficulty (easy|medium|hard), notes.\n"
+            "tolerance (relative, e.g. 0.01, numeric only), gold_element_ids (the ids, copied from the "
+            "element list below, of the table/figure/paragraph the answer comes from), "
+            "difficulty (easy|medium|hard), notes.\n"
             'Return JSON: {{"items": [ ... ]}}.'
         ),
     }

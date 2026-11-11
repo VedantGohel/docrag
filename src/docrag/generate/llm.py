@@ -4,7 +4,10 @@ Providers:
 
 * ``anthropic``          - official ``anthropic`` SDK (Claude models)
 * ``openai_compatible``  - official ``openai`` SDK against any OpenAI-compatible endpoint
-                           (OpenAI, Gemini's compatibility endpoint, OpenRouter, ...)
+                           (Mistral, Gemini's compatibility endpoint, OpenAI, OpenRouter, ...).
+                           Endpoint differences (token-limit parameter name, temperature,
+                           structured-output mode, reasoning effort, image limits) come from
+                           the model's config entry, never from branches on a provider name.
 * ``stub``               - deterministic offline responses for tests and CI
 
 Every call is cached by the SHA-256 of (model, system, messages incl. image bytes, schema,
@@ -15,6 +18,7 @@ misses are priced with the model config and recorded against the spend ceiling.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import re
 import threading
@@ -25,6 +29,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from docrag.config import LLMModelConfig, get_settings
+from docrag.generate.prompts import get_prompt
 from docrag.schemas import Usage
 from docrag.utils.cache import ContentCache, content_key, get_cache
 from docrag.utils.cost import SpendTracker, get_tracker, price
@@ -136,6 +141,7 @@ class LLMClient:
     ) -> LLMResponse:
         max_tokens = max_tokens or self.cfg.max_tokens
         json_schema = _schema_dict(schema)
+        messages = self._prepare_images(messages)
         key = content_key(
             self.cfg.provider,
             self.cfg.model,
@@ -143,9 +149,11 @@ class LLMClient:
             _messages_fingerprint(messages),
             json_schema,
             max_tokens,
-            temperature,
+            temperature if self.cfg.temperature_supported else None,
             self.cfg.thinking,
             self.cfg.effort,
+            self.cfg.structured_output if json_schema is not None else None,
+            self.cfg.reasoning_effort,
             self.prompt_version,
         )
         if use_cache:
@@ -172,6 +180,58 @@ class LLMClient:
             self.cache.set(namespace, key, {"text": resp.text, "stop_reason": resp.stop_reason})
         resp.parsed = _parse(schema, resp.text) if schema else None
         return resp
+
+    # -- image limits (config-driven) ---------------------------------------------------
+    def _prepare_images(self, messages: Sequence[Message]) -> list[Message]:
+        """Apply the model's image limits: downscale to ``image_max_side``; refuse (never
+        silently drop) images beyond ``max_images`` or larger than ``max_image_bytes``."""
+        cfg = self.cfg
+        n_images = sum(isinstance(p, ImagePart) for m in messages for p in m.parts)
+        if n_images == 0:
+            return list(messages)
+        if not cfg.supports_images:
+            raise LLMError(f"{cfg.model} is configured with supports_images=false but got images")
+        if cfg.max_images is not None and n_images > cfg.max_images:
+            raise LLMError(
+                f"{cfg.model}: {n_images} images in one request exceeds max_images={cfg.max_images}"
+            )
+        out: list[Message] = []
+        for m in messages:
+            parts: list[Part] = []
+            for p in m.parts:
+                if isinstance(p, ImagePart):
+                    if cfg.image_max_side is not None:
+                        p = _downscale(p, cfg.image_max_side)
+                    if cfg.max_image_bytes is not None and len(p.png_bytes) > cfg.max_image_bytes:
+                        raise LLMError(
+                            f"{cfg.model}: image of {len(p.png_bytes)} bytes exceeds "
+                            f"max_image_bytes={cfg.max_image_bytes}; lower image_max_side"
+                        )
+                parts.append(p)
+            out.append(Message(m.role, parts))
+        return out
+
+    def _get_openai_client(self) -> Any:
+        import openai
+
+        with self._lock:
+            if self._client is None:
+                settings = get_settings()
+                env = self.cfg.api_key_env or "OPENAI_API_KEY"
+                key = settings.api_key_for_env(env)
+                if not key:
+                    raise LLMError(f"missing API key {env}")
+                base_url = self.cfg.base_url or settings.base_url_for_env(self.cfg.base_url_env)
+                self._client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=4)
+            return self._client
+
+    def list_models(self) -> list[Any]:
+        """Raw entries of the endpoint's model list (``GET /models``); one API call."""
+        if self.cfg.provider != "openai_compatible":
+            raise LLMError(
+                f"list_models is only supported for openai_compatible, not {self.cfg.provider}"
+            )
+        return list(self._get_openai_client().models.list())
 
     # -- providers ----------------------------------------------------------------------
     def _call(
@@ -275,15 +335,14 @@ class LLMClient:
     ) -> LLMResponse:
         import openai
 
-        with self._lock:
-            if self._client is None:
-                settings = get_settings()
-                env = self.cfg.api_key_env or "OPENAI_API_KEY"
-                key = settings.api_key_for_env(env)
-                if not key:
-                    raise LLMError(f"missing API key {env}")
-                base_url = settings.base_url_for_env(self.cfg.base_url_env)
-                self._client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=4)
+        client = self._get_openai_client()
+        mode = self.cfg.structured_output
+        if json_schema is not None and mode != "json_schema":
+            # The endpoint does not enforce the schema: state it in the system prompt instead.
+            instruction = get_prompt(self.prompt_version, "json_schema_instruction").format(
+                schema=json.dumps(json_schema, sort_keys=True)
+            )
+            system = f"{system}\n\n{instruction}" if system else instruction
         oa_msgs: list[dict[str, Any]] = []
         if system:
             oa_msgs.append({"role": "system", "content": system})
@@ -304,23 +363,27 @@ class LLMClient:
         kwargs: dict[str, Any] = {
             "model": self.cfg.model,
             "messages": oa_msgs,
-            "max_completion_tokens": max_tokens,
+            self.cfg.max_tokens_param: max_tokens,
         }
         if temperature is not None and self.cfg.temperature_supported:
             kwargs["temperature"] = temperature
-        if json_schema is not None:
+        if self.cfg.reasoning_effort:
+            kwargs["reasoning_effort"] = self.cfg.reasoning_effort
+        if json_schema is not None and mode == "json_schema":
             kwargs["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {"name": "response", "schema": json_schema, "strict": False},
             }
+        elif json_schema is not None and mode == "json_object":
+            kwargs["response_format"] = {"type": "json_object"}
         try:
-            resp = self._client.chat.completions.create(**kwargs)
+            resp = client.chat.completions.create(**kwargs)
         except openai.APIStatusError as e:
             raise LLMError(f"openai {e.status_code}: {e.message}") from e
         except openai.APIConnectionError as e:
             raise LLMError(f"openai connection error: {e}") from e
         choice = resp.choices[0]
-        text = choice.message.content or ""
+        text = _content_text(choice.message.content)
         u = resp.usage
         cached = 0
         if u is not None and getattr(u, "prompt_tokens_details", None) is not None:
@@ -336,6 +399,38 @@ class LLMClient:
 # ---------------------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------------------
+
+
+def _content_text(content: Any) -> str:
+    """Message content as text. Some endpoints return a list of typed chunks (e.g. thinking
+    chunks followed by text chunks) instead of a plain string; only the text is kept."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    out: list[str] = []
+    for chunk in content:
+        ctype = chunk.get("type") if isinstance(chunk, dict) else getattr(chunk, "type", None)
+        text = chunk.get("text") if isinstance(chunk, dict) else getattr(chunk, "text", None)
+        if ctype == "text" and isinstance(text, str):
+            out.append(text)
+    return "".join(out)
+
+
+def _downscale(part: ImagePart, max_side: int) -> ImagePart:
+    from PIL import Image
+
+    with Image.open(io.BytesIO(part.png_bytes)) as im:
+        w, h = im.size
+        if max(w, h) <= max_side:
+            return part
+        scale = max_side / max(w, h)
+        small = im.convert("RGB").resize(
+            (max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS
+        )
+    buf = io.BytesIO()
+    small.save(buf, format="PNG", optimize=True)
+    return ImagePart(buf.getvalue(), "image/png")
 
 
 def _schema_dict(schema: type[BaseModel] | dict[str, Any] | None) -> dict[str, Any] | None:
@@ -464,12 +559,16 @@ _clients_lock = threading.Lock()
 
 
 def get_llm(cfg: LLMModelConfig, prompt_version: str = "v1", stub: bool = False) -> LLMClient:
-    """Cached client per (provider, model, prompt_version). ``stub=True`` forces the stub."""
+    """Cached client per (full model config, prompt_version). ``stub=True`` forces the stub.
+
+    The key is the whole config entry: two roles that share a model id but differ in e.g.
+    ``max_tokens`` or thinking settings must not share a client.
+    """
     if stub:
         cfg = cfg.model_copy(
             update={"provider": "stub", "input_price_per_m": 0.0, "output_price_per_m": 0.0}
         )
-    key = f"{cfg.provider}:{cfg.model}:{prompt_version}"
+    key = f"{content_key(cfg.model_dump(mode='json'))}:{prompt_version}"
     with _clients_lock:
         if key not in _clients:
             _clients[key] = LLMClient(cfg, prompt_version=prompt_version)

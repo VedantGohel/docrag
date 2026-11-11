@@ -43,7 +43,7 @@ uv run playwright install chromium
 Step "5/6 .env"
 if (-not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"
-    Write-Host "Created .env from .env.example - fill in ANTHROPIC_API_KEY and OPENAI_API_KEY (or GEMINI_API_KEY)." -ForegroundColor Yellow
+    Write-Host "Created .env from .env.example - fill in MISTRAL_API_KEY and GEMINI_API_KEY (free tiers)." -ForegroundColor Yellow
 } else {
     Write-Host ".env already exists"
 }

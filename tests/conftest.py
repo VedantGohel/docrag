@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -18,8 +17,9 @@ def _isolated_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     monkeypatch.setenv("DOCRAG_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("DOCRAG_RESULTS_DIR", str(tmp_path / "results"))
     monkeypatch.setenv("DOCRAG_SPEND_CEILING_USD", "5")
-    for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
-        os.environ.pop(k, None)
+    # Empty values override anything a developer's .env provides, so tests stay key-free.
+    for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "MISTRAL_API_KEY"):
+        monkeypatch.setenv(k, "")
     from docrag.config import get_settings
     from docrag.generate.llm import reset_llm_clients
     from docrag.utils.cache import reset_cache_singleton

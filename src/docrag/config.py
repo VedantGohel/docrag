@@ -28,7 +28,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_BASE_CONFIG = REPO_ROOT / "configs" / "base.yaml"
+DEFAULT_BASE_CONFIG = REPO_ROOT / "configs" / "base.yaml"  # free API tiers
+PAID_BASE_CONFIG = REPO_ROOT / "configs" / "base_paid.yaml"  # original Claude + gpt-5-mini stack
 ABLATIONS_DIR = REPO_ROOT / "configs" / "ablations"
 
 # Fields that never influence results and are excluded from the run hash.
@@ -59,11 +60,13 @@ class Settings(BaseSettings):
         case_sensitive=False,
     )
 
+    mistral_api_key: str | None = None
+    gemini_api_key: str | None = None
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    # Only needed for configs/base_paid.yaml
     anthropic_api_key: str | None = None
     openai_api_key: str | None = None
     openai_base_url: str = "https://api.openai.com/v1"
-    gemini_api_key: str | None = None
-    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     hf_token: str | None = None
 
     docrag_spend_ceiling_usd: float = 25.0
@@ -89,6 +92,7 @@ class Settings(BaseSettings):
         "anthropic_api_key",
         "openai_api_key",
         "gemini_api_key",
+        "mistral_api_key",
         "hf_token",
         mode="before",
     )
@@ -166,6 +170,13 @@ PipelineName = Literal["A", "B", "C"]
 ProviderName = Literal["anthropic", "openai_compatible", "stub"]
 ThinkingMode = Literal["none", "adaptive", "budget"]
 EffortLevel = Literal["low", "medium", "high", "xhigh", "max"]
+MaxTokensParam = Literal["max_tokens", "max_completion_tokens"]
+# How a JSON answer is requested from an openai_compatible endpoint:
+#   json_schema - response_format {"type": "json_schema", ...} (server-side schema)
+#   json_object - response_format {"type": "json_object"} + the schema appended to the system prompt
+#   prompt      - no response_format; the schema is appended to the system prompt only
+# The reply is always validated locally against the pydantic schema.
+StructuredOutputMode = Literal["json_schema", "json_object", "prompt"]
 
 
 class RunConfig(StrictModel):
@@ -257,19 +268,34 @@ class EvalConfig(StrictModel):
 
 
 class LLMModelConfig(StrictModel):
+    """One LLM/VLM role. Provider differences are expressed as fields here, never as
+    ``if provider_name == ...`` branches in the client."""
+
     provider: ProviderName
     model: str
     family: str
     api_key_env: str | None = None
+    base_url: str | None = None  # openai_compatible endpoint; wins over base_url_env
     base_url_env: str | None = None
     input_price_per_m: float = Field(0.0, ge=0.0)
     output_price_per_m: float = Field(0.0, ge=0.0)
     max_tokens: int = Field(1024, ge=1)
+    # anthropic provider
     thinking: ThinkingMode = "none"
     effort: EffortLevel | None = None
     thinking_budget: int | None = None
-    temperature_supported: bool = True
+    # request shaping (openai_compatible)
+    temperature_supported: bool = True  # false: never send `temperature`
+    max_tokens_param: MaxTokensParam = "max_completion_tokens"
+    structured_output: StructuredOutputMode = "json_schema"
+    reasoning_effort: str | None = None  # sent as `reasoning_effort` when set
+    # image input
     supports_images: bool = True
+    image_max_side: int | None = Field(None, ge=64)  # downscale larger images before sending
+    max_images: int | None = Field(
+        None, ge=1
+    )  # provider cap per request (exceeding it is an error)
+    max_image_bytes: int | None = Field(None, ge=1024)  # provider cap per encoded image
 
 
 class EmbedderModelConfig(StrictModel):
@@ -399,6 +425,26 @@ class PipelineConfig(StrictModel):
                 f"{gen.family!r}/{gen.model!r} must differ from answerer "
                 f"{ans.family!r}/{ans.model!r}"
             )
+
+    def assert_judge_differs_from_answerer(self) -> None:
+        """The LLM judge must be a different model family from the answerer.
+
+        A judge from the answerer's own family tends to prefer that family's phrasing and
+        errors (self-preference), which biases every judge-based number.
+        """
+        judge = self.models.llm(self.eval.judge)
+        ans = self.models.llm(self.generation.model)
+        if judge.family == ans.family or judge.model == ans.model:
+            raise ValueError(
+                "Self-judging eval: judge family "
+                f"{judge.family!r}/{judge.model!r} must differ from answerer "
+                f"{ans.family!r}/{ans.model!r}"
+            )
+
+    def assert_eval_families(self) -> None:
+        """Both family rules; called at the start of every evaluation stage."""
+        self.assert_generator_differs_from_answerer()
+        self.assert_judge_differs_from_answerer()
 
     # -- hashing -----------------------------------------------------------------------
     def functional_dict(self) -> dict[str, Any]:

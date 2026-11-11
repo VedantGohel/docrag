@@ -22,12 +22,14 @@ Profile name: `cpu_api` (see `results/env.json`).
   all VLM/LLM calls go through APIs. Pipeline B uses `vidore/colSmol-256M` (a real late-interaction
   multi-vector retriever small enough for CPU) on a reduced document subset controlled by `vision.max_docs`,
   per the spec's CPU fallback. `colqwen2.5` remains selectable in config for GPU hosts.
-- **D2 (Phase 0)** Default answerer is `claude-haiku-4-5`; the generator ablation arm uses `claude-sonnet-5`.
+- **D2 (Phase 0) — SUPERSEDED by D14** (the paid stack survives unchanged as `configs/base_paid.yaml`).
+  Default answerer is `claude-haiku-4-5`; the generator ablation arm uses `claude-sonnet-5`.
   Reason: the $25 ceiling with ~35 arms x 150 questions (~5k generations) rules out Opus-tier pricing.
   Every model is a config key; flipping to `claude-opus-5` is a one-line change in `configs/base.yaml`.
-- **D3 (Phase 0)** Question generator is an OpenAI-family model via the `openai` SDK (`gpt-5-mini` by default;
-  any OpenAI-compatible endpoint incl. Gemini's works via `base_url_env`). `assert_generator_differs_from_answerer`
-  enforces the family split at runtime.
+- **D3 (Phase 0) — SUPERSEDED by D14/D15** (question generator is now Gemini Flash-Lite; the family rule
+  also covers the judge). Question generator is an OpenAI-family model via the `openai` SDK (`gpt-5-mini`
+  by default; any OpenAI-compatible endpoint incl. Gemini's works via `base_url_env`).
+  `assert_generator_differs_from_answerer` enforces the family split at runtime.
 - **D4 (Phase 0)** EDGAR 10-K filings are HTML (iXBRL), not PDF. They are converted to PDF locally with
   Playwright/Chromium after all referenced images are downloaded (rate-limited) and rewritten to local paths,
   so Chromium never hits sec.gov. This preserves tables and the embedded chart images.
@@ -66,6 +68,31 @@ Profile name: `cpu_api` (see `results/env.json`).
   markup. Reason: PowerShell 5.1 `Tee-Object` writes UTF-16 and left `ingest_layout_full.log` with mixed
   encodings. The console output is unchanged. `make.ps1` gained `-Stub`, `-Force` and `-DryRun`
   (Makefile: `STUB=1`, `FORCE=1`, and `make -n`), passed to every command that accepts them.
+- **D14 (free-tier pass, Task 2)** The project must run at $0, so `configs/base.yaml` is now a free-tier
+  stack and the original paid stack moved, byte-for-byte, to `configs/base_paid.yaml` (`--base`). Roles, all
+  through the `openai_compatible` provider: answerer / table_llm / transform_llm = Mistral Small; generator
+  ablation arm (`generator_alt`, arm file renamed from `generator_sonnet.yaml` to `generator_alt.yaml` because
+  it now resolves against both bases) = Mistral Large; chart_vlm / question_generator / judge = Gemini
+  Flash-Lite. Provider differences are config fields on the model entry, not branches on provider names:
+  `base_url`, `max_tokens_param`, `temperature_supported`, `structured_output` (json_schema | json_object |
+  prompt, always validated locally with pydantic), `reasoning_effort`, `image_max_side`, `max_images`,
+  `max_image_bytes`. Limits that are exceeded raise; nothing is silently dropped or downscaled away.
+  **Model IDs are unverified placeholders** (`mistral-small-2603`, `mistral-large-latest`,
+  `gemini-3.5-flash-lite`, from the public docs on 2026-11-11; no keys were available). `docrag check-models`
+  verifies them against the model-list endpoints and probes one text and one image call per model
+  (hard cap 10 calls). Both bases share the layout signature, so the 10 h parse serves either.
+- **D15 (free-tier pass, Task 2)** New rule: the **judge** family must differ from the answerer family
+  (`assert_judge_differs_from_answerer`), next to the existing generator rule; `assert_eval_families()` runs at
+  the start of eval-candidates, run, ablate (every arm, before the goldset is loaded) and judge-validate.
+  Consequence, left deliberately visible: `base_paid.yaml` is unchanged and its judge (Claude Sonnet) shares a
+  family with its answerer (Claude Haiku), so eval stages on the paid base now stop with "Self-judging eval"
+  until its judge is pointed at another family (`--set eval.judge=question_generator` passes the rule).
+  Ingest, index and config commands work on both bases.
+- **D16 (free-tier pass, Task 2)** Bug fix: `get_llm` cached clients per (provider, model), so roles sharing a
+  model id silently shared the first role's settings (e.g. table summaries would run with the answerer's
+  `max_tokens`, and in the paid stack the judge with the generator arm's thinking settings). Clients are now
+  keyed by the full model config. Also fixed the question-generation prompt, which asked for
+  `gold_element_hint` while the schema field is `gold_element_ids`.
 
 ## Phase log
 

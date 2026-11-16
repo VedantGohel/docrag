@@ -25,7 +25,7 @@ from rich.table import Table
 from docrag.config import REPO_ROOT, PipelineConfig, get_settings
 from docrag.eval.results_db import insert_ingest_run
 from docrag.ingest.acquire import load_documents
-from docrag.ingest.figures import FigureExtractor, crop_figure
+from docrag.ingest.figures import FigureExtractor, crop_area_px, crop_figure, resolve_crop
 from docrag.ingest.layout import parse_layout
 from docrag.ingest.render import page_image_path, render_document
 from docrag.ingest.tables import TableSummarizer
@@ -166,18 +166,11 @@ def enrich(
     }
     for el in parsed.elements:
         if el.type == ElementType.FIGURE and figures is not None:
-            if not el.image_path:
-                continue
-            crop = Path(el.image_path)
-            crop = crop if crop.is_absolute() else REPO_ROOT / crop
-            if not crop.exists():
+            crop = resolve_crop(el)
+            if crop is None:
                 continue
             png = crop.read_bytes()
-            from PIL import Image
-
-            with Image.open(crop) as im:
-                area = im.size[0] * im.size[1]
-            if area < cfg.ingest.min_figure_area_px:
+            if crop_area_px(crop) < cfg.ingest.min_figure_area_px:
                 stats["figures_skipped_small"] += 1
                 continue
             fig, cost, cached = figures.extract(png, el.caption_text)

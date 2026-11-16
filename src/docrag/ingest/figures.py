@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from docrag.config import PipelineConfig
+from docrag.config import REPO_ROOT, PipelineConfig
 from docrag.generate.llm import ImagePart, LLMClient, Message, get_llm
 from docrag.generate.prompts import get_prompt
 from docrag.ingest.render import crop_region, resize_max_side
@@ -106,6 +106,21 @@ def crop_figure(
     if not path.exists():
         path.write_bytes(data)
     return path, data, area
+
+
+def resolve_crop(el: Element) -> Path | None:
+    """Path of a figure element's crop on disk, or ``None`` when there is none."""
+    if not el.image_path:
+        return None
+    crop = Path(el.image_path)
+    crop = crop if crop.is_absolute() else REPO_ROOT / crop
+    return crop if crop.exists() else None
+
+
+def crop_area_px(crop: Path) -> int:
+    """Pixel area of a stored crop (what ``ingest.min_figure_area_px`` is compared against)."""
+    with Image.open(crop) as im:
+        return im.size[0] * im.size[1]
 
 
 def load_png(path: Path, max_side: int | None = None) -> bytes:

@@ -381,6 +381,45 @@ def check_models_cmd(
         raise typer.Exit(code=1)
 
 
+@app.command("corpus-stats")
+def corpus_stats(base: BaseOpt = DEFAULT_BASE_CONFIG, limit: LimitOpt = None) -> None:
+    """Real corpus statistics from the cached layout parse -> results/tables/corpus_stats.{csv,md}."""
+    from docrag.ingest.corpus_stats import collect_corpus_stats, write_corpus_stats
+
+    stats = collect_corpus_stats(_resolve(None, base, None, limit))
+    t = Table(title=f"Corpus statistics (layout {stats.layout_signature})")
+    t.add_column("measure")
+    t.add_column("value", justify="right")
+    total = stats.total
+    for key in ("filings", "pages", "elements"):
+        t.add_row(key, f"{total[key]:,}")
+    for key, value in total.items():
+        if key in (
+            "text",
+            "heading",
+            "list_item",
+            "table",
+            "figure",
+            "footnote",
+            "caption",
+            "other",
+        ):
+            t.add_row(f"elements: {key}", f"{value:,}")
+    t.add_row("tables to summarise", f"{stats.table_summaries:,}")
+    t.add_row("figures to read", f"{stats.figure_readings:,}")
+    t.add_row(
+        "enrichment calls (distinct)",
+        f"{stats.enrichment_calls:,} ({stats.unique_enrichment_calls:,})",
+    )
+    t.add_row("text tokens", f"{total['text_tokens']:,}")
+    t.add_row("table tokens", f"{total['table_tokens']:,}")
+    console.print(t)
+    if stats.missing:
+        console.print(f"{len(stats.missing)} filings not parsed yet: not counted")
+    for path in write_corpus_stats(stats):
+        console.print(f"wrote {path}")
+
+
 @app.command()
 def status(
     base: BaseOpt = DEFAULT_BASE_CONFIG,

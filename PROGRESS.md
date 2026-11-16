@@ -134,6 +134,16 @@ Profile name: `cpu_api` (see `results/env.json`).
   next to cost per query (cost keeps its old scope: it includes the judge call). Existing result databases
   get the four new `question_results` columns through `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` on connect.
   The spend ceiling is unchanged and still stops `base_paid.yaml` runs (tested with a priced model).
+- **D22 (free-tier pass, Task 5)** `docrag corpus-stats` computes corpus statistics from the cached layout
+  JSONs (read-only) and writes `results/tables/corpus_stats.{csv,md}`; output is deterministic. It uses the
+  pipeline's own predicates (`wants_summary`, crop area vs `ingest.min_figure_area_px`), now shared helpers,
+  so the statistics and the enrichment stage cannot drift apart. Totals match the layout run exactly: 66,352
+  elements (text 38,623; heading 16,367; list_item 5,861; table 4,786; figure 512; footnote 72; caption 49;
+  other 82). **The 3,158-call stub count was not the corpus total**: it is exactly the enrichment calls of
+  the last 38 filings (128 figures + 3,030 tables), i.e. the ingest session that started after the first 22
+  filings were already cached. The whole corpus needs 184 figure readings + 4,745 table summaries = 4,929
+  calls, 4,865 distinct after content-cache dedup. Also corrected: the corpus has 21 companies, not 20
+  (MCD joined when META and WMT each lacked one fiscal year).
 
 ## Phase log
 

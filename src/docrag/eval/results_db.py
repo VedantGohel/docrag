@@ -85,12 +85,50 @@ CREATE TABLE IF NOT EXISTS chart_hallucination (
 """
 
 
+# Columns added after the first release; applied to existing databases on connect.
+MIGRATIONS = (
+    "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS input_tokens BIGINT DEFAULT 0",
+    "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS output_tokens BIGINT DEFAULT 0",
+    "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS judge_input_tokens BIGINT DEFAULT 0",
+    "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS judge_output_tokens BIGINT DEFAULT 0",
+)
+
+RUN_COLUMNS = (
+    "run_hash, run_name, arm_factor, arm_kind, config_json, index_signature, n_questions, "
+    "metrics_json, per_category_json, latency_p50_ms, latency_p95_ms, cost_usd, index_size_mb, "
+    "ingest_seconds, started_at, finished_at, git_commit, env_profile, stub"
+)
+QUESTION_COLUMNS = (
+    "run_hash, qid, category, answer_type, difficulty, predicted, gold, correct, exact_match, "
+    "judge_score, judge_rationale, refusal_correct, element_recall_json, page_recall_json, "
+    "ndcg10, mrr, citation_precision, n_ungrounded, n_cited, latency_ms, cost_usd, "
+    "retrieved_ids_json, input_tokens, output_tokens, judge_input_tokens, judge_output_tokens"
+)
+
+
+def _placeholders(columns: str) -> str:
+    return ", ".join("?" for _ in columns.split(","))
+
+
 def connect(path: Path | None = None) -> duckdb.DuckDBPyConnection:
     path = path or get_settings().runs_db
     path.parent.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect(str(path))
     con.execute(SCHEMA)
+    for stmt in MIGRATIONS:
+        con.execute(stmt)
     return con
+
+
+def connect_read_only(path: Path | None = None) -> duckdb.DuckDBPyConnection | None:
+    """Read-only connection for ``docrag status``; ``None`` when the database does not exist.
+
+    Never creates or migrates the file (tables or columns may therefore be missing).
+    """
+    path = path or get_settings().runs_db
+    if not path.exists():
+        return None
+    return duckdb.connect(str(path), read_only=True)
 
 
 def run_exists(run_hash: str, path: Path | None = None) -> bool:
@@ -113,7 +151,7 @@ def upsert_run(
         con.execute("DELETE FROM question_results WHERE run_hash = ?", [summary.run_hash])
         con.execute("DELETE FROM runs WHERE run_hash = ?", [summary.run_hash])
         con.execute(
-            "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            f"INSERT INTO runs ({RUN_COLUMNS}) VALUES ({_placeholders(RUN_COLUMNS)})",
             [
                 summary.run_hash,
                 summary.run_name,
@@ -160,12 +198,17 @@ def upsert_run(
                 s.latency_ms,
                 s.cost_usd,
                 json.dumps(s.retrieved_ids),
+                s.input_tokens,
+                s.output_tokens,
+                s.judge_input_tokens,
+                s.judge_output_tokens,
             ]
             for s in scores
         ]
         if rows:
             con.executemany(
-                "INSERT INTO question_results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO question_results ({QUESTION_COLUMNS}) "
+                f"VALUES ({_placeholders(QUESTION_COLUMNS)})",
                 rows,
             )
     finally:

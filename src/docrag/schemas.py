@@ -314,6 +314,8 @@ class QueryResult(Model):
     citation_report: CitationReport
     latency_ms: float
     cost_usd: float
+    input_tokens: int = 0  # query transform + answer generation
+    output_tokens: int = 0
     transformed_queries: list[str] = Field(default_factory=list)
 
 
@@ -338,6 +340,12 @@ class QuestionScore(Model):
     n_cited: int = 0
     latency_ms: float = 0.0
     cost_usd: float = 0.0
+    # Tokens of the system under test (query transform + answer). The judge's tokens are
+    # evaluation overhead and are kept apart.
+    input_tokens: int = 0
+    output_tokens: int = 0
+    judge_input_tokens: int = 0
+    judge_output_tokens: int = 0
     retrieved_ids: list[str] = Field(default_factory=list)
 
 

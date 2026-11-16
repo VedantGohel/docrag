@@ -109,6 +109,8 @@ def score_question(
         gold=gold.answer,
         latency_ms=res.latency_ms,
         cost_usd=res.cost_usd,
+        input_tokens=res.input_tokens,
+        output_tokens=res.output_tokens,
         retrieved_ids=[it.chunk_id for it in retrieved],
     )
     if gold.answer_type != "unanswerable":
@@ -149,6 +151,8 @@ def score_question(
             s.judge_score = 1.0 if ok else 0.0
             s.judge_rationale = why
             s.cost_usd += judge_usage.cost_usd
+            s.judge_input_tokens = judge_usage.input_tokens
+            s.judge_output_tokens = judge_usage.output_tokens
             s.correct = ok
         else:
             s.correct = None
@@ -182,6 +186,12 @@ def _agg(scores: Sequence[QuestionScore], ks: Sequence[int]) -> dict[str, float]
     m["latency_p50_ms"] = percentile([s.latency_ms for s in scores], 0.5)
     m["latency_p95_ms"] = percentile([s.latency_ms for s in scores], 0.95)
     m["cost_per_query_usd"] = mean([s.cost_usd for s in scores])
+    m["input_tokens_per_query"] = mean([float(s.input_tokens) for s in scores])
+    m["output_tokens_per_query"] = mean([float(s.output_tokens) for s in scores])
+    m["tokens_per_query"] = mean([float(s.input_tokens + s.output_tokens) for s in scores])
+    m["judge_tokens_per_query"] = mean(
+        [float(s.judge_input_tokens + s.judge_output_tokens) for s in scores]
+    )
     return {
         k: (round(v, 4) if isinstance(v, float) and not math.isnan(v) else v) for k, v in m.items()
     }
@@ -236,6 +246,8 @@ def answer_one(gold: GoldRecord, retriever: Retriever, answerer: Answerer) -> Qu
         citation_report=rep,
         latency_ms=latency,
         cost_usd=usage.cost_usd,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
         transformed_queries=ro.queries,
     )
 

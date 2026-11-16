@@ -29,6 +29,7 @@ KEY_METRICS = [
     ("ungrounded_citation_rate", "Ungrnd"),
     ("latency_p50_ms", "p50ms"),
     ("latency_p95_ms", "p95ms"),
+    ("tokens_per_query", "tok/q"),
     ("cost_per_query_usd", "$/q"),
 ]
 
@@ -139,6 +140,39 @@ def factor_tables(runs: list[dict[str, Any]]) -> dict[str, tuple[list[str], list
     return out
 
 
+SYSTEMS_COLUMNS = [
+    ("latency_p50_ms", "p50 latency (ms)"),
+    ("latency_p95_ms", "p95 latency (ms)"),
+    ("input_tokens_per_query", "input tokens / query"),
+    ("output_tokens_per_query", "output tokens / query"),
+    ("judge_tokens_per_query", "judge tokens / query"),
+    ("cost_per_query_usd", "cost / query (USD)"),
+]
+
+
+def systems_table(runs: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:
+    """Latency, tokens and cost per query, index size and ingestion time per arm.
+
+    Tokens per query are the system's own (query transform + answer); the judge's tokens are
+    evaluation overhead and get their own column. Cost includes the judge call. On free API
+    tiers cost is 0 and tokens are the meaningful resource number.
+    """
+    headers = (
+        ["arm", "factor"]
+        + [label for _, label in SYSTEMS_COLUMNS]
+        + ["index size (MB)", "ingest wall-clock (s)"]
+    )
+    rows = []
+    for r in runs:
+        m = r["metrics"]
+        rows.append(
+            [r["run_name"], r["arm_factor"]]
+            + [m.get(k) for k, _ in SYSTEMS_COLUMNS]
+            + [r.get("index_size_mb"), r.get("ingest_seconds")]
+        )
+    return headers, rows
+
+
 def build_report(
     db_path: Path | None = None, out_dir: Path | None = None, with_figures: bool = True
 ) -> list[Path]:
@@ -176,6 +210,17 @@ def build_report(
         written.append(tables / f"factor_{factor}.csv")
     (tables / "ablations_by_factor.md").write_text("\n".join(parts), encoding="utf-8")
     written.append(tables / "ablations_by_factor.md")
+
+    h, rows = systems_table(runs)
+    (tables / "systems.md").write_text(
+        "# Systems: latency, tokens and cost per query\n\n"
+        "Tokens per query cover query transform + answer generation; judge tokens are "
+        "evaluation overhead. Latency excludes time spent waiting for free-tier rate limits. "
+        "Cost is 0 on free API tiers.\n\n" + md_table(h, [[_fmt(x) for x in r] for r in rows]),
+        encoding="utf-8",
+    )
+    write_csv(tables / "systems.csv", h, rows)
+    written += [tables / "systems.md", tables / "systems.csv"]
 
     (tables / "runs.json").write_text(json.dumps(runs, indent=1, default=str), encoding="utf-8")
     written.append(tables / "runs.json")

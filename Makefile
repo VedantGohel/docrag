@@ -12,7 +12,7 @@ LIMITFLAG := $(if $(LIMIT),--limit $(LIMIT),)
 STUBFLAG := $(if $(STUB),--stub,)
 FORCEFLAG := $(if $(FORCE),--force,)
 
-.PHONY: setup acquire ingest index eval-candidates eval-review ablate report serve test lint docker-up docker-down env spend
+.PHONY: setup acquire ingest index eval-candidates eval-review ablate report serve test lint docker-up docker-down env spend status
 
 setup:            ## Create venv, install pinned deps, playwright chromium, write env.json
 	$(UV) sync --all-groups
@@ -60,6 +60,9 @@ fmt:
 
 spend:
 	$(RUN) docrag spend
+
+status:           ## Read-only overview: parse, enrichment, indexes, eval set, runs, API quota
+	$(RUN) docrag status
 
 docker-up:
 	docker compose up --build -d

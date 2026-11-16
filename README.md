@@ -89,6 +89,8 @@ sweep's cost before starting.
 | Command | Purpose |
 |---|---|
 | `docrag env` | detect hardware/software profile → `results/env.json` |
+| `docrag status [--json]` | read-only overview: manifest, layout parse (s/page, ETA), enrichment (real vs stub), indexes, eval set, runs, today's API usage and remaining quota per model, which API keys are set |
+| `docrag check-models` | verify the configured model ids against each provider's model list and probe one text + one image call per model (at most 10 API calls) |
 | `docrag acquire [--limit N]` | download 10-K filings, convert to PDF, write manifest |
 | `docrag ingest [--arm A] [--limit N] [--stub]` | render, layout-parse, enrich (figures via VLM, table summaries); `--stub` = key-free layout pass |
 | `docrag index [--arm A]` | chunk, embed, store (text and/or vision index) |

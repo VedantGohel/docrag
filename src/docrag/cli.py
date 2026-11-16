@@ -37,6 +37,7 @@ app = typer.Typer(
 config_app = typer.Typer(help="Inspect resolved configs and run hashes.")
 app.add_typer(config_app, name="config")
 console = get_console()
+READ_ONLY_COMMANDS = frozenset({"status"})
 
 ArmOpt = Annotated[
     str | None,
@@ -84,7 +85,9 @@ def _main(
 ) -> None:
     settings = get_settings()
     command = ctx.invoked_subcommand
-    log_file = command_log_path(command, settings.results_dir / "logs") if command else None
+    # `status` is strictly read-only, so it is the one command that writes no log file.
+    logged = command is not None and command not in READ_ONLY_COMMANDS
+    log_file = command_log_path(command, settings.results_dir / "logs") if logged else None
     configure_logging(
         log_level or settings.docrag_log_level,
         json_logs or settings.docrag_log_json,
@@ -376,6 +379,21 @@ def check_models_cmd(
     console.print(f"real API calls made: {result.calls_made} (cap {max_calls})")
     if not result.ok:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def status(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the status as JSON")] = False,
+) -> None:
+    """Show corpus, parse, enrichment, index, eval-set, run and API-quota state (read-only)."""
+    from docrag.status import collect_status, render_status
+
+    data = collect_status(load_config(base))
+    if as_json:
+        console.print_json(json.dumps(data, default=str))
+    else:
+        render_status(data, console)
 
 
 @app.command()

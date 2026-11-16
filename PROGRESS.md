@@ -119,6 +119,21 @@ Profile name: `cpu_api` (see `results/env.json`).
   (before, it was cached first and then failed on every rerun). A paid reply is cached before the spend
   ceiling is checked, so the call that crosses the ceiling is not lost. `judge-validate` and `chart-label`
   make no API calls (human labeling over stored results); they resume from their label files.
+- **D20 (free-tier pass, Task 4)** `docrag status` is strictly read-only: it creates no directory, opens
+  `results/runs.duckdb` and the usage ledger read-only, reads index state from the `meta.json` files instead
+  of opening Qdrant, reads the spend total straight from the ledger's SQLite file, and is the one command that
+  writes no log file (an exception to D13, because a status command that leaves files behind is not
+  read-only). Layout speed is the median over filings of (gap to the previous filing's file) / pages, which
+  ignores the gaps left by stopping and resuming; the ETA is shown as "if the pass is running" with the age
+  of the last file, since a stopped pass and a slow one cannot be told apart from disk. API keys are reported
+  as yes/no only.
+- **D21 (free-tier pass, Task 4)** With every price at 0, tokens are the resource number. Each question
+  records the system's own tokens (query transform + answer) and, separately, the judge's tokens (evaluation
+  overhead). Runs get `input_tokens_per_query`, `output_tokens_per_query`, `tokens_per_query` and
+  `judge_tokens_per_query`; `docrag report` writes `results/tables/systems.{md,csv}` with tokens per query
+  next to cost per query (cost keeps its old scope: it includes the judge call). Existing result databases
+  get the four new `question_results` columns through `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` on connect.
+  The spend ceiling is unchanged and still stops `base_paid.yaml` runs (tested with a priced model).
 
 ## Phase log
 

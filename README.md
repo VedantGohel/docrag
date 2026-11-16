@@ -95,6 +95,7 @@ sweep's cost before starting.
 | `docrag ingest [--arm A] [--limit N] [--stub]` | render, layout-parse, enrich (figures via VLM, table summaries); `--stub` = key-free layout pass |
 | `docrag index [--arm A]` | chunk, embed, store (text and/or vision index) |
 | `docrag corpus-stats` | real corpus statistics from the cached layout parse → `results/tables/corpus_stats.{csv,md}` |
+| `docrag quota-plan` | calls, tokens and quota days per stage under the configured free-tier limits → `results/tables/quota_plan.md` |
 | `docrag eval-candidates` | propose ~260 Q/A candidates with the different-family generator |
 | `docrag eval-review` | human verification TUI → `data/eval/goldset.jsonl` |
 | `docrag run [--arm A]` | one evaluation run → row in `results/runs.duckdb` |

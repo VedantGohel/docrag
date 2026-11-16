@@ -264,6 +264,36 @@ class GenerationConfig(StrictModel):
     max_output_tokens: int = Field(1024, ge=16)
 
 
+class PlanningConfig(StrictModel):
+    """Assumptions used ONLY by ``docrag quota-plan`` to project API calls and tokens.
+
+    Nothing in the pipeline reads them, so they are excluded from the run hash.
+    """
+
+    goldset_size: int = Field(150, ge=1)  # verified questions the sweep is planned for
+    candidates: int = Field(260, ge=1)  # candidates proposed by the question generator
+    # Upper bound on the share of questions with a string answer (the only ones the LLM judges)
+    judged_share: float = Field(0.4, ge=0.0, le=1.0)
+    # Share of goldset questions whose filing is in the pipeline B/C document subset (D12)
+    vision_subset_share: float = Field(0.25, gt=0.0, le=1.0)
+    judge_validation_sample: int = Field(50, ge=0)
+    chart_label_sample: int = Field(40, ge=0)
+    # Expected output tokens per call, including thinking tokens where a model always thinks.
+    # Input tokens are measured (tables, prompts) or bounded from the config (context budget).
+    output_tokens: dict[str, int] = Field(
+        default_factory=lambda: {
+            "figure_reading": 1200,
+            "table_summary": 120,
+            "question_generation": 1500,
+            "answer": 200,
+            "query_transform": 120,
+            "judge": 300,
+        }
+    )
+    # Daily request limits to show in the "what if the limit is lower" table
+    rpd_scenarios: list[int] = Field(default_factory=lambda: [1000, 500, 250, 100, 20])
+
+
 class EvalConfig(StrictModel):
     goldset: str = "data/eval/goldset.jsonl"
     judge: str = "judge"
@@ -286,6 +316,9 @@ class RateLimitConfig(StrictModel):
     tpm: int | None = Field(None, ge=1)  # tokens (input + output) per minute
     tpd: int | None = Field(None, ge=1)  # tokens per quota day
     tpmo: int | None = Field(None, ge=1)  # tokens per calendar month
+    # Set to true once the numbers above were checked in the provider's console. Until then
+    # `docrag status` and the quota plan flag them as unconfirmed.
+    confirmed: bool = False
     daily_reset_time: str = "00:00"  # HH:MM, in daily_reset_tz, when rpd/tpd reset
     daily_reset_tz: str = "UTC"  # IANA zone; monthly limits reset on the 1st in this zone
     # HTTP 429 handling
@@ -443,6 +476,7 @@ class PipelineConfig(StrictModel):
     vision: VisionConfig = Field(default_factory=VisionConfig)
     generation: GenerationConfig = Field(default_factory=GenerationConfig)
     eval: EvalConfig = Field(default_factory=EvalConfig)
+    planning: PlanningConfig = Field(default_factory=PlanningConfig)
     models: ModelsConfig
 
     # -- cross references -------------------------------------------------------------
@@ -541,6 +575,7 @@ class PipelineConfig(StrictModel):
         d["run"] = {k: v for k, v in d["run"].items() if k not in NON_FUNCTIONAL_RUN_FIELDS}
         for role in self.models.llm_keys():  # rate limits pace calls; they never change results
             d["models"][role].pop("limits", None)
+        d.pop("planning", None)  # quota-plan assumptions; the pipeline never reads them
         return d
 
     def canonical_json(self) -> str:

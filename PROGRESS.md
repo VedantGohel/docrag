@@ -144,6 +144,16 @@ Profile name: `cpu_api` (see `results/env.json`).
   filings were already cached. The whole corpus needs 184 figure readings + 4,745 table summaries = 4,929
   calls, 4,865 distinct after content-cache dedup. Also corrected: the corpus has 21 companies, not 20
   (MCD joined when META and WMT each lacked one fiscal year).
+- **D23 (free-tier pass, Task 6)** The quota plan is generated (`docrag quota-plan` ->
+  `results/tables/quota_plan.md`), not written by hand, because it depends on limits that are still
+  unconfirmed. Inputs: real corpus statistics, the arm files, `models.<role>.limits`, and a `planning:` config
+  section (goldset size, judged share, vision-subset share, expected output tokens per call) that only this
+  command reads and that is excluded from the run hash. `limits.confirmed: false` marks limits not yet checked
+  in a console; status and the plan flag them. At the assumed limits: 3 quota days (1 for enrichment +
+  question generation, 2 for the 25-run sweep). The binding constraint is the judge on Gemini (up to 1,412
+  requests against 1,000/day); Mistral's monthly token quota is used to about 2.5%. The plan includes a table
+  of what happens if Gemini's daily limit is lower (500/day: 4 days; 100/day: 19; 20/day: 87, i.e. change the
+  judge model). Calls are upper bounds; calendar time is dominated by goldset review and CPU indexing.
 
 ## Phase log
 

@@ -275,6 +275,7 @@ def usage_status(cfg: PipelineConfig, now: float) -> list[dict[str, Any]]:
                 "rpm": lim.rpm,
                 "rps": lim.rps,
                 "tpm": lim.tpm,
+                "limits_confirmed": lim.confirmed,
                 "resets_at": format_local(snap["resets_at"]) if lim.has_limits else None,
                 "all_time": {
                     "requests": total[0],
@@ -524,6 +525,8 @@ def render_status(status: dict[str, Any], console: Console) -> None:
             f"{_n(total['requests'])} requests, {_n(total['input_tokens'])} in / "
             f"{_n(total['output_tokens'])} out tokens",
         )
+        if limits and not m["limits_confirmed"]:
+            limits += "  (UNCONFIRMED: check the provider console)"
         u.add_row("", "configured limits", limits or "none")
         u.add_row("", "daily quota resets", m["resets_at"] or "-", end_section=True)
     console.print(u)

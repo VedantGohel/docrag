@@ -196,6 +196,15 @@ def default_store_path() -> Path:
     return get_settings().cache_dir / "usage" / "usage.sqlite3"
 
 
+def next_daily_reset(limits: RateLimitConfig, ts: float) -> datetime:
+    """First daily reset (``daily_reset_time`` in ``daily_reset_tz``) strictly after ``ts``."""
+    tz = ZoneInfo(limits.daily_reset_tz)
+    hh, mm = limits.daily_reset_time.split(":")
+    offset = timedelta(hours=int(hh), minutes=int(mm))
+    day = (datetime.fromtimestamp(ts, tz) - offset).date() + timedelta(days=1)
+    return datetime(day.year, day.month, day.day, tzinfo=tz) + offset
+
+
 class RateLimiter:
     """Paces one model's calls and enforces its daily / monthly quota across processes."""
 
@@ -225,9 +234,7 @@ class RateLimiter:
         return (local - self._reset_offset).date().isoformat()
 
     def next_daily_reset(self, ts: float | None = None) -> datetime:
-        local = datetime.fromtimestamp(self.clock() if ts is None else ts, self._tz)
-        day = (local - self._reset_offset).date() + timedelta(days=1)
-        return datetime(day.year, day.month, day.day, tzinfo=self._tz) + self._reset_offset
+        return next_daily_reset(self.limits, self.clock() if ts is None else ts)
 
     def next_monthly_reset(self, ts: float | None = None) -> datetime:
         local = datetime.fromtimestamp(self.clock() if ts is None else ts, self._tz)

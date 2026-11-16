@@ -420,6 +420,31 @@ def corpus_stats(base: BaseOpt = DEFAULT_BASE_CONFIG, limit: LimitOpt = None) ->
         console.print(f"wrote {path}")
 
 
+@app.command("quota-plan")
+def quota_plan(base: BaseOpt = DEFAULT_BASE_CONFIG) -> None:
+    """Project API calls, tokens and quota days per stage -> results/tables/quota_plan.md."""
+    from docrag.eval.quota_plan import (
+        PHASE_ENRICH,
+        PHASE_SWEEP,
+        build_plan,
+        phase_days,
+        write_plan,
+    )
+    from docrag.ingest.corpus_stats import collect_corpus_stats
+
+    cfg = load_config(base)
+    plan = build_plan(cfg, collect_corpus_stats(cfg), base)
+    t = Table(title="Quota plan")
+    for col in ("stage", "model", "calls", "tokens"):
+        t.add_column(col, overflow="fold")
+    for ld in plan.loads:
+        t.add_row(ld.stage, ld.model.model, f"{ld.calls:,}", f"{ld.tokens:,}")
+    console.print(t)
+    d1, d2 = phase_days(plan.loads, PHASE_ENRICH), phase_days(plan.loads, PHASE_SWEEP)
+    console.print(f"quota days: {d1} (enrichment + questions) + {d2} (sweep) = {d1 + d2}")
+    console.print(f"wrote {write_plan(plan)}")
+
+
 @app.command()
 def status(
     base: BaseOpt = DEFAULT_BASE_CONFIG,

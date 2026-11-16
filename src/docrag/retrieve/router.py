@@ -19,15 +19,19 @@ from docrag.retrieve.fusion import fuse_results
 from docrag.retrieve.query_transform import QueryTransformer
 from docrag.retrieve.rerank import BaseReranker, get_reranker, rerank
 from docrag.retrieve.sparse import SparseRetriever
-from docrag.schemas import Chunk, RetrievedItem
+from docrag.schemas import Chunk, RetrievedItem, Usage
 
 
 @dataclass
 class RetrievalOutput:
     items: list[RetrievedItem]
     queries: list[str] = field(default_factory=list)
-    cost_usd: float = 0.0
+    usage: Usage = field(default_factory=Usage)  # query-transform LLM call, if any
     candidates: list[RetrievedItem] = field(default_factory=list)
+
+    @property
+    def cost_usd(self) -> float:
+        return self.usage.cost_usd
 
 
 class Retriever:
@@ -94,16 +98,16 @@ class Retriever:
 
     def retrieve(self, question: str) -> RetrievalOutput:
         cfg = self.cfg
-        queries, cost = self.transformer.transform(question)
+        queries, usage = self.transformer.transform(question)
         if cfg.pipeline == "A":
             cands = self._text_candidates(queries)
             return RetrievalOutput(
-                self._finish(cands, question, cfg.retrieval.top_k), queries, cost, cands
+                self._finish(cands, question, cfg.retrieval.top_k), queries, usage, cands
             )
         if cfg.pipeline == "B":
             assert self.vision is not None, "pipeline B needs a vision index"
             pages = self.vision.search(queries[0], cfg.vision.top_k_pages)
-            return RetrievalOutput(pages, queries, cost, pages)
+            return RetrievalOutput(pages, queries, usage, pages)
         if cfg.pipeline == "C":
             assert self.vision is not None, "pipeline C needs a vision index"
             cands = self._text_candidates(queries)
@@ -115,7 +119,7 @@ class Retriever:
                 source="fused",
             )
             return RetrievalOutput(
-                self._finish(fused, question, cfg.retrieval.top_k), queries, cost, fused
+                self._finish(fused, question, cfg.retrieval.top_k), queries, usage, fused
             )
         raise ValueError(f"unknown pipeline {cfg.pipeline}")
 

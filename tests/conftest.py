@@ -24,10 +24,12 @@ def _isolated_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     from docrag.generate.llm import reset_llm_clients
     from docrag.utils.cache import reset_cache_singleton
     from docrag.utils.cost import reset_tracker_singleton
+    from docrag.utils.usage import reset_usage_store
 
     get_settings.cache_clear()
     reset_cache_singleton()
     reset_tracker_singleton()
+    reset_usage_store()
     reset_llm_clients()
     yield
     from docrag.utils.logging import close_log_file
@@ -36,7 +38,24 @@ def _isolated_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     get_settings.cache_clear()
     reset_cache_singleton()
     reset_tracker_singleton()
+    reset_usage_store()
     reset_llm_clients()
+
+
+@pytest.fixture(autouse=True)
+def fake_time(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    """Rate-limit waits and 429 backoffs move a fake clock instead of sleeping."""
+    import time
+
+    import docrag.generate.llm as llm
+    import docrag.utils.usage as usage
+    from tests.fakes import FakeTime
+
+    ft = FakeTime(time.time())
+    monkeypatch.setattr(usage, "_now", ft.now)
+    monkeypatch.setattr(usage, "_sleep", ft.sleep)
+    monkeypatch.setattr(llm, "_sleep", ft.sleep)
+    return ft
 
 
 def _bbox(t: float, b: float) -> BBox:

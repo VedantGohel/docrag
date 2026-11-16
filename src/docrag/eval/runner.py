@@ -53,6 +53,7 @@ from docrag.schemas import (
 )
 from docrag.utils.cost import SpendCeilingExceeded, get_tracker
 from docrag.utils.logging import get_console, get_logger, new_request_id
+from docrag.utils.usage import QuotaStop
 
 log = get_logger(__name__)
 console = get_console()
@@ -142,12 +143,12 @@ def score_question(
         s.correct = bool(bm)
     else:
         if judge is not None:
-            ok, why, cost = judge.judge(
+            ok, why, judge_usage = judge.judge(
                 gold.question, gold.answer, res.answer.answer, gold.tolerance
             )
             s.judge_score = 1.0 if ok else 0.0
             s.judge_rationale = why
-            s.cost_usd += cost
+            s.cost_usd += judge_usage.cost_usd
             s.correct = ok
         else:
             s.correct = None
@@ -221,7 +222,11 @@ def answer_one(gold: GoldRecord, retriever: Retriever, answerer: Answerer) -> Qu
     t0 = time.perf_counter()
     ro = retriever.retrieve(gold.question)
     answer, used = answerer.answer(gold.question, ro.items)
-    latency = (time.perf_counter() - t0) * 1000.0
+    usage = ro.usage + answer.usage
+    # End-to-end latency of the pipeline itself: time slept for free-tier rate limits is
+    # excluded, and a call replayed from the content cache counts with its original duration,
+    # so a run resumed after a quota stop reports the same latencies as an uninterrupted one.
+    latency = (time.perf_counter() - t0) * 1000.0 - usage.wait_ms + usage.replayed_latency_ms
     rep = verify_citations(answer, used, gold.gold_elements)
     return QueryResult(
         qid=gold.qid,
@@ -230,7 +235,7 @@ def answer_one(gold: GoldRecord, retriever: Retriever, answerer: Answerer) -> Qu
         answer=answer,
         citation_report=rep,
         latency_ms=latency,
-        cost_usd=ro.cost_usd + answer.usage.cost_usd,
+        cost_usd=usage.cost_usd,
         transformed_queries=ro.queries,
     )
 
@@ -276,8 +281,19 @@ def run_eval(
         cfg.pipeline,
     )
     for i, g in enumerate(gold, start=1):
-        res = answer_one(g, retriever, answerer)
-        scores.append(score_question(g, res, judge, cfg))
+        try:
+            res = answer_one(g, retriever, answerer)
+            scores.append(score_question(g, res, judge, cfg))
+        except QuotaStop:
+            # Nothing is written for a half-finished run; finished calls are in the content
+            # cache, so the rerun replays them and continues from this question.
+            log.warning(
+                "run %s stopped at question %d/%d (quota); no row written to the results DB",
+                cfg.run.name,
+                i,
+                len(gold),
+            )
+            raise
         if i % 25 == 0 or i == len(gold):
             log.info(
                 "  %d/%d  acc so far=%.3f  spent=$%.3f",
@@ -427,5 +443,14 @@ def run_ablations(
             )
         except SpendCeilingExceeded:
             log.error("spend ceiling hit during %s; stopping sweep", cfg.run.name)
+            raise
+        except QuotaStop:
+            log.warning(
+                "sweep stopped during %s: %d of %d pending arms finished and saved this session; "
+                "finished arms are skipped on the rerun",
+                cfg.run.name,
+                len(out),
+                len(todo),
+            )
             raise
     return out

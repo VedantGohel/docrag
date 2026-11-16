@@ -18,10 +18,13 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 from collections.abc import Mapping
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -85,6 +88,8 @@ class Settings(BaseSettings):
     docrag_log_level: str = "INFO"
     docrag_log_json: bool = False
     docrag_api_concurrency: int = 4
+    # Time zone used when telling the user when a quota resets (IANA name)
+    docrag_display_tz: str = "Asia/Kolkata"
 
     @field_validator(
         "qdrant_url",
@@ -267,6 +272,73 @@ class EvalConfig(StrictModel):
     numeric_default_tolerance: float = Field(0.01, ge=0.0)
 
 
+class RateLimitConfig(StrictModel):
+    """Rate limits of ONE model on the provider's plan, plus how to react to HTTP 429.
+
+    ``null`` means "no such limit". The limits are enforced client-side by a file-based limiter
+    shared by every process of this checkout (``data/cache/usage``). They never influence
+    results and are excluded from the run hash.
+    """
+
+    rps: float | None = Field(None, gt=0)  # requests per second
+    rpm: int | None = Field(None, ge=1)  # requests per minute
+    rpd: int | None = Field(None, ge=1)  # requests per quota day
+    tpm: int | None = Field(None, ge=1)  # tokens (input + output) per minute
+    tpd: int | None = Field(None, ge=1)  # tokens per quota day
+    tpmo: int | None = Field(None, ge=1)  # tokens per calendar month
+    daily_reset_time: str = "00:00"  # HH:MM, in daily_reset_tz, when rpd/tpd reset
+    daily_reset_tz: str = "UTC"  # IANA zone; monthly limits reset on the 1st in this zone
+    # HTTP 429 handling
+    max_retries: int = Field(6, ge=0)  # per-minute 429s retried before stopping
+    backoff_initial_s: float = Field(2.0, gt=0)  # used when the provider sends no Retry-After
+    backoff_max_s: float = Field(60.0, gt=0)
+    max_wait_s: float = Field(120.0, gt=0)  # a longer Retry-After is treated as a quota stop
+    # A 429 body matching one of these (case-insensitive regex) means the daily / monthly quota is
+    # used up: stop cleanly, never retry. Anything else is a per-minute limit.
+    daily_quota_patterns: list[str] = Field(default_factory=list)
+    monthly_quota_patterns: list[str] = Field(default_factory=list)
+    # Optional regex with one group: seconds to wait, when the provider puts it in the 429 body
+    retry_after_body_pattern: str | None = None
+    # Token estimates used to pace tpm BEFORE the provider reports real usage
+    chars_per_token_estimate: float = Field(4.0, gt=0)
+    image_tokens_estimate: int = Field(1000, ge=0)
+
+    @field_validator("daily_reset_time")
+    @classmethod
+    def _valid_time(cls, v: str) -> str:
+        datetime.strptime(v, "%H:%M")
+        return v
+
+    @field_validator("daily_reset_tz")
+    @classmethod
+    def _valid_tz(cls, v: str) -> str:
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError) as e:
+            raise ValueError(f"unknown time zone {v!r}") from e
+        return v
+
+    @field_validator("daily_quota_patterns", "monthly_quota_patterns")
+    @classmethod
+    def _valid_patterns(cls, v: list[str]) -> list[str]:
+        for pat in v:
+            re.compile(pat)
+        return v
+
+    @field_validator("retry_after_body_pattern")
+    @classmethod
+    def _valid_retry_pattern(cls, v: str | None) -> str | None:
+        if v is not None and re.compile(v).groups != 1:
+            raise ValueError("retry_after_body_pattern needs exactly one capture group (seconds)")
+        return v
+
+    @property
+    def has_limits(self) -> bool:
+        return any(
+            x is not None for x in (self.rps, self.rpm, self.rpd, self.tpm, self.tpd, self.tpmo)
+        )
+
+
 class LLMModelConfig(StrictModel):
     """One LLM/VLM role. Provider differences are expressed as fields here, never as
     ``if provider_name == ...`` branches in the client."""
@@ -296,6 +368,13 @@ class LLMModelConfig(StrictModel):
         None, ge=1
     )  # provider cap per request (exceeding it is an error)
     max_image_bytes: int | None = Field(None, ge=1024)  # provider cap per encoded image
+    # free-tier rate limits and 429 handling (not part of the run hash)
+    limits: RateLimitConfig = Field(default_factory=RateLimitConfig)
+
+    @property
+    def usage_key(self) -> str:
+        """Key of this model's quota bucket and usage-ledger rows (``family/model``)."""
+        return f"{self.family}/{self.model}"
 
 
 class EmbedderModelConfig(StrictModel):
@@ -393,6 +472,16 @@ class PipelineConfig(StrictModel):
                 raise ValueError(str(e)) from e
         if self.retrieval.top_k > self.retrieval.candidate_k:
             raise ValueError("retrieval.top_k cannot exceed retrieval.candidate_k")
+        # Roles that share a model share one quota bucket, so their limits must agree.
+        by_bucket: dict[str, tuple[str, RateLimitConfig]] = {}
+        for role in self.models.llm_keys():
+            m = self.models.llm(role)
+            first = by_bucket.setdefault(m.usage_key, (role, m.limits))
+            if first[1] != m.limits:
+                raise ValueError(
+                    f"models.{role}.limits differs from models.{first[0]}.limits although both "
+                    f"use {m.usage_key}; one model has one set of limits"
+                )
         return self
 
     # -- convenience accessors ---------------------------------------------------------
@@ -450,6 +539,8 @@ class PipelineConfig(StrictModel):
     def functional_dict(self) -> dict[str, Any]:
         d = self.model_dump(mode="json")
         d["run"] = {k: v for k, v in d["run"].items() if k not in NON_FUNCTIONAL_RUN_FIELDS}
+        for role in self.models.llm_keys():  # rate limits pace calls; they never change results
+            d["models"][role].pop("limits", None)
         return d
 
     def canonical_json(self) -> str:

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from docrag.config import PipelineConfig
 from docrag.generate.llm import LLMClient, Message, get_llm
 from docrag.generate.prompts import get_prompt
+from docrag.schemas import Usage
 
 
 class MultiQuery(BaseModel):
@@ -26,15 +27,17 @@ class QueryTransformer:
                 cfg.models.llm(cfg.retrieval.transform_model), self.version, stub=stub
             )
 
-    def transform(self, question: str) -> tuple[list[str], float]:
-        """Return ``(queries, cost_usd)``. The original question is always included for
+    def transform(self, question: str) -> tuple[list[str], Usage]:
+        """Return ``(queries, usage)``. The original question is always included for
         multi_query; rewrite/hyde replace it."""
         if self.mode == "none" or self.llm is None:
-            return [question], 0.0
+            return [question], Usage()
         if self.stub:
             if self.mode == "multi_query":
-                return [question] + [f"{question} (variant {i + 1})" for i in range(self.n)], 0.0
-            return [question], 0.0
+                return [question] + [
+                    f"{question} (variant {i + 1})" for i in range(self.n)
+                ], Usage()
+            return [question], Usage()
         system = get_prompt(self.version, "rewrite_system")
         if self.mode == "rewrite":
             resp = self.llm.complete(
@@ -44,7 +47,7 @@ class QueryTransformer:
                 temperature=0.0,
             )
             q = resp.text.strip().strip('"')
-            return [q or question], resp.usage.cost_usd
+            return [q or question], resp.usage
         if self.mode == "hyde":
             resp = self.llm.complete(
                 [Message.user(get_prompt(self.version, "hyde_user").format(question=question))],
@@ -52,7 +55,7 @@ class QueryTransformer:
                 namespace="qt",
                 temperature=0.0,
             )
-            return [resp.text.strip() or question], resp.usage.cost_usd
+            return [resp.text.strip() or question], resp.usage
         if self.mode == "multi_query":
             resp = self.llm.complete(
                 [
@@ -68,5 +71,5 @@ class QueryTransformer:
                 temperature=0.0,
             )
             extra = [q.strip() for q in resp.parsed.queries if q.strip()][: self.n]
-            return [question, *extra], resp.usage.cost_usd
+            return [question, *extra], resp.usage
         raise ValueError(f"unknown query_transform {self.mode}")

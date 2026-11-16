@@ -32,6 +32,7 @@ from docrag.ingest.pipeline import load_parsed_corpus
 from docrag.ingest.render import page_image_path
 from docrag.schemas import CandidateRecord, Element, ElementType, ParsedDocument
 from docrag.utils.logging import get_logger
+from docrag.utils.usage import QuotaStop
 
 log = get_logger(__name__)
 
@@ -202,6 +203,7 @@ def generate_candidates(
     seen_q: set[str] = set()
     qid = 0
     cost = 0.0
+    n_pages_done = 0
     for category, ref in plan:
         pd = ref.parsed
         n = min(
@@ -229,13 +231,26 @@ def generate_candidates(
             TextPartOrImage(img_path, cfg.vision.image_max_side, gen_cfg.supports_images),
             prompt,
         ]
-        resp = llm.complete(
-            [Message.user(*[p for p in parts if p is not None])],
-            system=get_prompt(cfg.generation.prompt_version, "qgen_system"),
-            schema=Proposals,
-            namespace="qgen",
-            temperature=0.3,
-        )
+        try:
+            resp = llm.complete(
+                [Message.user(*[p for p in parts if p is not None])],
+                system=get_prompt(cfg.generation.prompt_version, "qgen_system"),
+                schema=Proposals,
+                namespace="qgen",
+                temperature=0.3,
+            )
+        except QuotaStop:
+            # candidates.jsonl is only written once every page is done; finished pages are in
+            # the content cache, so the rerun replays them and continues here.
+            log.warning(
+                "candidate generation stopped after %d of %d pages (%d candidates so far); "
+                "nothing written yet, rerun to continue",
+                n_pages_done,
+                len(plan),
+                len(records),
+            )
+            raise
+        n_pages_done += 1
         cost += resp.usage.cost_usd
         proposals: Proposals = resp.parsed
         valid_ids = {e.element_id for e in pd.elements_on_page(ref.page)}

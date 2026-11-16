@@ -19,6 +19,7 @@ from docrag.eval.report import build_report
 from docrag.eval.runner import run_ablations
 from docrag.utils.cost import SpendCeilingExceeded
 from docrag.utils.logging import command_log_path, configure_logging, write_log_header
+from docrag.utils.usage import EXIT_CODE_QUOTA_STOP, QuotaStop
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -52,6 +53,9 @@ def main(argv: list[str] | None = None) -> int:
     except SpendCeilingExceeded as e:
         print(f"STOPPED: {e}", file=sys.stderr)
         return 2
+    except QuotaStop as e:  # free-tier quota used up: finished arms are saved, rerun to continue
+        print(str(e), file=sys.stderr)
+        return EXIT_CODE_QUOTA_STOP
     if not args.dry_run and not args.no_report:
         for path in build_report():
             print(path)

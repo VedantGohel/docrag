@@ -114,6 +114,26 @@ models:
     image_max_side: null               # callers already cap images at vision.image_max_side
     max_images: 8                      # CONFIRM in Mistral docs/console (per-request image cap)
     max_image_bytes: 10000000          # CONFIRM (10 MB per image)
+    # Free-tier limits, PER MODEL. Mistral does not publish the numbers: these are the commonly
+    # reported free-tier values. CONFIRM ALL of them at https://admin.mistral.ai/plateforme/limits
+    limits: &mistral_free_limits
+      rps: 1                           # CONFIRM  requests per second
+      rpm: null
+      rpd: null                        # Mistral has no daily limit, only per-minute and per-month
+      tpm: 500000                      # CONFIRM  tokens per minute
+      tpd: null
+      tpmo: 1000000000                 # CONFIRM  tokens per month
+      daily_reset_time: "00:00"
+      daily_reset_tz: UTC              # CONFIRM  the monthly quota is assumed to reset on the 1st, UTC
+      max_retries: 6
+      backoff_initial_s: 2.0
+      backoff_max_s: 60.0
+      max_wait_s: 120.0
+      daily_quota_patterns: []
+      monthly_quota_patterns: ["month"]   # CONFIRM against a real 429 body
+      retry_after_body_pattern: null
+      chars_per_token_estimate: 4.0
+      image_tokens_estimate: 3000      # a 1024 px page image, for pacing tpm before usage is known
   table_llm:
     <<: *mistral_small
     max_tokens: 300
@@ -146,6 +166,28 @@ models:
     image_max_side: null
     max_images: null
     max_image_bytes: 15000000          # CONFIRM (inline requests are limited to ~20 MB in total)
+    # Free-tier limits, PER MODEL AND PROJECT. Google no longer publishes the numbers in its docs
+    # ("can be viewed in Google AI Studio"): these are the values reported for Flash-Lite.
+    # CONFIRM ALL of them at https://aistudio.google.com/ (Dashboard -> Rate limits). The quota
+    # plan (results/tables/quota_plan.md) scales directly with rpd; regenerate it after changes.
+    limits: &gemini_free_limits
+      rps: null
+      rpm: 15                          # CONFIRM  requests per minute
+      rpd: 1000                        # CONFIRM  requests per day (newer models may get less)
+      tpm: 250000                      # CONFIRM  tokens per minute
+      tpd: null
+      tpmo: null
+      daily_reset_time: "00:00"        # published: daily quotas reset at midnight US Pacific
+      daily_reset_tz: America/Los_Angeles
+      max_retries: 6
+      backoff_initial_s: 2.0
+      backoff_max_s: 60.0
+      max_wait_s: 120.0
+      daily_quota_patterns: ["PerDay", "per[ _-]?day", "daily"]   # e.g. quotaId ...RequestsPerDay...-FreeTier
+      monthly_quota_patterns: []
+      retry_after_body_pattern: '(?:"retryDelay"\s*:\s*"|retry in )([0-9.]+)s'
+      chars_per_token_estimate: 4.0
+      image_tokens_estimate: 1100      # a 1024 px page image (258 tokens per 768 px tile)
   question_generator:
     <<: *gemini_flash_lite
     max_tokens: 4096

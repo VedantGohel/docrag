@@ -233,7 +233,13 @@ class Usage(Model):
     cache_write_tokens: int = 0
     cost_usd: float = 0.0
     model: str = ""
-    cached: bool = False  # served from the content cache (no API call)
+    # Served from the content cache (no API call). Tokens, cost and latency are then the
+    # ORIGINAL call's, replayed, so per-query numbers survive resumed runs; actual spend and
+    # actual requests are tracked separately (spend tracker, usage ledger) and never replayed.
+    cached: bool = False
+    latency_ms: float = 0.0  # duration of the provider call itself (replayed when cached)
+    wait_ms: float = 0.0  # time slept for rate limits / 429 backoff around this call
+    replayed_latency_ms: float = 0.0  # = latency_ms when cached, else 0
 
     def __add__(self, other: Usage) -> Usage:
         return Usage(
@@ -244,6 +250,9 @@ class Usage(Model):
             cost_usd=self.cost_usd + other.cost_usd,
             model=self.model or other.model,
             cached=self.cached and other.cached,
+            latency_ms=self.latency_ms + other.latency_ms,
+            wait_ms=self.wait_ms + other.wait_ms,
+            replayed_latency_ms=self.replayed_latency_ms + other.replayed_latency_ms,
         )
 
 

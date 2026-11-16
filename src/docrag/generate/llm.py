@@ -22,6 +22,7 @@ import io
 import json
 import re
 import threading
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -34,8 +35,14 @@ from docrag.schemas import Usage
 from docrag.utils.cache import ContentCache, content_key, get_cache
 from docrag.utils.cost import SpendTracker, get_tracker, price
 from docrag.utils.logging import get_logger
+from docrag.utils.usage import RateLimiter, RateLimitStop, format_local, limiter_for
 
 log = get_logger(__name__)
+
+
+def _sleep(seconds: float) -> None:
+    """429 backoff sleep (a module-level seam so tests do not actually wait)."""
+    time.sleep(seconds)
 
 
 @dataclass
@@ -79,6 +86,19 @@ class LLMError(RuntimeError):
     pass
 
 
+class ProviderRateLimited(LLMError):
+    """HTTP 429 from the provider, with whatever it said about when to come back."""
+
+    def __init__(self, message: str, body: str = "", retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.body = body
+        self.retry_after = retry_after
+
+
+class ProviderUnavailable(LLMError):
+    """Transient provider failure (5xx, timeout, connection error)."""
+
+
 def _strip_fences(text: str) -> str:
     t = text.strip()
     m = re.match(r"^```(?:json)?\s*(.*?)\s*```$", t, re.S)
@@ -119,13 +139,22 @@ class LLMClient:
         cache: ContentCache | None = None,
         tracker: SpendTracker | None = None,
         prompt_version: str = "v1",
+        limiter: RateLimiter | None = None,
     ) -> None:
         self.cfg = cfg
         self.cache = cache if cache is not None else get_cache()
         self.tracker = tracker if tracker is not None else get_tracker()
         self.prompt_version = prompt_version
+        self._limiter = limiter
         self._client: Any = None
         self._lock = threading.Lock()
+
+    @property
+    def limiter(self) -> RateLimiter:
+        """Rate limiter + usage ledger of this model (created on the first real call)."""
+        if self._limiter is None:
+            self._limiter = limiter_for(self.cfg)
+        return self._limiter
 
     # -- public ------------------------------------------------------------------------
     def complete(
@@ -159,15 +188,24 @@ class LLMClient:
         if use_cache:
             hit = self.cache.get(namespace, key)
             if hit is not None:
+                latency = float(hit.get("latency_ms", 0.0))
                 resp = LLMResponse(
                     text=hit["text"],
-                    usage=Usage(model=self.cfg.model, cached=True),
+                    usage=Usage(
+                        model=self.cfg.model,
+                        cached=True,
+                        input_tokens=int(hit.get("input_tokens", 0)),
+                        output_tokens=int(hit.get("output_tokens", 0)),
+                        cost_usd=float(hit.get("cost_usd", 0.0)),
+                        latency_ms=latency,
+                        replayed_latency_ms=latency,
+                    ),
                     stop_reason=hit.get("stop_reason"),
                     cached=True,
                 )
                 resp.parsed = _parse(schema, resp.text) if schema else None
                 return resp
-        resp = self._call(messages, system, json_schema, max_tokens, temperature)
+        resp = self._call_with_limits(messages, system, json_schema, max_tokens, temperature)
         resp.usage.cost_usd = price(
             self.cfg,
             resp.usage.input_tokens,
@@ -175,11 +213,133 @@ class LLMClient:
             resp.usage.cache_read_tokens,
         )
         resp.usage.model = self.cfg.model
+        parse_error: ValueError | None = None
+        try:
+            resp.parsed = _parse(schema, resp.text) if schema else None
+        except ValueError as e:  # invalid JSON or schema mismatch: never cache an unusable reply
+            parse_error = e
+        if use_cache and parse_error is None:
+            # Cached BEFORE the spend check below, so a reply that was paid for is never lost
+            # when it is the call that crosses the ceiling.
+            self.cache.set(
+                namespace,
+                key,
+                {
+                    "text": resp.text,
+                    "stop_reason": resp.stop_reason,
+                    "input_tokens": resp.usage.input_tokens,
+                    "output_tokens": resp.usage.output_tokens,
+                    "cost_usd": resp.usage.cost_usd,
+                    "latency_ms": resp.usage.latency_ms,
+                },
+            )
         self.tracker.record(resp.usage)
-        if use_cache:
-            self.cache.set(namespace, key, {"text": resp.text, "stop_reason": resp.stop_reason})
-        resp.parsed = _parse(schema, resp.text) if schema else None
+        if parse_error is not None:
+            raise LLMError(
+                f"{self.cfg.model} returned an unusable '{namespace}' reply "
+                f"(stop_reason={resp.stop_reason}, {resp.usage.output_tokens} output tokens, "
+                f"max_tokens={max_tokens}): {type(parse_error).__name__}. It was not cached; "
+                "if it was cut off, raise this role's max_tokens."
+            ) from parse_error
         return resp
+
+    # -- rate limits, 429 handling, usage ledger -------------------------------------------
+    def _estimate_tokens(
+        self, messages: Sequence[Message], system: str | None, max_tokens: int
+    ) -> int:
+        """Worst-case token estimate used to pace tpm before the provider reports usage."""
+        lim = self.cfg.limits
+        chars = len(system or "")
+        images = 0
+        for m in messages:
+            for p in m.parts:
+                if isinstance(p, TextPart):
+                    chars += len(p.text)
+                else:
+                    images += 1
+        return (
+            int(chars / lim.chars_per_token_estimate)
+            + images * lim.image_tokens_estimate
+            + max_tokens
+        )
+
+    def _call_with_limits(
+        self,
+        messages: Sequence[Message],
+        system: str | None,
+        json_schema: dict[str, Any] | None,
+        max_tokens: int,
+        temperature: float | None,
+    ) -> LLMResponse:
+        """One provider call under the model's rate limits.
+
+        * waits for rps / rpm / tpm room; raises ``QuotaExhausted`` when the daily or monthly
+          quota is used up (local counter, or the provider's 429 body says so);
+        * a per-minute 429 is retried after ``Retry-After`` (or exponential backoff), at most
+          ``limits.max_retries`` times, then ``RateLimitStop``;
+        * exactly the configured model is used: there is no fallback to another model.
+        """
+        if self.cfg.provider == "stub":
+            return self._call(messages, system, json_schema, max_tokens, temperature)
+        limiter, lim = self.limiter, self.cfg.limits
+        est = self._estimate_tokens(messages, system, max_tokens)
+        waited = 0.0
+        attempt = 0
+        while True:
+            request_id, w = limiter.acquire(est)
+            waited += w
+            t0 = time.perf_counter()
+            try:
+                resp = self._call(messages, system, json_schema, max_tokens, temperature)
+            except ProviderRateLimited as e:
+                attempt += 1
+                delay = self._delay_after_429(e, attempt)
+            except ProviderUnavailable as e:
+                attempt += 1
+                if attempt > lim.max_retries:
+                    raise LLMError(f"{e} (gave up after {lim.max_retries} retries)") from e
+                delay = self._backoff(attempt)
+                log.warning("%s: %s", self.cfg.model, e)
+            else:
+                resp.usage.latency_ms = (time.perf_counter() - t0) * 1000.0
+                resp.usage.wait_ms = waited * 1000.0
+                limiter.settle(request_id, resp.usage.input_tokens, resp.usage.output_tokens)
+                return resp
+            log.warning(
+                "%s: retry %d/%d in %.1f s", self.cfg.model, attempt, lim.max_retries, delay
+            )
+            _sleep(delay)
+            waited += delay
+
+    def _backoff(self, attempt: int) -> float:
+        lim = self.cfg.limits
+        return float(min(lim.backoff_max_s, lim.backoff_initial_s * 2 ** (attempt - 1)))
+
+    def _delay_after_429(self, e: ProviderRateLimited, attempt: int) -> float:
+        """Seconds to wait before retrying a per-minute 429; raises a clean stop otherwise."""
+        limiter, lim = self.limiter, self.cfg.limits
+        period = limiter.classify_429(e.body)
+        if period != "minute":
+            raise limiter.mark_exhausted(period) from e
+        if attempt > lim.max_retries:
+            raise RateLimitStop(
+                f"{self.cfg.model} is still rate-limited after {lim.max_retries} retries; "
+                "stopping (no fallback to another model). If this is the daily quota it "
+                f"resets at {format_local(limiter.next_daily_reset())}; "
+                "rerun the same command to continue"
+            ) from e
+        delay = e.retry_after
+        if delay is None:
+            delay = limiter.retry_after_from_body(e.body)
+        if delay is None:
+            delay = self._backoff(attempt)
+        if delay > lim.max_wait_s:
+            raise RateLimitStop(
+                f"{self.cfg.model}: the provider asked to wait {delay:.0f} s, more than "
+                f"limits.max_wait_s={lim.max_wait_s:.0f} s; stopping. "
+                "Rerun the same command to continue"
+            ) from e
+        return delay
 
     # -- image limits (config-driven) ---------------------------------------------------
     def _prepare_images(self, messages: Sequence[Message]) -> list[Message]:
@@ -222,7 +382,9 @@ class LLMClient:
                 if not key:
                     raise LLMError(f"missing API key {env}")
                 base_url = self.cfg.base_url or settings.base_url_for_env(self.cfg.base_url_env)
-                self._client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=4)
+                # max_retries=0: 429s and transient errors are handled in _call_with_limits,
+                # which knows the model's limits and must never retry a daily-quota error.
+                self._client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=0)
             return self._client
 
     def list_models(self) -> list[Any]:
@@ -336,6 +498,43 @@ class LLMClient:
         import openai
 
         client = self._get_openai_client()
+        kwargs = self._openai_request(messages, system, json_schema, max_tokens, temperature)
+        try:
+            resp = client.chat.completions.create(**kwargs)
+        except openai.RateLimitError as e:
+            raise ProviderRateLimited(
+                f"{self.cfg.model} HTTP 429: {e.message}", _error_body(e), _retry_after(e)
+            ) from e
+        except openai.APIStatusError as e:
+            if e.status_code >= 500 or e.status_code == 408:
+                raise ProviderUnavailable(
+                    f"{self.cfg.model} HTTP {e.status_code}: {e.message}"
+                ) from e
+            raise LLMError(f"{self.cfg.model} HTTP {e.status_code}: {e.message}") from e
+        except openai.APIConnectionError as e:
+            raise ProviderUnavailable(f"{self.cfg.model} connection error: {e}") from e
+        choice = resp.choices[0]
+        text = _content_text(choice.message.content)
+        u = resp.usage
+        cached = 0
+        if u is not None and getattr(u, "prompt_tokens_details", None) is not None:
+            cached = int(getattr(u.prompt_tokens_details, "cached_tokens", 0) or 0)
+        usage = Usage(
+            input_tokens=int(u.prompt_tokens or 0) if u else 0,
+            output_tokens=int(u.completion_tokens or 0) if u else 0,
+            cache_read_tokens=cached,
+        )
+        return LLMResponse(text=text, usage=usage, stop_reason=choice.finish_reason)
+
+    def _openai_request(
+        self,
+        messages: Sequence[Message],
+        system: str | None,
+        json_schema: dict[str, Any] | None,
+        max_tokens: int,
+        temperature: float | None,
+    ) -> dict[str, Any]:
+        """Chat-completions request body, shaped by the model's config fields."""
         mode = self.cfg.structured_output
         if json_schema is not None and mode != "json_schema":
             # The endpoint does not enforce the schema: state it in the system prompt instead.
@@ -347,19 +546,7 @@ class LLMClient:
         if system:
             oa_msgs.append({"role": "system", "content": system})
         for m in messages:
-            parts: list[dict[str, Any]] = []
-            for p in m.parts:
-                if isinstance(p, TextPart):
-                    parts.append({"type": "text", "text": p.text})
-                else:
-                    b64 = base64.standard_b64encode(p.png_bytes).decode("ascii")
-                    parts.append(
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:{p.media_type};base64,{b64}"},
-                        }
-                    )
-            oa_msgs.append({"role": m.role, "content": parts})
+            oa_msgs.append({"role": m.role, "content": [_openai_part(p) for p in m.parts]})
         kwargs: dict[str, Any] = {
             "model": self.cfg.model,
             "messages": oa_msgs,
@@ -376,29 +563,47 @@ class LLMClient:
             }
         elif json_schema is not None and mode == "json_object":
             kwargs["response_format"] = {"type": "json_object"}
-        try:
-            resp = client.chat.completions.create(**kwargs)
-        except openai.APIStatusError as e:
-            raise LLMError(f"openai {e.status_code}: {e.message}") from e
-        except openai.APIConnectionError as e:
-            raise LLMError(f"openai connection error: {e}") from e
-        choice = resp.choices[0]
-        text = _content_text(choice.message.content)
-        u = resp.usage
-        cached = 0
-        if u is not None and getattr(u, "prompt_tokens_details", None) is not None:
-            cached = int(getattr(u.prompt_tokens_details, "cached_tokens", 0) or 0)
-        usage = Usage(
-            input_tokens=int(u.prompt_tokens or 0) if u else 0,
-            output_tokens=int(u.completion_tokens or 0) if u else 0,
-            cache_read_tokens=cached,
-        )
-        return LLMResponse(text=text, usage=usage, stop_reason=choice.finish_reason)
+        return kwargs
 
 
 # ---------------------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------------------
+
+
+def _openai_part(p: Part) -> dict[str, Any]:
+    if isinstance(p, TextPart):
+        return {"type": "text", "text": p.text}
+    b64 = base64.standard_b64encode(p.png_bytes).decode("ascii")
+    return {"type": "image_url", "image_url": {"url": f"data:{p.media_type};base64,{b64}"}}
+
+
+def _error_body(e: Any) -> str:
+    """Raw body of a provider error response (used to tell daily-quota 429s from per-minute ones)."""
+    response = getattr(e, "response", None)
+    try:
+        text = response.text if response is not None else ""
+    except Exception:
+        text = ""
+    if text:
+        return str(text)
+    body = getattr(e, "body", None)
+    return json.dumps(body, default=str) if body is not None else str(e)
+
+
+def _retry_after(e: Any) -> float | None:
+    """Seconds from a ``Retry-After`` (or ``retry-after-ms``) response header, if present."""
+    headers = getattr(getattr(e, "response", None), "headers", None)
+    if not headers:
+        return None
+    try:
+        if headers.get("retry-after-ms"):
+            return max(0.0, float(headers["retry-after-ms"]) / 1000.0)
+        if headers.get("retry-after"):
+            return max(0.0, float(headers["retry-after"]))
+    except (TypeError, ValueError):
+        return None  # an HTTP-date form: fall back to the body hint / exponential backoff
+    return None
 
 
 def _content_text(content: Any) -> str:
@@ -569,6 +774,7 @@ def get_llm(cfg: LLMModelConfig, prompt_version: str = "v1", stub: bool = False)
             update={"provider": "stub", "input_price_per_m": 0.0, "output_price_per_m": 0.0}
         )
     key = f"{content_key(cfg.model_dump(mode='json'))}:{prompt_version}"
+    # The stub provider is never rate limited and never touches the usage ledger.
     with _clients_lock:
         if key not in _clients:
             _clients[key] = LLMClient(cfg, prompt_version=prompt_version)

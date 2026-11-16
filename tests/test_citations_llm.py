@@ -87,7 +87,15 @@ def test_stub_client_caches_and_tracks_spend(tmp_path) -> None:  # type: ignore[
     assert "391,035" in r1.parsed.answer
     assert not r1.cached and tracker.total_calls == 1
     r2 = client.complete([Message.user(ctx)], system="sys", schema=Out, namespace="t")
-    assert r2.cached and r2.usage.cost_usd == 0.0 and tracker.total_calls == 1
+    # A cache hit makes no call and spends nothing; it replays the original call's usage so
+    # per-query tokens / cost / latency survive runs resumed from the cache.
+    spent = tracker.total_usd
+    assert r2.cached and tracker.total_calls == 1 and tracker.total_usd == spent
+    assert r2.usage.cached and r2.usage.cost_usd == r1.usage.cost_usd > 0
+    assert (r2.usage.input_tokens, r2.usage.output_tokens) == (
+        r1.usage.input_tokens,
+        r1.usage.output_tokens,
+    )
     r3 = client.complete([Message.user(ctx + "x")], system="sys", schema=Out, namespace="t")
     assert not r3.cached and tracker.total_calls == 2
     assert cache.stats.hits == 1 and cache.stats.misses == 2

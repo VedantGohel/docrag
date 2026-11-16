@@ -7,7 +7,8 @@ from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
-from docrag.generate.llm import _stub_fill
+from docrag.generate.llm import _messages_fingerprint, _stub_fill
+from docrag.utils.cache import content_key
 
 
 def last_user_text(kwargs: dict[str, Any]) -> str:
@@ -73,3 +74,106 @@ class FakeOpenAI:
     def _list(self) -> list[dict[str, Any]]:
         self.list_calls += 1
         return list(self._models)
+
+
+class FakeTime:
+    """A clock that only moves when something sleeps on it (or a test advances it)."""
+
+    def __init__(self, start: float) -> None:
+        self.t = start
+        self.sleeps: list[float] = []
+
+    def now(self) -> float:
+        return self.t
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.t += max(0.0, seconds)
+
+    def advance(self, seconds: float) -> None:
+        self.t += seconds
+
+
+def rate_limit_error(body: dict[str, Any], headers: dict[str, str] | None = None) -> Exception:
+    """A real ``openai.RateLimitError`` (HTTP 429) carrying ``body`` and ``headers``."""
+    import httpx
+    import openai
+
+    request = httpx.Request("POST", "https://provider.test/v1/chat/completions")
+    response = httpx.Response(429, headers=headers or {}, json=body, request=request)
+    return openai.RateLimitError("rate limited", response=response, body=body)
+
+
+# What Gemini sends when the free-tier requests-per-day quota is used up / per-minute limit is hit.
+GEMINI_DAILY_429 = {
+    "error": {
+        "code": 429,
+        "message": "You exceeded your current quota, please check your plan and billing details.",
+        "status": "RESOURCE_EXHAUSTED",
+        "details": [
+            {
+                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                "violations": [
+                    {
+                        "quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+                        "quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+                    }
+                ],
+            },
+            {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "41s"},
+        ],
+    }
+}
+GEMINI_MINUTE_429 = {
+    "error": {
+        "code": 429,
+        "message": "Resource has been exhausted (e.g. check quota).",
+        "status": "RESOURCE_EXHAUSTED",
+        "details": [
+            {
+                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                "violations": [{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}],
+            },
+            {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "7s"},
+        ],
+    }
+}
+
+
+class QuotaAfter:
+    """Stand-in for a provider whose daily quota runs out partway through a stage.
+
+    Install with ``monkeypatch.setattr(LLMClient, "_call", QuotaAfter(n).wrap(LLMClient._call))``:
+    the first ``allowed`` provider calls go through, every later one raises the same
+    ``QuotaExhausted`` the rate limiter raises. ``calls`` counts provider calls that were made.
+    """
+
+    def __init__(self, allowed: int | None) -> None:
+        self.allowed = allowed
+        self.calls = 0
+        self.refused = 0
+        self.fingerprints: list[str] = []  # one per provider call that was made
+        self.systems: list[str] = []
+
+    def wrap(self, original: Callable[..., Any]) -> Callable[..., Any]:
+        from datetime import UTC, datetime
+
+        from docrag.utils.usage import QuotaExhausted
+
+        def _call(client: Any, *args: Any, **kwargs: Any) -> Any:
+            if self.allowed is not None and self.calls >= self.allowed:
+                self.refused += 1
+                raise QuotaExhausted(
+                    client.cfg.model, "daily", datetime(2026, 11, 12, 8, 0, tzinfo=UTC)
+                )
+            self.calls += 1
+            messages, system, json_schema = args[0], args[1], args[2]
+            self.systems.append(system or "")
+            self.fingerprints.append(
+                content_key(
+                    client.cfg.model, system or "", _messages_fingerprint(messages), json_schema
+                )
+            )
+            return original(client, *args, **kwargs)
+
+        return _call

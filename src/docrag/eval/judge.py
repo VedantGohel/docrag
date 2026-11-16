@@ -8,6 +8,7 @@ from docrag.config import PipelineConfig
 from docrag.eval.metrics import string_match
 from docrag.generate.llm import LLMClient, Message, get_llm
 from docrag.generate.prompts import get_prompt
+from docrag.schemas import Usage
 
 
 class JudgeVerdict(BaseModel):
@@ -25,11 +26,11 @@ class Judge:
 
     def judge(
         self, question: str, gold: str, predicted: str, tolerance: float | None
-    ) -> tuple[bool, str, float]:
-        """Return ``(correct, rationale, cost_usd)``."""
+    ) -> tuple[bool, str, Usage]:
+        """Return ``(correct, rationale, usage)``."""
         if self.stub:
             ok = string_match(predicted, gold)
-            return ok, "stub: normalised containment", 0.0
+            return ok, "stub: normalised containment", Usage()
         tol = tolerance if tolerance is not None else self.cfg.eval.numeric_default_tolerance
         user = get_prompt(self.version, "judge_user").format(
             question=question, gold=gold, predicted=predicted, tolerance=tol
@@ -42,4 +43,4 @@ class Judge:
             temperature=0.0,
         )
         verdict: JudgeVerdict = resp.parsed
-        return bool(verdict.correct), verdict.rationale, resp.usage.cost_usd
+        return bool(verdict.correct), verdict.rationale, resp.usage

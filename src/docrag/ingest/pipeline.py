@@ -33,6 +33,7 @@ from docrag.schemas import Document, ElementType, ParsedDocument
 from docrag.utils.cache import get_cache
 from docrag.utils.cost import get_tracker
 from docrag.utils.logging import get_console, get_logger
+from docrag.utils.usage import QuotaStop
 
 log = get_logger(__name__)
 console = get_console()
@@ -241,7 +242,18 @@ def ingest_corpus(cfg: PipelineConfig, stub: bool = False, force: bool = False) 
         "-stub" if stub else "",
     )
     for i, doc in enumerate(docs, start=1):
-        parsed, stats = ingest_document(doc, cfg, figures, tables, stub=stub, force=force)
+        try:
+            parsed, stats = ingest_document(doc, cfg, figures, tables, stub=stub, force=force)
+        except QuotaStop:
+            # Documents are saved one by one and every finished call is in the content cache:
+            # the rerun skips complete documents and replays this one's finished calls.
+            log.warning(
+                "enrichment stopped at %s (%d/%d documents complete); rerun to continue",
+                doc.doc_id,
+                i - 1,
+                len(docs),
+            )
+            raise
         n_cached_docs += int(stats.get("cached_doc", False))
         n_pages += len(parsed.pages)
         for k, v in parsed.counts_by_type().items():

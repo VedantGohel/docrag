@@ -390,5 +390,21 @@ def spend() -> None:
     )
 
 
+def main() -> None:
+    """Console entry point: ``app()`` plus a clean exit when a model's quota is used up.
+
+    A quota stop is expected on free tiers: print the one-line message (which model, when it
+    resets, "rerun the same command to continue") and exit with a distinct code instead of a
+    traceback. Nothing is retried and no other model is tried.
+    """
+    from docrag.utils.usage import EXIT_CODE_QUOTA_STOP, QuotaStop
+
+    try:
+        app()
+    except QuotaStop as e:
+        console.print(str(e), markup=False, highlight=False, soft_wrap=True)
+        raise SystemExit(EXIT_CODE_QUOTA_STOP) from None
+
+
 if __name__ == "__main__":
-    app()
+    main()

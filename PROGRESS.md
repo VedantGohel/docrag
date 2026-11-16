@@ -93,6 +93,32 @@ Profile name: `cpu_api` (see `results/env.json`).
   `max_tokens`, and in the paid stack the judge with the generator arm's thinking settings). Clients are now
   keyed by the full model config. Also fixed the question-generation prompt, which asked for
   `gold_element_hint` while the schema field is `gold_element_ids`.
+- **D17 (free-tier pass, Task 3)** Per-model rate limits live in config (`models.<role>.limits`: rps, rpm, rpd,
+  tpm, tpd, tpmo, daily reset time + time zone, 429 retry policy, regexes that recognise a daily / monthly
+  quota error body). They are excluded from the run hash (they pace calls, they cannot change results) and
+  must be identical for roles that share a model, because the quota bucket is per model (`family/model`).
+  Enforcement is client-side and cross-process: one SQLite file, `data/cache/usage/usage.sqlite3`, updated in
+  `BEGIN IMMEDIATE` transactions (same idea as the spend ledger). The SDK's own retries are switched off
+  (`max_retries=0`) so one place decides: per-minute 429 -> wait `Retry-After` (header, else the body's hint,
+  else exponential backoff), at most `max_retries` times; daily / monthly quota used up (local counter, or the
+  provider's 429 body) -> stop with `<model> daily quota used; resets at <time in IST>; rerun the same command
+  to continue`, exit code 3, and remember the stop until the reset so no process asks again. A `Retry-After`
+  longer than `max_wait_s` is also a stop. There is no fallback: a stage uses exactly its configured model or
+  it stops. The free-tier numbers in `base.yaml` are the commonly reported ones, since neither provider
+  publishes them any more; every value is marked CONFIRM.
+- **D18 (free-tier pass, Task 3)** Resumability relies on what already existed: every finished call is in the
+  content cache, documents are saved one by one, `candidates.jsonl` and a run's DuckDB row are written only
+  when the stage is complete. Tests drive each stage into a daily-quota error partway with a fake provider and
+  check that nothing partial is recorded and that no provider call is made twice. Two things had to change so
+  a resumed run reports honest numbers: (a) a cache hit now replays the original call's tokens, cost and
+  provider latency (it used to report zeros, so the part of a run finished before a stop looked free and
+  instant); actual spend and actual requests are still counted only for real calls; (b) per-question latency
+  excludes time slept for rate limits and 429 backoff. So latency = pipeline time + provider time, independent
+  of throttling and of how often the run was resumed.
+- **D19 (free-tier pass, Task 3)** A reply that is not valid JSON for its schema is an error and is not cached
+  (before, it was cached first and then failed on every rerun). A paid reply is cached before the spend
+  ceiling is checked, so the call that crosses the ceiling is not lost. `judge-validate` and `chart-label`
+  make no API calls (human labeling over stored results); they resume from their label files.
 
 ## Phase log
 

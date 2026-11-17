@@ -93,7 +93,15 @@ def run_labeling(
 def compute_kappa(labels: dict[str, dict[str, Any]]) -> dict[str, Any]:
     pairs = [(int(v["human_correct"]), int(v["judge_correct"])) for v in labels.values()]
     if len(pairs) < 2:
-        return {"n": len(pairs), "kappa": None, "agreement": None}
+        return {
+            "n": len(pairs),
+            "kappa": None,
+            "agreement": None,
+            "judge_precision": None,
+            "judge_recall": None,
+            "confusion": None,
+            "verdict": "not enough labels (need at least 2)",
+        }
     human = [p[0] for p in pairs]
     judge = [p[1] for p in pairs]
     agreement = sum(1 for h, j in pairs if h == j) / len(pairs)
@@ -115,24 +123,42 @@ def compute_kappa(labels: dict[str, dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def write_report(
-    labels: dict[str, dict[str, Any]], run_hash: str, out_dir: Path | None = None
-) -> Path:
-    out_dir = out_dir or (get_settings().results_dir / "tables")
+def write_tables(labels_by_run: dict[str, dict[str, dict[str, Any]]], out_dir: Path) -> list[Path]:
+    """``judge_validation.md`` / ``.json`` for the labeled runs (one block per run).
+
+    Used by ``docrag judge-validate`` and by ``docrag report``, which regenerates the files
+    from the labels stored in the results database.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
-    rep = compute_kappa(labels)
-    rep["run_hash"] = run_hash
-    (out_dir / "judge_validation.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
-    md = [
-        "# Judge validation",
-        "",
-        f"Run: `{run_hash}`. Human labels vs LLM-judge verdicts on {rep['n']} sampled string-answer questions.",
-        "",
-        f"- Cohen's kappa: **{rep['kappa']}**  ({rep['verdict']})",
-        f"- Raw agreement: {rep['agreement']}",
-        f"- Judge precision / recall vs human: {rep['judge_precision']} / {rep['judge_recall']}",
-        f"- Confusion (human=rows correct/incorrect, judge=cols): {rep['confusion']}",
-        "",
-    ]
-    (out_dir / "judge_validation.md").write_text("\n".join(md), encoding="utf-8")
-    return out_dir / "judge_validation.md"
+    reports = []
+    md = ["# Judge validation", ""]
+    for run_hash, labels in sorted(labels_by_run.items()):
+        rep = compute_kappa(labels)
+        rep["run_hash"] = run_hash
+        reports.append(rep)
+        md += [
+            f"Run: `{run_hash}`. Human labels vs LLM-judge verdicts on {rep['n']} sampled string-answer questions.",
+            "",
+            f"- Cohen's kappa: **{rep['kappa']}**  ({rep['verdict']})",
+            f"- Raw agreement: {rep['agreement']}",
+            f"- Judge precision / recall vs human: {rep['judge_precision']} / {rep['judge_recall']}",
+            f"- Confusion (human=rows correct/incorrect, judge=cols): {rep['confusion']}",
+            "",
+        ]
+    json_path, md_path = out_dir / "judge_validation.json", out_dir / "judge_validation.md"
+    json_path.write_text(json.dumps({"runs": reports}, indent=2), encoding="utf-8")
+    md_path.write_text("\n".join(md), encoding="utf-8")
+    return [md_path, json_path]
+
+
+def write_report(
+    labels: dict[str, dict[str, Any]],
+    run_hash: str,
+    out_dir: Path | None = None,
+    db_path: Path | None = None,
+) -> Path:
+    """Store the labels in the results DB (so ``docrag report`` can regenerate the table) and
+    write the kappa report for every labeled run."""
+    out_dir = out_dir or (get_settings().results_dir / "tables")
+    results_db.replace_judge_labels(run_hash, labels, db_path)
+    return write_tables(results_db.fetch_judge_labels(db_path), out_dir)[0]

@@ -57,9 +57,16 @@ trustworthy as this kappa.
 
 ## Systems
 
-| arm | p50 latency (ms) | p95 latency (ms) | cost / query (USD) | index size (MB) | ingest wall-clock (s) |
-|---|---|---|---|---|---|
-| [TBD] | | | | | |
+| arm | p50 latency (ms) | p95 latency (ms) | input tokens / query | output tokens / query | judge tokens / query | cost / query (USD) | index size (MB) | ingest wall-clock (s) |
+|---|---|---|---|---|---|---|---|---|
+| [TBD] | | | | | | | | |
+
+Source: `results/tables/systems.md`. The committed runs use free API tiers, so cost per query
+is $0 and tokens per query are the resource measure: input and output tokens of the system
+itself (query transform + answer generation), with the judge's tokens, which are evaluation
+overhead, in their own column. Latency is pipeline time plus provider time; time spent
+waiting for free-tier rate limits is excluded, and calls replayed from the content cache
+count with their original duration.
 
 ## Future work (out of scope by design)
 

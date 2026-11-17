@@ -188,6 +188,18 @@ Profile name: `cpu_api` (see `results/env.json`).
   C: SSD. One layout index for the corpus has ~30k points (~5.5 h of writes on D:), semantic ~62k (~11 h),
   and the sweep needs 13 distinct text indexes. Recommendation, not applied: set `DOCRAG_INDEX_DIR` to a
   folder on C: (27 GB free; roughly 10 KB per point) or run the Qdrant server.
+- **D27 (free-tier pass, Task 8)** `docrag report` is checked end to end against a synthetic results database
+  built in a temp directory (every arm file, all six categories, 12 hand-labeled charts over 6 chart types,
+  judge-validation labels, the systems columns). `tests/test_report.py` reads the table and figure paths that
+  `docs/FINDINGS.md` cites and asserts that each one is produced; it also pins the full file inventory, the
+  category columns, the base-first order of each factor block and byte-identical output on a second run.
+  Found and fixed: (a) the chart-hallucination table and figure and the judge-validation report were written
+  only by `chart-label` and `judge-validate`, never by `docrag report`, and the judge labels were not stored
+  in the results database at all; both now live in `results/runs.duckdb` (`chart_hallucination` gains a
+  `tolerance` column, new `judge_validation` table) and `docrag report` regenerates `chart_hallucination.
+  {md,csv,json}`, its figure and `judge_validation.{md,json}` from them; (b) `judge-validate` crashed with a
+  KeyError when fewer than two answers had been labeled; (c) FINDINGS' Systems section did not point at
+  `results/tables/systems.md` and lacked the token columns.
 
 ## Phase log
 

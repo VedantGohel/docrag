@@ -14,6 +14,7 @@ hallucination_rate = (wrong + fabricated) / (values compared + fabricated)
 
 from __future__ import annotations
 
+import csv
 import json
 import random
 import re
@@ -224,6 +225,12 @@ def score_labels(
                 **s,
             }
         )
+    return per_chart, aggregate_by_type(per_chart)
+
+
+def aggregate_by_type(per_chart: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per-chart-type rates from per-chart counts (as scored, or as read back from the DB,
+    where ``n_wrong`` is not stored: compared values are either within tolerance or wrong)."""
     agg: dict[str, dict[str, float]] = defaultdict(
         lambda: {
             "n_charts": 0,
@@ -239,7 +246,9 @@ def score_labels(
     for c in per_chart:
         a = agg[c["chart_type"]]
         a["n_charts"] += 1
-        for k in ("n_values", "n_within_tol", "n_wrong", "n_fabricated", "n_missing"):
+        wrong = c["n_wrong"] if "n_wrong" in c else c["n_values"] - c["n_within_tol"]
+        a["n_wrong"] += wrong
+        for k in ("n_values", "n_within_tol", "n_fabricated", "n_missing"):
             a[k] += c[k]
         if c["mean_abs_rel_err"] is not None:
             a["errs"] += c["mean_abs_rel_err"] * max(1, c["n_values"])
@@ -265,7 +274,67 @@ def score_labels(
                 "mean_abs_rel_err": round(a["errs"] / a["n_errs"], 4) if a["n_errs"] else None,
             }
         )
-    return per_chart, rows
+    return rows
+
+
+TABLE_HEADERS = [
+    "chart_type",
+    "n_charts",
+    "n_values",
+    "within_tol_rate",
+    "hallucination_rate",
+    "fabricated_rate",
+    "missing_rate",
+    "mean_abs_rel_err",
+]
+
+
+def write_tables(
+    per_chart: list[dict[str, Any]],
+    tol: float | None,
+    out_dir: Path,
+    figures_dir: Path | None = None,
+) -> list[Path]:
+    """Chart-hallucination table (Markdown, CSV, JSON) and, with ``figures_dir``, the figure.
+
+    Used by ``docrag chart-label`` right after labeling and by ``docrag report``, which
+    regenerates the same files from the rows stored in the results database.
+    """
+    rows = aggregate_by_type(per_chart)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    json_path = out_dir / "chart_hallucination.json"
+    json_path.write_text(
+        json.dumps({"tolerance": tol, "by_type": rows, "per_chart": per_chart}, indent=2),
+        encoding="utf-8",
+    )
+    tol_text = f"{tol:.0%} relative" if tol is not None else "not recorded"
+    md = [
+        "# VLM chart-reading hallucination by chart type",
+        "",
+        f"Tolerance: {tol_text}. hallucination_rate = (wrong + fabricated) / (compared + "
+        f"fabricated). {len(per_chart)} hand-labeled charts.",
+        "",
+        "| " + " | ".join(TABLE_HEADERS) + " |",
+        "|" + "---|" * len(TABLE_HEADERS),
+    ]
+    for r in rows:
+        md.append(
+            "| " + " | ".join("-" if r[h] is None else str(r[h]) for h in TABLE_HEADERS) + " |"
+        )
+    md_path = out_dir / "chart_hallucination.md"
+    md_path.write_text("\n".join(md) + "\n", encoding="utf-8")
+    csv_path = out_dir / "chart_hallucination.csv"
+    with open(csv_path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(TABLE_HEADERS)
+        w.writerows([[r[h] for h in TABLE_HEADERS] for r in rows])
+    written = [md_path, csv_path, json_path]
+    if figures_dir is not None:
+        from docrag.eval.figures import fig_chart_hallucination
+
+        figures_dir.mkdir(parents=True, exist_ok=True)
+        written += fig_chart_hallucination(rows, figures_dir)
+    return written
 
 
 def write_results(
@@ -274,59 +343,10 @@ def write_results(
     db_path: Path | None = None,
     out_dir: Path | None = None,
 ) -> Path:
-    per_chart, rows = score_labels(labels, tol)
-    con = results_db.connect(db_path)
-    try:
-        con.execute("DELETE FROM chart_hallucination")
-        for c in per_chart:
-            con.execute(
-                "INSERT INTO chart_hallucination VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    c["element_id"],
-                    c["doc_id"],
-                    c["chart_type"],
-                    c["n_values"],
-                    c["n_within_tol"],
-                    c["n_missing"],
-                    c["n_fabricated"],
-                    c["mean_abs_rel_err"],
-                    c["labeled_by"],
-                    c["notes"],
-                ],
-            )
-    finally:
-        con.close()
+    """Score the labels, store the per-chart rows in the results DB and write the tables."""
+    per_chart, _ = score_labels(labels, tol)
+    results_db.replace_chart_hallucination(per_chart, tol, db_path)
+    figures_dir = None if out_dir is not None else get_settings().results_dir / "figures"
     out_dir = out_dir or (get_settings().results_dir / "tables")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "chart_hallucination.json").write_text(
-        json.dumps({"tolerance": tol, "by_type": rows, "per_chart": per_chart}, indent=2),
-        encoding="utf-8",
-    )
-    headers = [
-        "chart_type",
-        "n_charts",
-        "n_values",
-        "within_tol_rate",
-        "hallucination_rate",
-        "fabricated_rate",
-        "missing_rate",
-        "mean_abs_rel_err",
-    ]
-    md = [
-        "# VLM chart-reading hallucination by chart type",
-        "",
-        f"Tolerance: {tol:.0%} relative. hallucination_rate = (wrong + fabricated) / (compared + fabricated).",
-        "",
-        "| " + " | ".join(headers) + " |",
-        "|" + "---|" * len(headers),
-    ]
-    for r in rows:
-        md.append("| " + " | ".join("-" if r[h] is None else str(r[h]) for h in headers) + " |")
-    (out_dir / "chart_hallucination.md").write_text("\n".join(md) + "\n", encoding="utf-8")
-    try:
-        from docrag.eval.figures import fig_chart_hallucination
-
-        fig_chart_hallucination(rows, get_settings().results_dir / "figures")
-    except Exception:
-        pass
+    write_tables(per_chart, tol, out_dir, figures_dir)
     return out_dir / "chart_hallucination.md"

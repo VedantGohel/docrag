@@ -222,6 +222,20 @@ def build_report(
     write_csv(tables / "systems.csv", h, rows)
     written += [tables / "systems.md", tables / "systems.csv"]
 
+    # Chart-hallucination study and judge validation: regenerated from the rows that
+    # `docrag chart-label` and `docrag judge-validate` stored in the results database.
+    charts = results_db.fetch_chart_hallucination(db_path)
+    if charts:
+        from docrag.eval.chart_labels import write_tables as write_chart_tables
+
+        tolerance = next((c["tolerance"] for c in charts if c["tolerance"] is not None), None)
+        written += write_chart_tables(charts, tolerance, tables, figures if with_figures else None)
+    judge_labels = results_db.fetch_judge_labels(db_path)
+    if judge_labels:
+        from docrag.eval.judge_validation import write_tables as write_judge_tables
+
+        written += write_judge_tables(judge_labels, tables)
+
     (tables / "runs.json").write_text(json.dumps(runs, indent=1, default=str), encoding="utf-8")
     written.append(tables / "runs.json")
 

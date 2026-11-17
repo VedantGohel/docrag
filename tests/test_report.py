@@ -1,0 +1,328 @@
+"""`docrag report` over a synthetic results database.
+
+The database is built in a temp directory and covers every arm, all six question categories,
+the chart-hallucination table, judge-validation labels and the systems columns. The test then
+checks that the report produces every table and figure ``docs/FINDINGS.md`` refers to.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import random
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from docrag.cli import app
+from docrag.config import (
+    DEFAULT_BASE_CONFIG,
+    FACTOR_GROUPS,
+    REPO_ROOT,
+    ablation_factor,
+    get_settings,
+    list_ablation_files,
+    load_config,
+)
+from docrag.eval import results_db
+from docrag.eval.chart_labels import CHART_TYPES
+from docrag.eval.judge_validation import compute_kappa
+from docrag.eval.report import KEY_METRICS, SYSTEMS_COLUMNS, build_report
+from docrag.schemas import CATEGORIES, QuestionScore, RunSummary
+
+FINDINGS = REPO_ROOT / "docs" / "FINDINGS.md"
+ANSWER_TYPE = {
+    "text_lookup": "string",
+    "table_lookup": "numeric",
+    "chart_reading": "numeric",
+    "multi_hop": "string",
+    "numeric_computation": "numeric",
+    "unanswerable": "unanswerable",
+}
+
+
+def _metrics(rng: random.Random, n: int) -> dict[str, float]:
+    m = {k: round(rng.uniform(0.2, 0.95), 4) for k, _ in KEY_METRICS}
+    m.update({k: round(rng.uniform(0.2, 0.95), 4) for k in ("page_recall@1", "page_recall@3")})
+    m["n"] = float(n)
+    m["latency_p50_ms"], m["latency_p95_ms"] = 900.0 + rng.random() * 400, 2500.0
+    m["input_tokens_per_query"] = round(rng.uniform(2500, 5500), 1)
+    m["output_tokens_per_query"] = round(rng.uniform(80, 200), 1)
+    m["tokens_per_query"] = m["input_tokens_per_query"] + m["output_tokens_per_query"]
+    m["judge_tokens_per_query"] = round(rng.uniform(40, 120), 1)
+    m["cost_per_query_usd"] = 0.0
+    return m
+
+
+def build_synthetic_db(db: Path) -> dict[str, Any]:
+    """Runs for base + every arm file, per-question rows for the base run, a chart-hallucination
+    table over several chart types, and judge-validation labels. Returns what was written."""
+    rng = random.Random(7)
+    base_cfg = load_config(DEFAULT_BASE_CONFIG, inline={"run.arm_kind": "base"})
+    arms = [("base", "base", base_cfg)]
+    for f in list_ablation_files():
+        cfg = load_config(DEFAULT_BASE_CONFIG, [f])
+        factor = "baseline" if cfg.run.arm_kind == "baseline" else ablation_factor(base_cfg, cfg)
+        arms.append((cfg.run.name, factor, cfg))
+    per_cat_n = {c: 5 for c in CATEGORIES}
+    n = sum(per_cat_n.values())
+    base_scores: list[QuestionScore] = []
+    for name, factor, cfg in arms:
+        scores = []
+        for cat in CATEGORIES:
+            for i in range(per_cat_n[cat]):
+                judged = ANSWER_TYPE[cat] == "string"
+                ok = rng.random() < 0.7
+                scores.append(
+                    QuestionScore(
+                        qid=f"{cat}-{i}",
+                        category=cat,
+                        answer_type=ANSWER_TYPE[cat],
+                        difficulty="medium",
+                        predicted="predicted",
+                        gold="gold",
+                        correct=ok,
+                        judge_score=(1.0 if ok else 0.0) if judged else None,
+                        judge_rationale="synthetic" if judged else None,
+                        latency_ms=1000.0,
+                        input_tokens=4000,
+                        output_tokens=120,
+                    )
+                )
+        if name == "base":
+            base_scores = scores
+        results_db.upsert_run(
+            RunSummary(
+                run_hash=cfg.run_hash(),
+                run_name=name,
+                arm_factor=factor,
+                arm_kind=cfg.run.arm_kind,
+                config=cfg.model_dump(mode="json"),
+                n_questions=n,
+                metrics=_metrics(rng, n),
+                per_category={c: _metrics(rng, per_cat_n[c]) for c in CATEGORIES},
+                latency_p50_ms=1000.0,
+                latency_p95_ms=2500.0,
+                cost_usd=0.0,
+                index_size_mb=round(rng.uniform(300, 900), 1),
+                ingest_seconds=round(rng.uniform(600, 9000), 1),
+                started_at="2026-11-20T10:00:00+00:00",
+                finished_at="2026-11-20T11:00:00+00:00",
+                git_commit="abc1234",
+                env_profile="cpu_api",
+            ),
+            scores,
+            path=db,
+        )
+    per_chart = []
+    for i, chart_type in enumerate(CHART_TYPES[:6] * 2):
+        n_values = 6 + i
+        per_chart.append(
+            {
+                "element_id": f"SYN_2024:p{i + 1}:figure0",
+                "doc_id": "SYN_2024",
+                "chart_type": chart_type,
+                "n_values": n_values,
+                "n_within_tol": n_values - (i % 3),
+                "n_missing": i % 2,
+                "n_fabricated": i % 4 == 0,
+                "mean_abs_rel_err": round(0.01 * (i % 3), 4),
+                "labeled_by": "tester",
+                "notes": "",
+            }
+        )
+    results_db.replace_chart_hallucination(per_chart, 0.02, db)
+    judged = [s for s in base_scores if s.judge_score is not None]
+    labels = {
+        s.qid: {
+            "human_correct": bool(s.judge_score) if k != 0 else not bool(s.judge_score),
+            "judge_correct": bool(s.judge_score),
+            "labeler": "tester",
+        }
+        for k, s in enumerate(judged)
+    }
+    results_db.replace_judge_labels(base_cfg.run_hash(), labels, db)
+    return {"arms": arms, "n_charts": len(per_chart), "labels": labels, "base": base_cfg}
+
+
+def findings_references() -> tuple[set[str], set[str]]:
+    """Table and figure file names that docs/FINDINGS.md points at (``<factor>`` expanded)."""
+    text = FINDINGS.read_text(encoding="utf-8")
+    refs = set(re.findall(r"`results/(tables|figures)/([^`]+)`", text))
+    tables, figures = set(), set()
+    for kind, name in refs:
+        names = (
+            [name.replace("<factor>", f) for f in FACTOR_GROUPS] if "<factor>" in name else [name]
+        )
+        (tables if kind == "tables" else figures).update(names)
+    return tables, figures
+
+
+@pytest.fixture
+def synthetic(tmp_path: Path) -> dict[str, Any]:
+    db = tmp_path / "synthetic" / "runs.duckdb"
+    db.parent.mkdir()
+    info = build_synthetic_db(db)
+    out = tmp_path / "report"
+    info.update(db=db, out=out, written=build_report(db_path=db, out_dir=out))
+    return info
+
+
+def test_report_produces_every_table_and_figure_findings_expects(synthetic: dict[str, Any]) -> None:
+    out: Path = synthetic["out"]
+    tables, figures = findings_references()
+    assert {"chart_hallucination.md", "judge_validation.md", "systems.md"} <= tables
+    assert any(t.startswith("factor_") for t in tables) and "factor_panels.png" in figures
+    assert "chart_hallucination_by_type.png" in figures
+    for name in sorted(tables):
+        path = out / "tables" / name
+        assert path.exists() and path.stat().st_size > 0, f"missing table {name}"
+    for name in sorted(figures):
+        path = out / "figures" / name
+        assert path.exists() and path.stat().st_size > 1000, f"missing figure {name}"
+    assert all(p.exists() and p.stat().st_size > 0 for p in synthetic["written"])
+    assert len(set(synthetic["written"])) == len(synthetic["written"])
+
+
+def test_report_file_inventory(synthetic: dict[str, Any]) -> None:
+    out: Path = synthetic["out"]
+    tables = {p.name for p in (out / "tables").iterdir()}
+    expected = {
+        "runs_overview.md",
+        "runs_overview.csv",
+        "ablations_by_factor.md",
+        "systems.md",
+        "systems.csv",
+        "chart_hallucination.md",
+        "chart_hallucination.csv",
+        "chart_hallucination.json",
+        "judge_validation.md",
+        "judge_validation.json",
+        "runs.json",
+    }
+    expected |= {f"factor_{f}.csv" for f in FACTOR_GROUPS}
+    for metric in ("accuracy", "element_recall_at_5", "page_recall_at_5", "citation_precision"):
+        expected |= {f"per_category_{metric}.md", f"per_category_{metric}.csv"}
+    assert tables == expected
+    stems = {
+        "accuracy_by_arm",
+        "element_recall5_by_arm",
+        "accuracy_by_category_heatmap",
+        "element_recall5_by_category_heatmap",
+        "factor_panels",
+        "retrieval_vs_accuracy",
+        "chart_hallucination_by_type",
+    }
+    assert {p.name for p in (out / "figures").iterdir()} == {
+        f"{s}.{ext}" for s in stems for ext in ("png", "svg")
+    }
+
+
+def test_every_arm_and_category_appears(synthetic: dict[str, Any]) -> None:
+    out: Path = synthetic["out"]
+    arm_names = {name for name, _, _ in synthetic["arms"]}
+    assert len(arm_names) == 1 + len(list_ablation_files())
+    with open(out / "tables" / "runs_overview.csv", encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert {r["arm"] for r in rows} == arm_names
+    assert {r["factor"] for r in rows} == {"base", "baseline", *FACTOR_GROUPS}
+    assert rows[0]["arm"] == "naive_baseline" and rows[1]["arm"] == "base"  # anchors first
+    for metric in ("accuracy", "element_recall_at_5"):
+        with open(out / "tables" / f"per_category_{metric}.csv", encoding="utf-8", newline="") as f:
+            cat_rows = list(csv.DictReader(f))
+        assert list(cat_rows[0])[:3] == ["arm", "factor", "overall"]
+        assert list(cat_rows[0])[3:] == list(CATEGORIES)  # all six categories, in order
+        assert {r["arm"] for r in cat_rows} == arm_names
+        assert all(r[c] != "" for r in cat_rows for c in CATEGORIES)
+    by_factor = (out / "tables" / "ablations_by_factor.md").read_text(encoding="utf-8")
+    for factor, keys in FACTOR_GROUPS.items():
+        assert f"## {factor}" in by_factor
+        with open(out / "tables" / f"factor_{factor}.csv", encoding="utf-8", newline="") as f:
+            frows = list(csv.DictReader(f))
+        assert frows[0]["arm"] == "base"  # base config first in each block
+        assert len(frows) >= 2 and all(f"acc:{c}" in frows[0] for c in CATEGORIES)
+        del keys
+
+
+def test_systems_table_has_tokens_next_to_cost(synthetic: dict[str, Any]) -> None:
+    with open(synthetic["out"] / "tables" / "systems.csv", encoding="utf-8", newline="") as f:
+        reader = csv.reader(f)
+        headers = next(reader)
+        rows = list(reader)
+    assert headers == [
+        "arm",
+        "factor",
+        *[label for _, label in SYSTEMS_COLUMNS],
+        "index size (MB)",
+        "ingest wall-clock (s)",
+    ]
+    assert len(rows) == len(synthetic["arms"])
+    assert all(float(r[headers.index("input tokens / query")]) > 0 for r in rows)
+    assert all(float(r[headers.index("cost / query (USD)")]) == 0.0 for r in rows)
+    assert all(float(r[headers.index("index size (MB)")]) > 0 for r in rows)
+
+
+def test_chart_hallucination_and_judge_kappa_come_from_the_db(synthetic: dict[str, Any]) -> None:
+    tables: Path = synthetic["out"] / "tables"
+    with open(tables / "chart_hallucination.csv", encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert [r["chart_type"] for r in rows] == sorted(CHART_TYPES[:6])
+    assert sum(int(r["n_charts"]) for r in rows) == synthetic["n_charts"]
+    assert all(0.0 <= float(r["hallucination_rate"]) <= 1.0 for r in rows)
+    md = (tables / "chart_hallucination.md").read_text(encoding="utf-8")
+    assert "Tolerance: 2% relative" in md and f"{synthetic['n_charts']} hand-labeled charts" in md
+
+    expected = compute_kappa(synthetic["labels"])
+    report = json.loads((tables / "judge_validation.json").read_text(encoding="utf-8"))
+    (run,) = report["runs"]
+    assert run["run_hash"] == synthetic["base"].run_hash()
+    assert run["kappa"] == expected["kappa"] and run["n"] == len(synthetic["labels"]) == 10
+    assert f"**{expected['kappa']}**" in (tables / "judge_validation.md").read_text("utf-8")
+
+
+def test_report_tables_are_deterministic(synthetic: dict[str, Any], tmp_path: Path) -> None:
+    again = tmp_path / "again"
+    build_report(db_path=synthetic["db"], out_dir=again)
+    for p in sorted((synthetic["out"] / "tables").iterdir()):
+        assert (again / "tables" / p.name).read_bytes() == p.read_bytes(), p.name
+    for p in sorted((synthetic["out"] / "figures").glob("*.png")):
+        assert (again / "figures" / p.name).read_bytes() == p.read_bytes(), p.name
+
+
+def test_docrag_report_command_on_the_synthetic_db(tmp_path: Path) -> None:
+    """The CLI reads the configured results database; here that is a temp copy, never the
+    repository's results/runs.duckdb."""
+    settings = get_settings()
+    assert tmp_path in settings.runs_db.parents
+    build_synthetic_db(settings.runs_db)
+    result = CliRunner().invoke(app, ["report"])
+    assert result.exit_code == 0, result.output
+    tables, figures = findings_references()
+    for name in tables:
+        assert (settings.results_dir / "tables" / name).exists(), name
+    for name in figures:
+        assert (settings.results_dir / "figures" / name).exists(), name
+
+
+def test_report_on_an_empty_database_writes_only_what_it_can(tmp_path: Path) -> None:
+    written = build_report(db_path=tmp_path / "empty.duckdb", out_dir=tmp_path / "out")
+    names = {p.name for p in written}
+    assert "runs_overview.md" in names and "systems.md" in names
+    assert "chart_hallucination.md" not in names and "judge_validation.md" not in names
+    assert not list((tmp_path / "out" / "figures").iterdir())
+
+
+def test_judge_validate_with_too_few_labels_does_not_crash(tmp_path: Path) -> None:
+    from docrag.eval.judge_validation import write_report
+
+    db = tmp_path / "runs.duckdb"
+    one = {"q1": {"human_correct": True, "judge_correct": True, "labeler": "t"}}
+    for labels in ({}, one):
+        md = write_report(labels, "abc", out_dir=tmp_path / "tables", db_path=db)
+        text = md.read_text(encoding="utf-8")
+        if labels:
+            assert "not enough labels" in text and "**None**" in text
+    assert results_db.fetch_judge_labels(db) == {"abc": one}

@@ -82,6 +82,14 @@ CREATE TABLE IF NOT EXISTS chart_hallucination (
     labeled_by VARCHAR,
     notes VARCHAR
 );
+CREATE TABLE IF NOT EXISTS judge_validation (
+    run_hash VARCHAR,
+    qid VARCHAR,
+    human_correct BOOLEAN,
+    judge_correct BOOLEAN,
+    labeler VARCHAR,
+    PRIMARY KEY (run_hash, qid)
+);
 """
 
 
@@ -91,6 +99,7 @@ MIGRATIONS = (
     "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS output_tokens BIGINT DEFAULT 0",
     "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS judge_input_tokens BIGINT DEFAULT 0",
     "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS judge_output_tokens BIGINT DEFAULT 0",
+    "ALTER TABLE chart_hallucination ADD COLUMN IF NOT EXISTS tolerance DOUBLE",
 )
 
 RUN_COLUMNS = (
@@ -103,6 +112,12 @@ QUESTION_COLUMNS = (
     "judge_score, judge_rationale, refusal_correct, element_recall_json, page_recall_json, "
     "ndcg10, mrr, citation_precision, n_ungrounded, n_cited, latency_ms, cost_usd, "
     "retrieved_ids_json, input_tokens, output_tokens, judge_input_tokens, judge_output_tokens"
+)
+
+
+CHART_COLUMNS = (
+    "element_id, doc_id, chart_type, n_values, n_within_tol, n_missing, n_fabricated, "
+    "mean_abs_rel_err, labeled_by, notes, tolerance"
 )
 
 
@@ -263,3 +278,92 @@ def fetch_question_results(run_hash: str, path: Path | None = None) -> list[dict
         return [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
     finally:
         con.close()
+
+
+def _fetch_dicts(con: duckdb.DuckDBPyConnection, sql: str) -> list[dict[str, Any]]:
+    cur = con.execute(sql)
+    cols = [d[0] for d in cur.description]
+    return [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
+
+
+def replace_chart_hallucination(
+    per_chart: Sequence[dict[str, Any]], tolerance: float, path: Path | None = None
+) -> None:
+    """Store the per-chart comparison of VLM readings against hand labels (replaces all rows)."""
+    con = connect(path)
+    try:
+        con.execute("DELETE FROM chart_hallucination")
+        for c in per_chart:
+            con.execute(
+                f"INSERT INTO chart_hallucination ({CHART_COLUMNS}) "
+                f"VALUES ({_placeholders(CHART_COLUMNS)})",
+                [
+                    c["element_id"],
+                    c["doc_id"],
+                    c["chart_type"],
+                    c["n_values"],
+                    c["n_within_tol"],
+                    c["n_missing"],
+                    c["n_fabricated"],
+                    c["mean_abs_rel_err"],
+                    c.get("labeled_by", ""),
+                    c.get("notes", ""),
+                    tolerance,
+                ],
+            )
+    finally:
+        con.close()
+
+
+def fetch_chart_hallucination(path: Path | None = None) -> list[dict[str, Any]]:
+    con = connect(path)
+    try:
+        return _fetch_dicts(
+            con, f"SELECT {CHART_COLUMNS} FROM chart_hallucination ORDER BY element_id"
+        )
+    finally:
+        con.close()
+
+
+def replace_judge_labels(
+    run_hash: str, labels: dict[str, dict[str, Any]], path: Path | None = None
+) -> None:
+    """Store human-vs-judge labels of one run (replaces that run's rows)."""
+    con = connect(path)
+    try:
+        con.execute("DELETE FROM judge_validation WHERE run_hash = ?", [run_hash])
+        for qid, v in sorted(labels.items()):
+            con.execute(
+                "INSERT INTO judge_validation (run_hash, qid, human_correct, judge_correct, "
+                "labeler) VALUES (?, ?, ?, ?, ?)",
+                [
+                    run_hash,
+                    qid,
+                    bool(v["human_correct"]),
+                    bool(v["judge_correct"]),
+                    v.get("labeler", ""),
+                ],
+            )
+    finally:
+        con.close()
+
+
+def fetch_judge_labels(path: Path | None = None) -> dict[str, dict[str, dict[str, Any]]]:
+    """``{run_hash: {qid: {human_correct, judge_correct, labeler}}}``."""
+    con = connect(path)
+    try:
+        rows = _fetch_dicts(
+            con,
+            "SELECT run_hash, qid, human_correct, judge_correct, labeler FROM judge_validation "
+            "ORDER BY run_hash, qid",
+        )
+    finally:
+        con.close()
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for r in rows:
+        out.setdefault(r["run_hash"], {})[r["qid"]] = {
+            "human_correct": bool(r["human_correct"]),
+            "judge_correct": bool(r["judge_correct"]),
+            "labeler": r["labeler"],
+        }
+    return out

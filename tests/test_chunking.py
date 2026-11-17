@@ -121,7 +121,30 @@ def test_semantic_produces_chunks_and_respects_limit(parsed_doc: ParsedDocument)
     chunks = _chunks(parsed_doc, "semantic", chunk_tokens=80)
     text_chunks = [c for c in chunks if c.kind == "text"]
     assert len(text_chunks) >= 3
-    assert all(c.token_count <= 88 for c in text_chunks)
+    assert all(c.token_count <= 80 for c in text_chunks)
+
+
+def test_semantic_budget_includes_the_section_prefix_and_splits_long_sentences(
+    parsed_doc: ParsedDocument,
+) -> None:
+    """Found by the pipeline A smoke test: semantic chunks exceeded chunk_tokens by the length
+    of the "Section: ..." prefix, and a single over-long sentence was never split."""
+    deep = ["PART II", "Item 7. Management's Discussion and Analysis", "Liquidity and Capital"]
+    one_sentence = "The Company's cash requirements include " + "debt, leases and taxes, " * 60
+    for el in parsed_doc.elements:
+        if el.section_path:
+            el.section_path = deep
+    parsed_doc.elements[3].text = one_sentence.strip() + "."
+    tok = Tokenizer()
+    for limit in (64, 128):
+        chunks = _chunks(parsed_doc, "semantic", chunk_tokens=limit, overlap_tokens=8)
+        text_chunks = [c for c in chunks if c.kind == "text"]
+        assert all(c.text.startswith("Section: PART II > Item 7.") for c in text_chunks)
+        assert max(tok.count(c.text) for c in text_chunks) <= limit
+        assert all(c.token_count <= limit for c in text_chunks)
+        joined = " ".join(c.text for c in text_chunks)
+        assert "cash requirements include" in joined and "Cash and equivalents" in joined
+        assert sum("debt, leases and taxes" in c.text for c in text_chunks) > 1  # windowed
 
 
 def test_chunk_ids_deterministic(parsed_doc: ParsedDocument) -> None:
@@ -179,3 +202,22 @@ def test_linearize_and_sentences() -> None:
         "Second one!",
         "Third?",
     ]
+
+
+def test_token_windows_never_contain_replacement_characters(parsed_doc: ParsedDocument) -> None:
+    """Found by the pipeline A smoke test: a window boundary inside a multi-byte character
+    (curly quotes, dashes) left U+FFFD in the chunk text."""
+    tok = Tokenizer()
+    em_dash, quote = chr(0x2014), chr(0x2019)
+    text = (f"Revenue{em_dash}the Company{quote}s largest segment{em_dash}grew. ") * 40
+    assert "�" not in text
+    ids = tok.encode(text)
+    windows = [tok.decode(ids[i : i + 7]) for i in range(len(ids) - 7)]
+    assert all("�" not in w for w in windows)
+    assert tok.decode(ids) == text  # a whole encoding still round-trips exactly
+    for el in parsed_doc.elements:
+        if el.type.value == "text":
+            el.text = text
+    for strategy in STRATEGIES:
+        chunks = _chunks(parsed_doc, strategy, chunk_tokens=33, overlap_tokens=5)
+        assert all("�" not in c.text for c in chunks), strategy

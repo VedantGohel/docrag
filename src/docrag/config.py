@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     docrag_results_dir: Path = Path("results")
     docrag_models_dir: Path = Path("models")
     docrag_cache_dir: Path = Path("data/cache")
+    # Where indexes live (index/, vision/, qdrant/). Default: under <data>/processed. Point it
+    # at a scratch directory to build a throwaway index that cannot be mistaken for a real one.
+    docrag_index_dir: Path | None = None
 
     docrag_device: str = "auto"
     docrag_log_level: str = "INFO"
@@ -99,6 +102,7 @@ class Settings(BaseSettings):
         "gemini_api_key",
         "mistral_api_key",
         "hf_token",
+        "docrag_index_dir",
         mode="before",
     )
     @classmethod
@@ -133,6 +137,11 @@ class Settings(BaseSettings):
     @property
     def processed_dir(self) -> Path:
         return self.data_dir / "processed"
+
+    @property
+    def index_root(self) -> Path:
+        """Parent of ``index/``, ``vision/`` and the embedded ``qdrant/`` store."""
+        return self._abs(self.docrag_index_dir) if self.docrag_index_dir else self.processed_dir
 
     @property
     def page_images_dir(self) -> Path:
@@ -209,6 +218,9 @@ class IngestConfig(StrictModel):
     docling_table_mode: Literal["fast", "accurate"] = "fast"
     layout_version: str = "v2"  # bump when layout.py parsing logic changes
     min_table_rows_for_summary: int = 2
+    # Undo UTF-8-rendered-as-Windows-1252 damage when the cached layout parse is loaded
+    # (see ingest/textrepair.py). Part of the parse signature, not of the layout signature.
+    repair_mojibake: bool = True
 
 
 class ChunkingConfig(StrictModel):

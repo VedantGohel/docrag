@@ -29,6 +29,7 @@ from docrag.index.chunking import Tokenizer
 from docrag.ingest.figures import crop_area_px, resolve_crop
 from docrag.ingest.pipeline import _load, corpus_documents, layout_path
 from docrag.ingest.tables import summary_input, wants_summary
+from docrag.ingest.textrepair import repair_parsed
 from docrag.schemas import ElementType, ParsedDocument
 from docrag.utils.logging import get_logger
 
@@ -69,6 +70,7 @@ class CorpusStats:
     unique_figure_readings: int = 0
     unique_table_summaries: int = 0
     table_summary_input_tokens: int = 0  # tokens of the tables as sent (truncated), all calls
+    elements_text_repaired: int = 0  # elements whose text had mojibake undone before counting
 
     @property
     def enrichment_calls(self) -> int:
@@ -153,7 +155,10 @@ def collect_corpus_stats(cfg: PipelineConfig) -> CorpusStats:
         if not path.exists():
             stats.missing.append(doc.doc_id)
             continue
-        row, summary_tokens = filing_stats(_load(path), cfg, tok, figure_keys, table_keys)
+        parsed = _load(path)
+        if cfg.ingest.repair_mojibake:  # count what enrichment and chunking will actually see
+            stats.elements_text_repaired += repair_parsed(parsed)
+        row, summary_tokens = filing_stats(parsed, cfg, tok, figure_keys, table_keys)
         stats.filings.append(row)
         stats.table_summary_input_tokens += summary_tokens
     rows = stats.filings
@@ -225,6 +230,13 @@ def render_markdown(stats: CorpusStats) -> str:
         f"Tokens are counted with `{stats.tokenizer}`.",
         "",
     ]
+    if stats.elements_text_repaired:
+        lines += [
+            f"Text repair (`ingest.repair_mojibake`): mojibake was undone in "
+            f"{stats.elements_text_repaired:,} elements before counting, as it is before "
+            "enrichment and chunking. Element counts are those of the layout parse.",
+            "",
+        ]
     if stats.missing:
         lines += [
             f"**Incomplete:** {len(stats.missing)} filings in the manifest have no layout parse "

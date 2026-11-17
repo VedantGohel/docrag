@@ -112,6 +112,37 @@ def test_localise_html_rewrites_images_and_strips_scripts(tmp_path: Path) -> Non
     assert "<style>" in out.html
 
 
+def test_localised_html_declares_utf8_so_chromium_does_not_guess(tmp_path: Path) -> None:
+    """Regression: the saved file is UTF-8 but kept the filing's ASCII prolog, so Chromium
+    rendered apostrophes, quotes and non-breaking spaces as Windows-1252 mojibake."""
+    source = (
+        "<?xml version='1.0' encoding='ASCII'?>"
+        "<html xmlns='http://www.w3.org/1999/xhtml'><head><title>10-K</title>"
+        "<meta http-equiv='Content-Type' content='text/html; charset=us-ascii'/></head>"
+        "<body><p>The Company&#8217;s net sales&#160;&#8212; &#8220;as reported&#8221;</p>"
+        "</body></html>"
+    )
+    out = localise_html(source, "https://www.sec.gov/x/y.htm", tmp_path / "assets", lambda u: None)
+    html = out.html
+    assert "encoding='ASCII'" not in html and "us-ascii" not in html and "<?xml" not in html
+    assert html.count("charset") == 1
+    head = html[html.index("<head>") : html.index("</head>")]
+    assert head.startswith('<head><meta charset="utf-8"/>')  # first thing in <head>
+    apostrophe, nbsp, em_dash, lq, rq = (chr(c) for c in (0x2019, 0xA0, 0x2014, 0x201C, 0x201D))
+    expected = f"The Company{apostrophe}s net sales{nbsp}{em_dash} {lq}as reported{rq}"
+    assert expected in html
+    # what Chromium reads from disk decodes to the same characters
+    path = tmp_path / "local.html"
+    path.write_text(html, encoding="utf-8")
+    assert expected in path.read_bytes().decode("utf-8")
+    # a filing without any declaration gets one too
+    bare = localise_html(
+        "<html><body><p>R&#233;sum&#233;</p></body></html>", "https://x/y", tmp_path / "a", None
+    )
+    assert '<meta charset="utf-8"/>' in bare.html
+    assert f"R{chr(0xE9)}sum{chr(0xE9)}" in bare.html
+
+
 def test_rate_limiter_spacing() -> None:
     rl = RateLimiter(rate=50)  # 20ms spacing
     t0 = time.monotonic()

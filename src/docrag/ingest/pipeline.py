@@ -29,6 +29,7 @@ from docrag.ingest.figures import FigureExtractor, crop_area_px, crop_figure, re
 from docrag.ingest.layout import parse_layout
 from docrag.ingest.render import page_image_path, render_document
 from docrag.ingest.tables import TableSummarizer
+from docrag.ingest.textrepair import repair_parsed
 from docrag.schemas import Document, ElementType, ParsedDocument
 from docrag.utils.cache import get_cache
 from docrag.utils.cost import get_tracker
@@ -202,6 +203,9 @@ def ingest_document(
     parsed, stats = layout_document(doc, cfg, force=force)
     stats["cached_doc"] = False
     stats["cost_usd"] = 0.0
+    if cfg.ingest.repair_mojibake:
+        # On the in-memory copy only: the layout cache on disk is never rewritten.
+        stats["elements_text_repaired"] = repair_parsed(parsed)
     if cfg.ingest.parser != "pymupdf_text":
         stats.update(enrich(parsed, cfg, figures, tables))
     parsed.parse_signature = cfg.parse_signature()

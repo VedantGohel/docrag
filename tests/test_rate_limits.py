@@ -427,3 +427,24 @@ def test_stub_calls_are_never_limited_or_recorded() -> None:
     for i in range(40):  # more than rpm=15; no waiting, nothing in the ledger
         get_llm(cfg, stub=True).complete([Message.user(f"q{i}")], schema=Verdict)
     assert get_usage_store().all_usage() == []
+
+
+def test_ledger_commits_are_not_fsynced_and_a_damaged_ledger_is_replaced(tmp_path: Path) -> None:
+    """A synced SQLite commit costs ~170 ms on a hard disk (1.3 s per API call was measured);
+    the ledger trades that for an integrity check at start-up."""
+    path = tmp_path / "usage" / "usage.sqlite3"
+    store = UsageStore(path)
+    assert store._con.execute("PRAGMA synchronous").fetchone()[0] == 0
+    lim = RateLimiter("google/x", "gemini-x", RateLimitConfig(rpd=5), store)
+    rid, _ = lim.acquire(50)
+    lim.settle(rid, 30, 10)
+    assert store.day_usage("google/x", lim.quota_day()).tokens == 40
+    store.close()
+
+    path.write_bytes(b"this is not a sqlite database" * 200)
+    fresh = UsageStore(path)  # does not raise
+    assert fresh.all_usage() == []
+    RateLimiter("google/x", "gemini-x", RateLimitConfig(rpd=5), fresh).acquire()
+    fresh.close()
+    kept = list(path.parent.glob("usage.sqlite3.corrupt-*"))
+    assert len(kept) == 1 and kept[0].read_bytes().startswith(b"this is not a sqlite")

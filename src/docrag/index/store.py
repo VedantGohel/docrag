@@ -56,7 +56,7 @@ _qdrant_lock = threading.Lock()
 
 
 def qdrant_local_path() -> Path:
-    return get_settings().processed_dir / "qdrant"
+    return get_settings().index_root / "qdrant"
 
 
 def get_qdrant() -> QdrantClient:
@@ -246,7 +246,7 @@ class BM25Index:
 
 
 def index_dir(cfg: PipelineConfig) -> Path:
-    return get_settings().processed_dir / "index" / cfg.index_signature()
+    return get_settings().index_root / "index" / cfg.index_signature()
 
 
 def collection_name(cfg: PipelineConfig) -> str:

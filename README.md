@@ -128,6 +128,10 @@ generator ablation arm, `gpt-5-mini` as the question generator).
 * Two companies (WMT, META) have only two of three fiscal years because EDGAR's `recent`
   submissions window is capped; the corpus still has 60 filings.
 * Single reviewer for the goldset and the chart labels.
+* 54 of the 60 filings were printed to PDF with a wrong character encoding, so apostrophes, quotes and
+  dashes appear garbled in their page images (pipeline B, question generation, review). The parsed text is
+  repaired on load (`ingest.repair_mojibake`); the images are fixed only by re-acquiring the filings and
+  re-running the ~10 h layout parse (PROGRESS.md D24).
 * Cross-document reasoning is out of scope (future work).
 * Docker image not built/tested on the development host (no Docker Desktop).
 

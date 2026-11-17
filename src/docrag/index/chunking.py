@@ -49,7 +49,11 @@ class Tokenizer:
         return self._enc.encode(text, disallowed_special=())
 
     def decode(self, tokens: Sequence[int]) -> str:
-        return self._enc.decode(list(tokens))
+        """Text of a token slice. A slice can start or end inside a multi-byte character
+        (a curly quote or a dash spans several tokens); those partial bytes are dropped
+        instead of becoming U+FFFD replacement characters. Text decoded from a whole
+        encoding is unaffected, because its bytes are always complete."""
+        return self._enc.decode_bytes(list(tokens)).decode("utf-8", errors="ignore")
 
 
 @lru_cache(maxsize=4)
@@ -348,35 +352,43 @@ def chunk_semantic(
     idx = 0
     for group in _layout_groups(_text_elements(parsed), cfg, tok, 10**9):
         # Sentences within a section; boundaries where similarity drops below threshold.
+        prefix = _section_prefix(group[0])
+        # The section prefix is part of every chunk, so it comes out of the token budget
+        # (as in the layout strategy); a single sentence longer than the budget is windowed.
+        budget = max(1, cfg.chunk_tokens - tok.count(prefix))
         sents: list[tuple[str, Element]] = []
         for e in group:
-            sents.extend((s, e) for s in split_sentences(e.text))
+            for s in split_sentences(e.text):
+                pieces = (
+                    _split_by_tokens(s, tok, budget, min(cfg.overlap_tokens, budget - 1))
+                    if tok.count(s) > budget
+                    else [s]
+                )
+                sents.extend((piece, e) for piece in pieces)
         if not sents:
             continue
         texts = [s for s, _ in sents]
         vecs = embed_fn(texts) if len(texts) > 1 else np.ones((1, 1))
-        prefix = _section_prefix(group[0])
         cur_texts: list[str] = []
         cur_els: list[Element] = []
         cur_tokens = 0
 
-        def flush(prefix: str = prefix) -> None:
+        def flush(prefix: str = prefix, budget: int = budget) -> None:
             nonlocal idx, cur_texts, cur_els, cur_tokens
             if cur_texts:
                 els = list({e.element_id: e for e in cur_els}.values())
-                chunks.append(
-                    _mk(
-                        doc_id,
-                        idx,
-                        "text",
-                        prefix + " ".join(cur_texts),
-                        None,
-                        els,
-                        tok,
-                        "semantic",
-                    )
+                body = " ".join(cur_texts)
+                # Joining sentences can add a token or two over the sum of their counts.
+                bodies = (
+                    [body]
+                    if tok.count(prefix + body) <= cfg.chunk_tokens
+                    else _split_by_tokens(body, tok, budget, min(cfg.overlap_tokens, budget - 1))
                 )
-                idx += 1
+                for piece in bodies:
+                    chunks.append(
+                        _mk(doc_id, idx, "text", prefix + piece, None, els, tok, "semantic")
+                    )
+                    idx += 1
             cur_texts, cur_els, cur_tokens = [], [], 0
 
         for i, (s, e) in enumerate(sents):
@@ -390,7 +402,7 @@ def chunk_semantic(
                     if len(texts) > 1
                     else 1.0
                 )
-                if sim < cfg.semantic_threshold or cur_tokens + n > cfg.chunk_tokens:
+                if sim < cfg.semantic_threshold or cur_tokens + n > budget:
                     flush()
             cur_texts.append(s)
             cur_els.append(e)

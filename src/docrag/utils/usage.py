@@ -32,6 +32,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from docrag.config import LLMModelConfig, RateLimitConfig, get_settings
+from docrag.utils.logging import get_logger
+
+log = get_logger(__name__)
 
 WINDOW_S = 60.0
 EXIT_CODE_QUOTA_STOP = 3
@@ -122,10 +125,33 @@ class UsageStore:
             self._con = sqlite3.connect(uri, uri=True, timeout=30, check_same_thread=False)
         else:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self._con = sqlite3.connect(
-                str(self.path), timeout=30, isolation_level=None, check_same_thread=False
-            )
-            self._con.executescript(_SCHEMA)
+            try:
+                self._con = self._open()
+            except sqlite3.DatabaseError:
+                # A ledger damaged by a power loss must not block every later run: the
+                # provider still enforces its quotas, so start a fresh one and keep the old.
+                broken = self.path.with_name(f"{self.path.name}.corrupt-{int(time.time())}")
+                self.path.replace(broken)
+                log.warning("usage ledger was unreadable; moved to %s and recreated", broken)
+                self._con = self._open()
+
+    def _open(self) -> sqlite3.Connection:
+        """Open for writing. ``synchronous=OFF``: every call commits two or three times and a
+        synced commit costs ~170 ms on a hard disk (measured: 1.3 s per API call), so commits
+        are not fsynced. An application crash cannot corrupt the file; an OS crash could,
+        which the integrity check here catches on the next start."""
+        con = sqlite3.connect(
+            str(self.path), timeout=30, isolation_level=None, check_same_thread=False
+        )
+        try:
+            con.execute("PRAGMA synchronous=OFF")
+            if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("usage ledger failed its integrity check")
+            con.executescript(_SCHEMA)
+        except sqlite3.DatabaseError:
+            con.close()
+            raise
+        return con
 
     # -- reads --------------------------------------------------------------------------
     def day_usage(self, model: str, day: str) -> DayUsage:
@@ -171,21 +197,28 @@ class UsageStore:
                 (model, period, until_ts),
             )
 
-    def add_tokens(self, model: str, day: str, input_tokens: int, output_tokens: int) -> None:
+    def settle_request(
+        self, request_id: int, model: str, day: str, input_tokens: int, output_tokens: int
+    ) -> None:
+        """Replace a request's token estimate with its real usage and add it to the day."""
         with self._lock:
-            self._con.execute(
-                "INSERT INTO usage_daily (model, day, input_tokens, output_tokens) "
-                "VALUES (?, ?, ?, ?) ON CONFLICT (model, day) DO UPDATE SET "
-                "input_tokens = input_tokens + excluded.input_tokens, "
-                "output_tokens = output_tokens + excluded.output_tokens",
-                (model, day, input_tokens, output_tokens),
-            )
-
-    def set_request_tokens(self, request_id: int, tokens: int) -> None:
-        with self._lock:
-            self._con.execute(
-                "UPDATE recent_requests SET tokens = ? WHERE id = ?", (tokens, request_id)
-            )
+            self._con.execute("BEGIN IMMEDIATE")
+            try:
+                self._con.execute(
+                    "UPDATE recent_requests SET tokens = ? WHERE id = ?",
+                    (input_tokens + output_tokens, request_id),
+                )
+                self._con.execute(
+                    "INSERT INTO usage_daily (model, day, input_tokens, output_tokens) "
+                    "VALUES (?, ?, ?, ?) ON CONFLICT (model, day) DO UPDATE SET "
+                    "input_tokens = input_tokens + excluded.input_tokens, "
+                    "output_tokens = output_tokens + excluded.output_tokens",
+                    (model, day, input_tokens, output_tokens),
+                )
+                self._con.execute("COMMIT")
+            except BaseException:
+                self._con.execute("ROLLBACK")
+                raise
 
     def close(self) -> None:
         with self._lock:
@@ -326,8 +359,9 @@ class RateLimiter:
 
     def settle(self, request_id: int, input_tokens: int, output_tokens: int) -> None:
         """Record the real token usage of a finished request."""
-        self.store.set_request_tokens(request_id, input_tokens + output_tokens)
-        self.store.add_tokens(self.key, self.quota_day(), input_tokens, output_tokens)
+        self.store.settle_request(
+            request_id, self.key, self.quota_day(), input_tokens, output_tokens
+        )
 
     def classify_429(self, body: str) -> str:
         """``"daily"``, ``"monthly"`` or ``"minute"`` from the provider's 429 body."""

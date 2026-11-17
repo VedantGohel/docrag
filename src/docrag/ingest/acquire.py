@@ -24,6 +24,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 import yaml
 from bs4 import BeautifulSoup
+from bs4.element import Declaration, ProcessingInstruction
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from docrag.config import REPO_ROOT, get_settings
@@ -253,8 +254,27 @@ def localise_html(
     if soup.head is None and soup.html is not None:
         soup.html.insert(0, head)
     head.append(style)
+    declare_utf8(soup, head)
     result.html = str(soup)
     return result
+
+
+def declare_utf8(soup: BeautifulSoup, head: Any) -> None:
+    """Make the document say it is UTF-8, which is how it is written to disk.
+
+    EDGAR iXBRL files are ASCII with numeric character entities and often carry an
+    ``<?xml ... encoding='ASCII'?>`` prolog. Parsing turns the entities into real characters,
+    so the saved file is UTF-8, but with the old prolog (or no declaration at all) Chromium
+    rendered it as Windows-1252: every apostrophe, quote, dash and non-breaking space came out
+    as mojibake in the PDF text and in the page images (54 of the first 60 filings).
+    """
+    for node in soup.find_all(string=lambda t: isinstance(t, ProcessingInstruction | Declaration)):
+        node.extract()
+    for meta in soup.find_all("meta"):
+        http_equiv = str(meta.get("http-equiv", "")).lower()
+        if meta.get("charset") is not None or http_equiv == "content-type":
+            meta.decompose()
+    head.insert(0, soup.new_tag("meta", charset="utf-8"))
 
 
 # ---------------------------------------------------------------------------------------

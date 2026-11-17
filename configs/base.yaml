@@ -27,6 +27,7 @@ ingest:
   docling_table_mode: fast       # fast | accurate (TableFormer); fast = ~3 s/page on this CPU, accurate ~2x slower
   layout_version: v2
   min_table_rows_for_summary: 2
+  repair_mojibake: true          # undo UTF-8-as-Windows-1252 damage in 54 filings when the cached layout is loaded
 
 chunking:
   strategy: layout        # fixed | layout | parent | semantic

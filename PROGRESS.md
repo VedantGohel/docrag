@@ -154,6 +154,40 @@ Profile name: `cpu_api` (see `results/env.json`).
   requests against 1,000/day); Mistral's monthly token quota is used to about 2.5%. The plan includes a table
   of what happens if Gemini's daily limit is lower (500/day: 4 days; 100/day: 19; 20/day: 87, i.e. change the
   judge model). Calls are upper bounds; calendar time is dominated by goldset review and CPU indexing.
+- **D24 (free-tier pass, Task 7)** **Mojibake in 54 of 60 filings.** EDGAR iXBRL files are ASCII with numeric
+  entities and often an `<?xml ... encoding='ASCII'?>` prolog. `localise_html` turned the entities into
+  characters and saved UTF-8, but kept the prolog (or no declaration), so Chromium printed the PDFs as
+  Windows-1252: every apostrophe, quote, dash, bullet and non-breaking space became 2-3 garbage characters in
+  the PDF text layer, the Docling parse and the page images. 39,783 of 66,352 elements were affected (e.g.
+  ABBV_2023 had 19 identical "headings" made only of garbled spaces). Two fixes, neither touching the layout
+  cache: (a) `acquire.declare_utf8` removes the prolog and old charset metas and puts `<meta charset="utf-8">`
+  first in `<head>`, so future acquisitions are correct; (b) `ingest/textrepair.py` undoes the damage when the
+  cached layout is loaded for enrichment (`ingest.repair_mojibake: true`, part of the parse signature, not the
+  layout signature): a strict pass decodes every Windows-1252 run that forms valid UTF-8, then a short table
+  handles sequences the PDF text extraction altered afterwards (it turned some curly quotes into ASCII quotes
+  and dropped C1 characters; each entry was matched against the source filings' character entities). After
+  repair, 206 lead characters remain corpus-wide and all are legitimate accents (Nestle, Mexico, naive,
+  Agencia); the 196 garbled-space-only headings become empty and drop out of chunking and section paths.
+  Element ids and counts are unchanged. **Not fixed: the page images** (pipeline B pages, page images shown to
+  the question generator and in `eval-review`) still show the garbled characters. Fixing them needs
+  `docrag acquire --force` + a new layout parse (~10 h CPU); your call, see the README limitations.
+- **D25 (free-tier pass, Task 7)** Three smaller bugs from the smoke test, each with a regression test:
+  semantic chunks exceeded `chunk_tokens` by the length of the `Section: ...` prefix (21 chunks up to 554 tokens
+  in 3 filings) and never split an over-long sentence: the prefix now comes out of the budget and long
+  sentences are windowed. Token windows that cut through a multi-byte character left U+FFFD in 5 chunks:
+  `Tokenizer.decode` now drops the partial bytes. The usage ledger fsynced every commit, which costs ~170 ms
+  on this machine's D: drive (a 5400 rpm hard disk) and added 1.3 s to every API call: it now uses
+  `synchronous=OFF` with an integrity check at start-up that sets a damaged ledger aside and starts a fresh one
+  (the providers still enforce their quotas). Known and left as is: `fixed` windows can re-tokenize to 1-2
+  tokens over the limit (12 of 8,373 chunks), which the existing tests already tolerate.
+- **D26 (free-tier pass, Task 7)** `DOCRAG_INDEX_DIR` (default: `data/processed`) chooses where `index/`,
+  `vision/` and the embedded `qdrant/` store live. The smoke test points it at a directory named `_smoke`
+  with a marker file, which is the only thing it ever deletes, so a throwaway hash-embedder index can never be
+  read as a real one. It also makes the next finding actionable: `qdrant_client`'s embedded mode commits SQLite
+  once per point (`qdrant_client/local/persistence.py`), measured at 655 ms/point on D: and 5 ms/point on the
+  C: SSD. One layout index for the corpus has ~30k points (~5.5 h of writes on D:), semantic ~62k (~11 h),
+  and the sweep needs 13 distinct text indexes. Recommendation, not applied: set `DOCRAG_INDEX_DIR` to a
+  folder on C: (27 GB free; roughly 10 KB per point) or run the Qdrant server.
 
 ## Phase log
 
@@ -189,6 +223,39 @@ Profile name: `cpu_api` (see `results/env.json`).
 - [x] Integration test: 3 synthetic PDFs -> ingest -> index -> pipelines A/B/C with stub LLM -> DuckDB rows
 - [ ] Real baseline run over the goldset (needs goldset from Phase 3 and API keys)
 - Docling smoke test: blocked by a Windows symlink privilege error in the HF hub cache (see D8)
+
+### Free-tier pass, Task 7 — pipeline A smoke test on real filings (2026-11-17)
+- `scripts/smoke_pipeline_a.py`: AAPL_2023, ABBV_2023, COST_2023 (247 pages), stub enrichment, all four
+  chunking strategies, offline hash embedder, index in an isolated `_smoke` scratch directory (deleted after),
+  six questions through pipeline A with the stub LLM. Report: `results/tables/smoke_pipeline_a.md`.
+  Runtime: 34 min with the scratch index on D:, 40 s on C: (see D26).
+- Chunks per filing (AAPL / ABBV / COST): fixed 173 / 371 / 173; layout 344 / 574 / 307; parent 563 / 866 / 499
+  (of which 344 / 575 / 307 embedded); semantic 559 / 1,144 / 659. Text-chunk tokens p50 / p95: fixed ~260 / 510,
+  layout ~105-142 / ~500, semantic ~50-65 / 263-385; text chunks never exceed 512 after D25.
+- Every check passed after the fixes: no table split across chunks, no empty chunk, no chunk without element
+  ids or pages, no element id or page that does not exist, no text element lost; all 24 answers (6 questions x
+  4 strategies) cited element ids that resolve to a real element on a real page of the right filing and that
+  were in the shown context. With the stub LLM this checks plumbing, not answer quality.
+- Bugs found and fixed: D24 (mojibake, 54 filings), D25 (semantic over-budget chunks, U+FFFD at window cuts,
+  1.3 s per API call in the usage ledger), D26 (embedded Qdrant at 655 ms/point on D:, made configurable).
+- **Design-level findings (reported, not changed)**, counted over all 60 filings with chunking only:
+  - Headings: Docling labels 16,171 elements as headings (every risk-factor title, many bold lines). `layout`
+    starts a chunk at every heading, so 3,080 of its 19,982 text chunks (15%) contain only a heading and 2,176
+    have fewer than 10 tokens of body; 3,520 headings are followed by another heading, a table or a figure.
+    `layout` never separates a heading from the text that follows it (224 cases are cuts inside an oversized
+    group).
+  - `parent`: 14,355 of 19,996 children (72%) have exactly their parent's text, because parents are also cut at
+    headings and most hold a single child. The parent arm differs from `layout` for about a quarter of the
+    chunks, so expect a small measured effect; that is a property of this design, not evidence about
+    small-to-big retrieval in general.
+  - `semantic` (hash embedder, so boundaries will move with BGE-M3): 61,756 chunks, twice `layout`; 11,875
+    heading-only and 18,415 near-empty chunks; 6,477 headings end up in a different chunk from their body.
+  - Tables: 797 of 4,786 table chunks exceed `chunk_tokens` (by design they are never split) and 197 exceed the
+    embedder's `max_length` of 1,024 tokens, so only their first 1,024 tokens are embedded (the table-summary
+    chunk of `markdown_summary` mitigates this). None exceeds the 6,000-token generation context.
+  - Figures: 318 of 512 figure chunks contain only the placeholder "Figure on page N": the figures below
+    `min_figure_area_px` (logos, signatures) are not read by the VLM but are still indexed.
+  - 2,627 duplicate chunk texts in `layout` (repeated company-name headers, repeated table titles).
 
 ## Open questions
 - API keys are required from Phase 3 onward (and for the non-stub Phase 2 run). See the stop notice.

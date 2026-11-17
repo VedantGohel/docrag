@@ -26,8 +26,9 @@ from docrag.index.store import (
     read_jsonl,
     write_jsonl,
 )
-from docrag.ingest.layout import page_texts
+from docrag.ingest.layout import clean_text, page_texts
 from docrag.ingest.render import page_image_path, render_document
+from docrag.ingest.textrepair import repair_mojibake
 from docrag.schemas import Chunk, ParsedDocument, RetrievedItem
 from docrag.utils.logging import get_logger
 
@@ -161,7 +162,7 @@ def vision_subset(
 
 
 def vision_dir(cfg: PipelineConfig) -> Path:
-    return get_settings().processed_dir / "vision" / cfg.vision_index_signature()
+    return get_settings().index_root / "vision" / cfg.vision_index_signature()
 
 
 def vision_collection(cfg: PipelineConfig) -> str:
@@ -196,6 +197,8 @@ def build_vision_index(
     n_new = 0
     for pd in docs:
         texts = page_texts(pd.doc, cfg.corpus.max_pages_per_doc)
+        if cfg.ingest.repair_mojibake:
+            texts = {page: clean_text(repair_mojibake(t)) for page, t in texts.items()}
         render_document(pd.doc, cfg.ingest.dpi, cfg.corpus.max_pages_per_doc)
         pending: list[tuple[str, int, Image.Image]] = []
         for pg in pd.pages:

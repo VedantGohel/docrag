@@ -21,7 +21,7 @@ Calls are upper bounds (identical requests are served once from the content cach
 | stage | model (role) | calls | input tokens | output tokens | quota days | pacing | basis |
 |---|---|---|---|---|---|---|---|
 | enrichment: figure readings | `gemini-3.5-flash-lite` (chart_vlm) | 176 | 227,568 | 211,200 | 1 | 12 min | 184 figures above the size floor, 176 distinct |
-| enrichment: table summaries | `mistral-small-2603` (table_llm) | 4,689 | 1,898,660 | 562,680 | 1 | 78 min | 4,745 qualifying tables, 4,689 distinct; input measured |
+| enrichment: table summaries | `mistral-small-2603` (table_llm) | 4,682 | 1,749,612 | 561,840 | 1 | 78 min | 4,745 qualifying tables, 4,682 distinct; input measured |
 | question generation (260 candidates) | `gemini-3.5-flash-lite` (question_generator) | 132 | 241,956 | 198,000 | 1 | 9 min | 2 questions per sampled page, one page image per call |
 | ablation: answers | `mistral-small-2603` (answerer) | 3,376 | 21,939,296 | 675,200 | 1 | 56 min | 25 runs x 150 questions (2 pipeline B/C runs on the 25% vision subset); input = full context budget |
 | ablation: judge | `gemini-3.5-flash-lite` (judge) | 1,412 | 395,360 | 423,600 | 2 | 1.6 h | string answers only: at most 40% of the questions per run |
@@ -35,7 +35,7 @@ Calls are upper bounds (identical requests are served once from the content cach
 | model | calls | input tokens | output tokens | vs daily limit | vs monthly limit |
 |---|---|---|---|---|---|
 | `gemini-3.5-flash-lite` | 1,720 | 864,884 | 832,800 | 1.7 days of requests | - |
-| `mistral-small-2603` | 8,515 | 23,897,356 | 1,291,880 | no daily limit | 2.52% of the monthly token quota |
+| `mistral-small-2603` | 8,508 | 23,748,308 | 1,291,040 | no daily limit | 2.50% of the monthly token quota |
 | `mistral-large-latest` | 150 | 944,400 | 30,000 | no daily limit | 0.10% of the monthly token quota |
 
 ## Suggested order, day by day
@@ -45,7 +45,7 @@ A "quota day" is one daily-limit period of the model that limits the phase. When
 | quota day | what | commands | API usage that day |
 |---|---|---|---|
 | 0 | Setup: keys in `.env`, verify model ids, confirm limits in the consoles | `uv run docrag check-models` | at most 10 requests in total |
-| 1 | Real enrichment, then candidate questions | `uv run docrag ingest`, then `uv run docrag eval-candidates` | `gemini-3.5-flash-lite`: 308 requests of 1,000/day; `mistral-small-2603`: 4,689 requests |
+| 1 | Real enrichment, then candidate questions | `uv run docrag ingest`, then `uv run docrag eval-candidates` | `gemini-3.5-flash-lite`: 308 requests of 1,000/day; `mistral-small-2603`: 4,682 requests |
 | then | Review 260 candidates into the goldset; build indexes; label 40 charts | `uv run docrag eval-review`, `uv run docrag index`, `uv run docrag chart-label` | no API calls (your time and CPU time) |
 | 2 | Ablation sweep (answers, query transforms, judge) (day 1 of 2) | `uv run python scripts/run_ablations.py` | `mistral-small-2603`: 3,826 requests; `gemini-3.5-flash-lite`: 1,000 requests of 1,000/day; `mistral-large-latest`: 150 requests |
 | 3 | Ablation sweep (answers, query transforms, judge) (day 2 of 2) | same command again | `gemini-3.5-flash-lite`: 412 requests of 1,000/day |

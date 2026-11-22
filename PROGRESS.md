@@ -244,6 +244,21 @@ Profile name: `cpu_api` (see `results/env.json`).
   Design-level, not changed: a reply that is not valid JSON for its schema (e.g. cut off) is not cached and
   aborts the run or sweep; at temperature 0 the rerun repeats it, so one persistently bad reply blocks a sweep
   until a token limit is raised. The alternative is to score such replies as failed answers.
+- **D30 (free-tier pass, Task 10: publication audit, 2026-11-22)** No secrets in any commit on any branch
+  (scanned the full `git log -p --all` for Google/OpenAI/Anthropic/HF/GitHub key formats, private keys and
+  non-empty `*_API_KEY=`/`*_TOKEN=` assignments: 0 matches). Largest tracked files: `results/runs.duckdb`
+  (1.3 MB, generated; it holds the full layout-parse ingest record and has uncommitted stub-ingest rows) and
+  `uv.lock` (0.36 MB); nothing else over 200 KB. `.gitignore` covers raw filings (except the manifest),
+  processed data, page images, all caches (content, spend, usage ledger and its corrupt-backups), models,
+  `.env` and logs; `results/tables`, `results/figures` and `results/runs/*.json` are committed results by
+  design. README has the CI badge with an `OWNER/REPO` placeholder, filled in once the repository name is
+  known; no remote is configured. Note for a public repository: the commit author email and the default EDGAR
+  User-Agent (`config.py`, `.env.example`) contain the author's email addresses. Minor, not changed:
+  `docrag <command> --help` writes an empty command log, because the logging callback runs before Typer
+  handles `--help`. Final checks: ruff check + format clean, 222 tests pass, and `mypy` (first complete run on
+  this branch) found 4 errors, all in new code (unchecked `fetchone()` results and an untyped dict value in
+  `status.py`, a non-narrowed `Optional` in the CLI log callback); fixed, now "no issues found in 54 source
+  files".
 
 ## Phase log
 

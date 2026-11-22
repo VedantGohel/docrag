@@ -87,8 +87,11 @@ def _main(
     settings = get_settings()
     command = ctx.invoked_subcommand
     # `status` is strictly read-only, so it is the one command that writes no log file.
-    logged = command is not None and command not in READ_ONLY_COMMANDS
-    log_file = command_log_path(command, settings.results_dir / "logs") if logged else None
+    log_file = (
+        command_log_path(command, settings.results_dir / "logs")
+        if command is not None and command not in READ_ONLY_COMMANDS
+        else None
+    )
     configure_logging(
         log_level or settings.docrag_log_level,
         json_logs or settings.docrag_log_json,

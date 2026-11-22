@@ -1,5 +1,7 @@
 # DocRAG — Multimodal RAG over documents with tables and charts
 
+[![ci](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+
 DocRAG answers questions over SEC 10-K filings whose answers live in prose, tables, or charts,
 and ships with an ablation harness that measures which design choices actually matter.
 Two retrieval pipelines are built and compared head to head, plus their fusion:

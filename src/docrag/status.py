@@ -181,6 +181,11 @@ def eval_status(cfg: PipelineConfig) -> dict[str, Any]:
     }
 
 
+def _count(con: Any, table: str) -> int:
+    row = con.execute(f"SELECT count(*) FROM {table}").fetchone()
+    return int(row[0]) if row else 0
+
+
 def runs_status() -> dict[str, Any]:
     path = get_settings().runs_db
     out: dict[str, Any] = {"path": str(path), "exists": path.exists(), "runs": [], "error": None}
@@ -212,15 +217,9 @@ def runs_status() -> dict[str, Any]:
                         "accuracy": json.loads(metrics or "{}").get("accuracy"),
                     }
                 )
-        out["ingest_runs"] = (
-            con.execute("SELECT count(*) FROM ingest_runs").fetchone()[0]
-            if "ingest_runs" in tables
-            else 0
-        )
+        out["ingest_runs"] = _count(con, "ingest_runs") if "ingest_runs" in tables else 0
         out["charts_labeled"] = (
-            con.execute("SELECT count(*) FROM chart_hallucination").fetchone()[0]
-            if "chart_hallucination" in tables
-            else 0
+            _count(con, "chart_hallucination") if "chart_hallucination" in tables else 0
         )
     finally:
         con.close()
@@ -276,7 +275,7 @@ def usage_status(cfg: PipelineConfig, now: float) -> list[dict[str, Any]]:
                 "rps": lim.rps,
                 "tpm": lim.tpm,
                 "limits_confirmed": lim.confirmed,
-                "resets_at": format_local(snap["resets_at"]) if lim.has_limits else None,
+                "resets_at": _reset_text(snap["resets_at"]) if lim.has_limits else None,
                 "all_time": {
                     "requests": total[0],
                     "input_tokens": total[1],
@@ -289,6 +288,10 @@ def usage_status(cfg: PipelineConfig, now: float) -> list[dict[str, Any]]:
     finally:
         store.close()
     return out
+
+
+def _reset_text(value: object) -> str | None:
+    return format_local(value) if isinstance(value, datetime) else None
 
 
 def keys_status(cfg: PipelineConfig) -> dict[str, bool]:

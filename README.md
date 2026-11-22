@@ -21,23 +21,67 @@ ungrounded citations are reported as a metric, never dropped.
 | Phase | State |
 |---|---|
 | 0 Scaffold + environment | done |
-| 1 Corpus (60 filings, 6,521 pages) | done, manifest committed |
-| 2 Naive baseline + harness | code done; real run pending API keys |
+| 1 Corpus | done: 60 filings, 21 companies, 6,521 pages; manifest committed |
+| 2 Naive baseline + harness | code done; real run pending API keys and the goldset |
 | 3 Eval set | candidate generator + review CLI done; generation pending API keys; review pending human |
-| 4 Parse-and-index | layout parse running on CPU (~10 h); enrichment pending API keys |
-| 5 Vision-native | code done; index build pending layout parse |
-| 6 Retrieval / fusion / generation | code done |
-| 7 Metrics, judge, ablations | code done; runs pending keys + goldset |
+| 4 Parse-and-index | **layout parse done** (Docling, 66,352 elements: 38,623 text, 16,367 headings, 5,861 list items, 4,786 tables, 512 figures); key-free stub enrichment done; real enrichment pending API keys (4,929 calls, 4,858 distinct) |
+| 5 Vision-native | code done; index build pending (ColSmol on CPU, document subset) |
+| 6 Retrieval / fusion / generation | code done; pipeline A smoke-tested on 3 real filings with stub models |
+| 7 Metrics, judge, ablations | code done; report pipeline tested on a synthetic results DB; runs pending keys + goldset |
 | 8 Deployment | API + frontend done; Docker files written but untested (no Docker on this host) |
 
-See `PROGRESS.md` for the decision log.
+Corpus numbers: `results/tables/corpus_stats.md` (`docrag corpus-stats`). API workload and
+calendar: `results/tables/quota_plan.md` (`docrag quota-plan`). Live state of this checkout:
+`docrag status`. Decision log: `PROGRESS.md`.
+
+## Models and API cost
+
+**API cost: $0 on Gemini; Mistral needs billing (about $5-6 for the whole project, open
+decision).** Gemini's free tier covers its roles. Mistral's own documentation says its free
+mode "doesn't include API access" and that "creating API keys and using the API require
+billing activation and pay-as-you-go" ([usage and limits](https://docs.mistral.ai/admin/billing-usage/usage-limits)).
+The Mistral roles are therefore priced at Mistral's list prices in `configs/base.yaml`, so the
+spend ledger and `DOCRAG_SPEND_CEILING_USD` meter them. At those prices the whole planned
+workload costs about $5-6 (upper bound in `results/tables/quota_plan.md`). If your Mistral
+console gives you an API key without billing, set those prices to 0. Replacing Mistral with a
+provider that has free API access is the alternative (PROGRESS.md D29).
+
+Every LLM/VLM role goes through one OpenAI-compatible client; the provider, model id,
+endpoint and request details are config fields in `configs/base.yaml`.
+
+| Role | Model | Provider | Family |
+|---|---|---|---|
+| answerer, table summaries, query transforms | Mistral Small (`mistral-small-2603`) | Mistral | mistral |
+| generator ablation arm (`generator_alt`) | Mistral Large 4 (`mistral-large-4-0`, reasoning `low`) | Mistral | mistral |
+| chart VLM, question generator, judge | Gemini Flash-Lite (`gemini-3.5-flash-lite`) | Google | google |
+| embeddings, reranking, page retrieval | BGE-M3, bge-reranker-v2-m3, ColSmol-256M | local (CPU) | - |
+
+The model ids were taken from the providers' public docs without API access and are marked
+as unverified in the config; `docrag check-models` checks them against the providers' model
+lists and sends one text and one image call per model. The question generator and the judge
+are a different model family from the answerer, and both rules are enforced at runtime.
+
+**Quotas.** Free tiers limit requests and tokens per minute, per day or per
+month, per model. The limits are config fields (`models.<role>.limits`), enforced client-side
+across processes; a per-minute `429` is retried after `Retry-After`, and when a model's daily
+quota is used up the command stops with the reset time in IST ("rerun the same command to
+continue"). Finished calls are content-cached, so a rerun never repeats them, and a
+half-finished evaluation run is never recorded. At the assumed limits the whole API workload
+(enrichment, 260 candidate questions, the 25-run ablation sweep) fits in about **3 quota
+days**; the judge on Gemini's daily request limit is the binding constraint. The limit values
+are the commonly reported free-tier numbers and must be confirmed in the provider consoles;
+see `results/tables/quota_plan.md`.
+
+The original paid stack (Claude Haiku/Sonnet + `gpt-5-mini`) is kept unchanged in
+`configs/base_paid.yaml` (`--base configs/base_paid.yaml`). The spend ceiling applies to both
+stacks.
 
 ## Quickstart
 
 ```powershell
 git clone <repo> docrag; cd docrag
 powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1   # uv, python, deps, chromium, env.json, tests
-Copy-Item .env.example .env           # fill in MISTRAL_API_KEY and GEMINI_API_KEY (free tiers)
+Copy-Item .env.example .env           # fill in MISTRAL_API_KEY and GEMINI_API_KEY (see Models and API cost)
 .\make.ps1 acquire -Limit 3           # smoke: 3 filings from EDGAR
 .\make.ps1 ingest  -Limit 3 -Stub     # key-free layout pass (CPU only, no API calls)
 .\make.ps1 ingest  -Limit 3           # enrichment (API): reuses the cached layout
@@ -80,9 +124,18 @@ factor and the harness refuses arms that vary more than one. A run is identified
 of its resolved config (`docrag config show --arm chunking_fixed`).
 
 Runtime settings (keys, spend ceiling, paths) come from `.env`; every key is listed in
-`.env.example`. The spend ceiling (`DOCRAG_SPEND_CEILING_USD`, default 25) is enforced
-across processes: the run aborts the moment it is crossed, and `docrag ablate` projects the
-sweep's cost before starting.
+`.env.example`. `MISTRAL_API_KEY` and `GEMINI_API_KEY` are required for the default config;
+`ANTHROPIC_API_KEY` and `OPENAI_API_KEY` only for `configs/base_paid.yaml`. The spend ceiling
+(`DOCRAG_SPEND_CEILING_USD`, default 25) is enforced across processes: the run aborts the
+moment it is crossed, and `docrag ablate` projects the sweep's cost before starting. Gemini
+is priced at 0 and Mistral at its list prices, so the ceiling meters the Mistral calls; set it
+to what you are willing to spend (0 blocks paid calls: `ablate` refuses up front, other stages
+stop after the first priced call). Tokens per query are reported next to cost per query
+(`results/tables/systems.md`).
+
+`DOCRAG_INDEX_DIR` moves the indexes and the embedded Qdrant store. On this machine `data/`
+is on a hard disk where embedded Qdrant writes ~1.5 points/s; pointing `DOCRAG_INDEX_DIR` at
+an SSD folder makes index builds ~100x faster (PROGRESS.md D26).
 
 ## Commands
 
@@ -116,17 +169,23 @@ unanswerable). Judge-based numbers are reported together with the judge-validati
 Profile `cpu_api` (`results/env.json`): Windows 11, Intel i5-1035G1 (4 cores), 7.8 GB RAM,
 GeForce MX330 2 GB (driver 511.69; unusable for these models, torch CPU wheels), no Docker.
 Local models (BGE-M3, bge-reranker-v2-m3, ColSmol-256M) run on CPU; VLM/LLM calls go to
-APIs (Claude Haiku 4.5 as the default answerer, Claude Sonnet 5 as judge/chart VLM and as the
-generator ablation arm, `gpt-5-mini` as the question generator).
+APIs (Mistral Small as the answerer, Mistral Large as the generator ablation arm, Gemini
+Flash-Lite on its free tier as chart VLM, question generator and judge; see "Models and API
+cost").
 
 ## Limitations (honest list, updated as results come in)
 
 * CPU-only profile: Docling uses TableFormer FAST mode; pipeline B uses ColSmol-256M rather
   than ColQwen2.x and may be restricted to a document subset (`vision.max_docs`).
-* 10-K filings are chart-light; the chart-reading category depends on the ~100-200 real
-  charts in the corpus, mostly stock-performance graphs and segment charts.
-* Two companies (WMT, META) have only two of three fiscal years because EDGAR's `recent`
-  submissions window is capped; the corpus still has 60 filings.
+* 10-K filings are chart-light: of 512 detected figures only 184 are large enough to be read
+  by the chart VLM (the rest are logos and signatures), 0-12 per filing, and 9 filings have
+  none. The chart-reading category rests on at most those 184 figures.
+* Three companies contribute two fiscal years instead of three: WMT and META (EDGAR's `recent`
+  submissions window is capped) and MCD, which filled the gap. The corpus has 60 filings from
+  21 companies.
+* Free tiers: the model ids and rate limits are unverified until `docrag check-models` runs
+  with keys and the limits are checked in the provider consoles; free-tier prompts may be used
+  by the providers for training (only public SEC filing content is sent, see the datasheet).
 * Single reviewer for the goldset and the chart labels.
 * 54 of the 60 filings were printed to PDF with a wrong character encoding, so apostrophes, quotes and
   dashes appear garbled in their page images (pipeline B, question generation, review). The parsed text is
@@ -138,10 +197,10 @@ generator ablation arm, `gpt-5-mini` as the question generator).
 ## Layout
 
 ```
-configs/            base.yaml + ablations/ (one factor each) + corpus.yaml
-src/docrag/         config, schemas, ingest/, index/, retrieve/, generate/, eval/, api/, utils/
+configs/            base.yaml (Gemini free tier + Mistral), base_paid.yaml, ablations/ (one factor each), corpus.yaml
+src/docrag/         config, schemas, status, ingest/, index/, retrieve/, generate/, eval/, api/, utils/
 frontend/index.html single-page demo
-scripts/            bootstrap.ps1, run_ablations.py
+scripts/            bootstrap.ps1, run_ablations.py, smoke_pipeline_a.py
 tests/              unit + integration (stub models, synthetic corpus)
 docs/               METHODOLOGY.md, FINDINGS.md, DATASHEET.md
 results/            env.json, runs.duckdb, tables/, figures/, logs/

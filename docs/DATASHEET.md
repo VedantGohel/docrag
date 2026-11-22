@@ -32,7 +32,8 @@ Following the "Datasheets for Datasets" structure (Gebru et al.). File:
 * **Errors / noise.** Answers were verified by one reviewer against the page image. Numeric
   answers carry a tolerance; rounding conventions of the filing (millions vs thousands) are
   noted in `notes` where relevant.
-* **Confidential data.** None; 10-K filings are public disclosures.
+* **Confidential data.** None; 10-K filings are public disclosures. They are also the only
+  content sent to the free-tier model APIs (see "Collection process").
 
 ## Corpus
 
@@ -81,12 +82,24 @@ Regenerate both after any re-parse.
 ## Collection process
 
 * Pages were sampled with a fixed seed from strata (figure / table / text pages) balanced
-  across documents; a VLM (`gpt-5-mini`) proposed two questions per page using the page image
-  and a menu of element ids; a human accepted, edited or rejected each candidate with the
-  source page open. See `docs/METHODOLOGY.md` section 3.
-* Timeframe: September 2026.
+  across documents; a VLM (Gemini Flash-Lite, free tier; `gpt-5-mini` in the paid
+  configuration) proposed two questions per page using the page image and a menu of element
+  ids; a human accepted, edited or rejected each candidate with the source page open. See
+  `docs/METHODOLOGY.md` section 3.
+* Timeframe: corpus acquired and parsed September-November 2026; questions generated and
+  reviewed after that (the goldset records `verified_by`).
 * The question-generating model family differs from the answering model family used in the
   DocRAG experiments, and this is asserted at runtime.
+* **Data sent to third parties.** Question generation, figure reading, table summaries,
+  answering and judging call Mistral's API (billed) and Google's free Gemini API tier. Free
+  tiers may use the prompts and outputs to improve the providers' models (Google states this
+  for the Gemini API free tier); check Mistral's data terms for your plan. Only public SEC filing content is sent:
+  page images, figure crops, table text and passages from the 10-K filings, plus the questions
+  and answers derived from them. No personal or confidential data is involved. Use a paid tier
+  if your own documents must not be used for training.
+* Page images of 54 of the 60 filings show garbled apostrophes, quotes and dashes (an encoding
+  bug in the PDF conversion, see PROGRESS.md D24). Reviewers saw these images; the parsed text
+  the models answer from is repaired.
 
 ## Preprocessing
 

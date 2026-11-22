@@ -200,6 +200,15 @@ Profile name: `cpu_api` (see `results/env.json`).
   {md,csv,json}`, its figure and `judge_validation.{md,json}` from them; (b) `judge-validate` crashed with a
   KeyError when fewer than two answers had been labeled; (c) FINDINGS' Systems section did not point at
   `results/tables/systems.md` and lacked the token columns.
+- **D28 (free-tier pass, Task 9)** Documentation follows the free stack: README has a models table, a
+  "Models and API cost" section ($0, quotas instead of dollars, ~3 quota days at the assumed limits, unverified
+  ids and limits), the real corpus numbers in the status table and corrected limitations (184 readable figures,
+  21 companies, mojibake in page images). METHODOLOGY gains a models section with the reason for each choice,
+  the judge-family rule next to the generator rule, and a reproduction sequence that starts with the key-free
+  layout pass and `check-models`; it states that free-stack and paid-stack results are different experiments
+  and must not be mixed. The DATASHEET says what is sent to the free tiers (only public 10-K content) and that
+  free tiers may use it for training. `.env.example` lists MISTRAL_API_KEY and GEMINI_API_KEY as required and
+  the Anthropic/OpenAI keys as optional for `base_paid.yaml`.
 - **D29 (free-tier pass, branch review)** A multi-agent review of the whole branch was started on 2026-11-17
   but hit the account's usage limit: only the provider-compatibility reviewer finished. Its six findings were
   checked against the providers' documentation (one by an independent verifier agent, five through a separate

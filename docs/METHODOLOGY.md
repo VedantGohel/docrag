@@ -54,9 +54,10 @@ pages; multi_hop from table or figure pages; unanswerable from any stratum.
 ### 3.2 Candidate generation
 
 A question-generating VLM proposes two Q/A pairs per sampled page. **The generator is a
-different model family from the answerer** (`gpt-5-mini` via the OpenAI SDK vs Claude via the
-Anthropic SDK); `PipelineConfig.assert_generator_differs_from_answerer()` runs at the start of
-candidate generation and of every evaluation run, so a circular eval cannot happen silently.
+different model family from the answerer** (Gemini Flash-Lite, family `google`, vs Mistral
+Small, family `mistral`; see section 9); `PipelineConfig.assert_generator_differs_from_answerer()`
+runs at the start of candidate generation and of every evaluation run, so a circular eval
+cannot happen silently.
 The generator sees the page image plus a menu of the page's element ids and must cite the
 element ids it used; ids not on that page are dropped. Near-duplicate questions are removed.
 
@@ -110,9 +111,16 @@ Every run row stores per-category breakdowns; report tables never show aggregate
 
 ## 6. Judge validation
 
+The judge is a different model family from the answerer (Gemini Flash-Lite judging Mistral
+answers), asserted at the start of every evaluation stage by
+`PipelineConfig.assert_judge_differs_from_answerer()`: a judge from the answerer's own family
+tends to prefer that family's phrasing and errors (self-preference). Only string answers are
+judged; numeric, boolean and unanswerable questions are scored without the LLM.
+
 `docrag judge-validate` samples 50 judged string answers from the base run (seeded), shows the
 human the question, gold answer and prediction **without** the judge's verdict, and records a
-correct/incorrect label. Cohen's kappa between human and judge is reported in the README; if
+correct/incorrect label. The labels are stored in `results/runs.duckdb`, so `docrag report`
+regenerates the kappa table. Cohen's kappa between human and judge is reported in the README; if
 kappa < 0.6 the README says so and judge-based numbers are flagged as weak.
 
 Result: kappa = **[TBD]** on n = **[TBD]**.
@@ -129,19 +137,50 @@ error, and hallucination rate = (wrong + fabricated) / (compared + fabricated).
 
 ```powershell
 .\scripts\bootstrap.ps1                 # uv, python, deps, chromium, env.json, tests
-Copy-Item .env.example .env             # fill ANTHROPIC_API_KEY and OPENAI_API_KEY
+Copy-Item .env.example .env             # fill MISTRAL_API_KEY and GEMINI_API_KEY
 uv run docrag acquire                   # 60 filings (~10 min)
-uv run docrag ingest                    # layout (~10 h CPU) + enrichment (cached API calls)
+uv run docrag ingest --stub             # layout parse only (~10 h CPU, no API calls, resumable)
+uv run docrag check-models              # verify model ids, probe text + image (<= 10 calls)
+uv run docrag ingest                    # enrichment on the cached layout (content-cached API calls)
 uv run docrag eval-candidates           # 260 candidates -> data/eval/candidates.jsonl
 uv run docrag eval-review               # human verification -> data/eval/goldset.jsonl
-uv run docrag ablate --dry-run          # validates arms, projects spend against the ceiling
+uv run docrag ablate --dry-run          # validates arms (one factor, model families)
 uv run python scripts/run_ablations.py  # all arms -> results/runs.duckdb, tables, figures
 uv run docrag judge-validate            # kappa
 uv run docrag chart-label               # chart ground truth -> hallucination table
 uv run docrag report                    # regenerate results/tables and results/figures
 ```
 
+Any API step can stop with "<model> daily quota used; resets at <time>; rerun the same
+command to continue" (free-tier quota), or with an HTTP 402 billing stop (Mistral credits,
+budget or spending limit). Rerunning the same command after the reset continues where it
+stopped: finished calls come from the content cache and a half-finished evaluation run is
+never recorded. `results/tables/quota_plan.md` lays out the expected number of quota days.
+
 Seeds: `run.seed` (42) drives page sampling, chart sampling and judge-validation sampling.
-Model calls use temperature 0 where the provider allows it and are content-cached, so a
-re-run reproduces the committed results without new API calls as long as `data/cache` is
-present; with a cold cache, provider nondeterminism can move individual answers.
+Model calls use temperature 0 where the provider allows it (Gemini 3.x is left at its default
+temperature, as Google advises) and are content-cached, so a re-run reproduces the committed
+results without new API calls as long as `data/cache` is present; with a cold cache, provider
+nondeterminism can move individual answers.
+
+## 9. Models
+
+| Role | Model (config key) | Family | Why |
+|---|---|---|---|
+| answerer | Mistral Small 4 (`answerer`) | mistral | Vision input (page images for pipeline B and C, figure crops for A) and structured JSON output at a low price ($0.15 / $0.60 per M tokens): the ~3,400 answers of the sweep cost under $4 at list price. Sent with `reasoning_effort: none` (Small 4 accepts only none or high). |
+| table summaries, query transforms | Mistral Small (`table_llm`, `transform_llm`) | mistral | Text-only tasks that need no more than the answerer; sharing one model keeps a single quota bucket. |
+| generator ablation arm | Mistral Large 4 (`generator_alt`) | mistral | The largest vision-capable Mistral model: the generator arm then varies model size inside one family, so it does not also change the family. Large 4 always reasons (it rejects `none`); it runs at `low` with a 2,048-token reserve on top of the shared 1,024-token answer budget, so thinking cannot crowd out the answer. Note that the arm therefore also changes reasoning, not only size. |
+| chart VLM | Gemini Flash-Lite (`chart_vlm`) | google | Free tier with image input and structured output; reads 184 figures once during enrichment. Thinking stays at the model default (`minimal`); a 1,024-token reserve keeps it from truncating JSON. |
+| question generator | Gemini Flash-Lite (`question_generator`) | google | Must differ from the answerer's family so the eval set is not written by the system under test. |
+| judge | Gemini Flash-Lite (`judge`) | google | Must differ from the answerer's family to avoid self-preference; validated against human labels (section 6). |
+
+The free stack replaced the original paid one (Claude Haiku 4.5 answerer, Claude Sonnet 5
+judge, chart VLM and generator arm, `gpt-5-mini` question generator), which is kept unchanged
+in `configs/base_paid.yaml`. Note that in the paid stack the judge shares the answerer's family,
+so evaluation stages on it stop with "Self-judging eval" until its `eval.judge` is pointed at
+another family (PROGRESS.md D15).
+
+Consequences for comparability: results from the free stack and from the paid stack are
+different experiments (different answerer, judge and enrichment models) and have different run
+hashes; they must not be mixed in one comparison. Within one stack, every ablation arm uses the
+same models except the generator arm, which changes exactly the answering model.

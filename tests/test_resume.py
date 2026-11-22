@@ -26,7 +26,7 @@ from docrag.eval.chart_labels import run_labeling as run_chart_labeling
 from docrag.eval.generate_candidates import generate_candidates
 from docrag.eval.judge import Judge
 from docrag.eval.judge_validation import run_labeling as run_judge_labeling
-from docrag.eval.runner import run_ablations, run_eval
+from docrag.eval.runner import run_ablations, run_eval, run_key
 from docrag.generate.llm import LLMClient
 from docrag.generate.prompts import get_prompt
 from docrag.ingest.pipeline import ingest_corpus, layout_path, parsed_dir
@@ -213,7 +213,7 @@ def test_run_resumes_after_quota_stop_and_never_writes_a_partial_run(
         run_eval(cfg, stub=True)
     assert provider.calls == 7 and provider.refused == 1
     assert results_db.fetch_runs() == []  # the half-finished run was not recorded
-    assert not results_db.run_exists(cfg.run_hash())
+    assert not results_db.run_exists(run_key(cfg, stub=True))
     con = results_db.connect()
     assert con.execute("SELECT count(*) FROM question_results").fetchone()[0] == 0
     con.close()
@@ -229,8 +229,8 @@ def test_run_resumes_after_quota_stop_and_never_writes_a_partial_run(
     for prompt in ("rewrite_system", "answer_system", "judge_system"):
         assert get_prompt(v, prompt) in provider.systems, prompt
     assert provider.systems.count(get_prompt(v, "answer_system")) == len(GOLD)
-    assert [r["run_hash"] for r in results_db.fetch_runs()] == [cfg.run_hash()]
-    assert len(results_db.fetch_question_results(cfg.run_hash())) == len(GOLD)
+    assert [r["run_hash"] for r in results_db.fetch_runs()] == [run_key(cfg, stub=True)]
+    assert len(results_db.fetch_question_results(run_key(cfg, stub=True))) == len(GOLD)
 
     replay = run_eval(cfg, stub=True)  # fully cached: same numbers, no provider calls
     assert provider.calls == n_calls
@@ -259,7 +259,7 @@ def test_resumed_run_reports_the_original_tokens_and_latency(
     replay = run_eval(cfg, stub=True)
     assert first.metrics["latency_p50_ms"] > 0
     assert replay.metrics["latency_p50_ms"] >= 1234.0  # replayed, not ~0 ms cache lookups
-    rows = results_db.fetch_question_results(cfg.run_hash())
+    rows = results_db.fetch_question_results(run_key(cfg, stub=True))
     assert all(r["latency_ms"] >= 1234.0 for r in rows)
 
 

@@ -245,12 +245,15 @@ class BM25Index:
 # ---------------------------------------------------------------------------------------
 
 
-def index_dir(cfg: PipelineConfig) -> Path:
-    return get_settings().index_root / "index" / cfg.index_signature()
+def index_dir(cfg: PipelineConfig, stub: bool = False) -> Path:
+    """Index location; an index built with the offline stub embedder gets its own ``-stub``
+    directory (like stub enrichment), so a real run can never pick it up."""
+    suffix = "-stub" if stub else ""
+    return get_settings().index_root / "index" / f"{cfg.index_signature()}{suffix}"
 
 
-def collection_name(cfg: PipelineConfig) -> str:
-    return f"docrag_{cfg.index_signature()}"
+def collection_name(cfg: PipelineConfig, stub: bool = False) -> str:
+    return f"docrag_{cfg.index_signature()}{'_stub' if stub else ''}"
 
 
 @dataclass
@@ -296,12 +299,16 @@ def build_index(
     """Chunk + embed + store the parsed corpus for ``cfg``. Idempotent per index signature."""
     from docrag.ingest.pipeline import load_parsed_corpus
 
-    out = index_dir(cfg)
+    out = index_dir(cfg, stub)
     meta_path = out / "meta.json"
-    vs = VectorStore(collection_name(cfg), cfg.embedder_model.dim)
+    vs = VectorStore(collection_name(cfg, stub), cfg.embedder_model.dim)
     if meta_path.exists() and not force:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        if vs.exists() and vs.count() == meta.get("n_embedded", -1):
+        if (
+            vs.exists()
+            and vs.count() == meta.get("n_embedded", -1)
+            and bool(meta.get("stub")) == stub
+        ):
             log.info("index %s already built (%d chunks)", cfg.index_signature(), meta["n_chunks"])
             return meta
     parsed_docs = parsed_docs if parsed_docs is not None else load_parsed_corpus(cfg, stub=stub)
@@ -339,7 +346,7 @@ def build_index(
         kinds[c.kind] = kinds.get(c.kind, 0) + 1
     meta = {
         "index_signature": cfg.index_signature(),
-        "collection": collection_name(cfg),
+        "collection": collection_name(cfg, stub),
         "embedder": embedder.model_id,
         "n_docs": len(parsed_docs),
         "n_chunks": len(all_chunks),
@@ -347,7 +354,7 @@ def build_index(
         "chunks_by_kind": kinds,
         "build_seconds": round(time.time() - t0, 1),
         "index_bytes": dir_size_bytes(out)
-        + dir_size_bytes(qdrant_local_path() / "collection" / collection_name(cfg)),
+        + dir_size_bytes(qdrant_local_path() / "collection" / collection_name(cfg, stub)),
         "stub": stub,
     }
     meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -355,8 +362,8 @@ def build_index(
     return meta
 
 
-def load_index(cfg: PipelineConfig) -> LoadedIndex:
-    out = index_dir(cfg)
+def load_index(cfg: PipelineConfig, stub: bool = False) -> LoadedIndex:
+    out = index_dir(cfg, stub)
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
     chunks = {c["chunk_id"]: Chunk.model_validate(c) for c in read_jsonl(out / "chunks.jsonl")}
     elements = {
@@ -366,7 +373,7 @@ def load_index(cfg: PipelineConfig) -> LoadedIndex:
         cfg=cfg,
         chunks=chunks,
         elements=elements,
-        vectors=VectorStore(collection_name(cfg), cfg.embedder_model.dim),
+        vectors=VectorStore(collection_name(cfg, stub), cfg.embedder_model.dim),
         bm25=BM25Index.load(out / "bm25.pkl"),
         meta=meta,
     )

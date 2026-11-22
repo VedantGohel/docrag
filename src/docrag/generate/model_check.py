@@ -121,6 +121,64 @@ def probe_image_png() -> bytes:
     return buf.getvalue()
 
 
+PROBE_CONTEXT = (
+    "[element_id=PROBE_2025:p3:table0] (doc PROBE_2025, page 3, table)\n"
+    "| Segment | 2025 | 2024 |\n|---|---|---|\n| Cloud | 1,200 | 1,000 |\n"
+    "| Devices | 800 | 900 |\n"
+)
+
+
+def text_probe(
+    cfg: PipelineConfig, roles: list[str]
+) -> tuple[str, list[Message], str | None, type[BaseModel], int | None]:
+    """The text call a model's most demanding role really makes, at that role's token budget:
+    the question generator's nested schema, or a real answer prompt under
+    ``generation.max_output_tokens`` (so a reasoning model that thinks past the cap shows up as
+    "cut off"); otherwise a minimal JSON probe."""
+    from docrag.eval.generate_candidates import Proposals
+    from docrag.generate.answerer import AnswerSchema
+
+    version = cfg.generation.prompt_version
+    if cfg.eval.question_generator in roles:
+        prompt = (
+            "Propose 1 question/answer pair of category 'table_lookup' about this table. "
+            'Return JSON: {"items": [ ... ]}.\n\n' + PROBE_CONTEXT
+        )
+        return (
+            "question-generator schema",
+            [Message.user(prompt)],
+            get_prompt(version, "qgen_system"),
+            Proposals,
+            None,
+        )
+    # The answerer, plus every role no stage uses: those exist only to be swapped in as the
+    # answerer by an ablation arm (the generator arm).
+    stage_roles = {
+        cfg.ingest.chart_vlm,
+        cfg.ingest.table_summarizer,
+        cfg.retrieval.transform_model,
+        cfg.eval.judge,
+        cfg.eval.question_generator,
+    }
+    answering = {cfg.generation.model} | (set(cfg.models.llm_keys()) - stage_roles)
+    if answering & set(roles):
+        question = "By how much did Cloud revenue grow from 2024 to 2025, in percent?"
+        return (
+            "answer prompt",
+            [
+                Message.user(
+                    get_prompt(version, "answer_user").format(
+                        question=question, context=PROBE_CONTEXT
+                    )
+                )
+            ],
+            get_prompt(version, "answer_system"),
+            AnswerSchema,
+            cfg.generation.max_output_tokens,
+        )
+    return ("minimal JSON", [Message.user(TEXT_PROBE_PROMPT)], None, TextProbe, None)
+
+
 def check_models(
     cfg: PipelineConfig, probe: bool = True, max_calls: int = 10, client_factory: Any = None
 ) -> CheckResult:
@@ -179,15 +237,20 @@ def check_models(
             if budget_left():
                 result.calls_made += 1
                 try:
+                    what, messages, system, schema, max_tokens = text_probe(cfg, rep.roles)
                     r = client.complete(
-                        [Message.user(TEXT_PROBE_PROMPT)],
-                        schema=TextProbe,
+                        messages,
+                        system=system,
+                        schema=schema,
+                        max_tokens=max_tokens,
                         namespace="check",
                         use_cache=False,
                     )
-                    rep.text_ok = bool(r.parsed.ok)
+                    cut_off = r.stop_reason == "length"
+                    rep.text_ok = r.parsed is not None and not cut_off
                     rep.notes.append(
-                        f"text: {r.usage.input_tokens} in / {r.usage.output_tokens} out tokens"
+                        f"text ({what}): {r.usage.input_tokens} in / {r.usage.output_tokens} out "
+                        f"tokens, stop {r.stop_reason}" + (" = CUT OFF" if cut_off else "")
                     )
                 except Exception as e:
                     rep.text_ok = False

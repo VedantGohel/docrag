@@ -127,7 +127,7 @@ class Retriever:
 def build_retriever(cfg: PipelineConfig, stub: bool = False) -> Retriever:
     needs_text = cfg.pipeline in ("A", "C")
     needs_vision = cfg.pipeline in ("B", "C")
-    index = load_index(cfg) if needs_text else None
+    index = load_index(cfg, stub=stub) if needs_text else None
     embedder = get_embedder(cfg, stub=stub) if needs_text else None
     vision = load_vision_index(cfg, stub=stub) if needs_vision else None
     reranker = get_reranker(cfg, stub=stub) if cfg.pipeline != "B" else None

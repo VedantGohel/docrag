@@ -18,6 +18,7 @@ misses are priced with the model config and recorded against the spend ceiling.
 from __future__ import annotations
 
 import base64
+import copy
 import io
 import json
 import re
@@ -35,7 +36,13 @@ from docrag.schemas import Usage
 from docrag.utils.cache import ContentCache, content_key, get_cache
 from docrag.utils.cost import SpendTracker, get_tracker, price
 from docrag.utils.logging import get_logger
-from docrag.utils.usage import RateLimiter, RateLimitStop, format_local, limiter_for
+from docrag.utils.usage import (
+    BillingStop,
+    RateLimiter,
+    RateLimitStop,
+    format_local,
+    limiter_for,
+)
 
 log = get_logger(__name__)
 
@@ -183,6 +190,7 @@ class LLMClient:
             self.cfg.effort,
             self.cfg.structured_output if json_schema is not None else None,
             self.cfg.reasoning_effort,
+            self.cfg.reasoning_reserve_tokens,
             self.prompt_version,
         )
         if use_cache:
@@ -238,8 +246,11 @@ class LLMClient:
             raise LLMError(
                 f"{self.cfg.model} returned an unusable '{namespace}' reply "
                 f"(stop_reason={resp.stop_reason}, {resp.usage.output_tokens} output tokens, "
-                f"max_tokens={max_tokens}): {type(parse_error).__name__}. It was not cached; "
-                "if it was cut off, raise this role's max_tokens."
+                f"cap {max_tokens} + reasoning reserve {self.cfg.reasoning_reserve_tokens}): "
+                f"{type(parse_error).__name__}. It was not cached. If it was cut off "
+                "(stop_reason 'length'), raise this model's reasoning_reserve_tokens or the "
+                "stage's token limit (generation.max_output_tokens for answers, "
+                "models.<role>.max_tokens otherwise)."
             ) from parse_error
         return resp
 
@@ -261,6 +272,7 @@ class LLMClient:
             int(chars / lim.chars_per_token_estimate)
             + images * lim.image_tokens_estimate
             + max_tokens
+            + self.cfg.reasoning_reserve_tokens
         )
 
     def _call_with_limits(
@@ -506,6 +518,8 @@ class LLMClient:
                 f"{self.cfg.model} HTTP 429: {e.message}", _error_body(e), _retry_after(e)
             ) from e
         except openai.APIStatusError as e:
+            if e.status_code in self.cfg.limits.billing_stop_status_codes:
+                raise BillingStop(self.cfg.model, e.status_code, str(e.message)) from e
             if e.status_code >= 500 or e.status_code == 408:
                 raise ProviderUnavailable(
                     f"{self.cfg.model} HTTP {e.status_code}: {e.message}"
@@ -550,7 +564,9 @@ class LLMClient:
         kwargs: dict[str, Any] = {
             "model": self.cfg.model,
             "messages": oa_msgs,
-            self.cfg.max_tokens_param: max_tokens,
+            # A reasoning model's thinking counts against the same cap: the per-model reserve
+            # keeps it from eating the answer budget the stage asked for.
+            self.cfg.max_tokens_param: max_tokens + self.cfg.reasoning_reserve_tokens,
         }
         if temperature is not None and self.cfg.temperature_supported:
             kwargs["temperature"] = temperature
@@ -643,7 +659,35 @@ def _schema_dict(schema: type[BaseModel] | dict[str, Any] | None) -> dict[str, A
         return None
     if isinstance(schema, dict):
         return schema
-    return _tighten(schema.model_json_schema())
+    return _tighten(_portable(schema.model_json_schema()))
+
+
+def _portable(schema: dict[str, Any]) -> dict[str, Any]:
+    """The subset of JSON Schema that every structured-output endpoint accepts.
+
+    ``$defs``/``$ref`` are inlined (Gemini's structured-output docs do not list them; Mistral
+    accepts either form) and ``default`` is dropped (not listed by Gemini; defaults are applied
+    locally by pydantic when the reply is validated). The schemas used here are not recursive.
+    """
+    defs = schema.get("$defs", {})
+
+    def resolve(node: Any, depth: int = 0) -> Any:
+        if depth > 20:
+            raise ValueError("recursive JSON schema: cannot be inlined")
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/$defs/"):
+                target = copy.deepcopy(defs[ref.split("/")[-1]])
+                extra = {k: v for k, v in node.items() if k != "$ref"}
+                return resolve({**target, **extra}, depth + 1)
+            return {k: resolve(v, depth) for k, v in node.items() if k not in ("$defs", "default")}
+        if isinstance(node, list):
+            return [resolve(v, depth) for v in node]
+        return node
+
+    out = resolve(schema)
+    assert isinstance(out, dict)
+    return out
 
 
 def _tighten(schema: dict[str, Any]) -> dict[str, Any]:

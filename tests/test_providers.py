@@ -86,8 +86,9 @@ def test_free_stack_routes_every_role_through_openai_compatible() -> None:
     assert len({cfg.models.llm(r).model for r in ("answerer", "table_llm", "transform_llm")}) == 1
     assert cfg.models.llm("generator_alt").model != cfg.models.llm("answerer").model
     assert len({cfg.models.llm(r).model for r in GOOGLE_ROLES}) == 1
-    # free tier: nothing is priced
-    assert all(cfg.models.llm(r).input_price_per_m == 0.0 for r in cfg.models.llm_keys())
+    # Gemini's free tier is unpriced; Mistral bills API use (per its docs) at list prices
+    assert all(cfg.models.llm(r).input_price_per_m == 0.0 for r in GOOGLE_ROLES)
+    assert all(cfg.models.llm(r).input_price_per_m > 0.0 for r in MISTRAL_ROLES)
 
 
 def test_paid_base_keeps_the_original_stack() -> None:
@@ -191,12 +192,12 @@ def test_mistral_role_request_shape(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     )
     assert isinstance(resp.parsed, Out) and resp.parsed.citations == ["AAPL_2024:p3:table1"]
     assert resp.usage.input_tokens == 100 and resp.usage.output_tokens == 20
-    assert resp.usage.cost_usd == 0.0  # free tier
+    assert resp.usage.cost_usd == pytest.approx(100 * 0.15e-6 + 20 * 0.60e-6)  # list prices
     (req,) = fake.requests
     assert req["model"] == cfg.model
     assert req["max_tokens"] == cfg.max_tokens and "max_completion_tokens" not in req
     assert req["temperature"] == 0.0
-    assert "reasoning_effort" not in req
+    assert req["reasoning_effort"] == "none"  # Small 4: "none" or "high" only
     assert req["response_format"]["type"] == "json_schema"
     assert req["response_format"]["json_schema"]["schema"]["properties"].keys() >= {"answer"}
     assert req["messages"][0] == {"role": "system", "content": "sys"}
@@ -213,8 +214,8 @@ def test_gemini_role_request_shape(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     client.complete([Message.user("grade this")], schema=Out, temperature=0.0)
     (req,) = fake.requests
     assert "temperature" not in req  # temperature_supported: false
-    assert req["reasoning_effort"] == "low"
-    assert req["max_tokens"] == cfg.max_tokens
+    assert "reasoning_effort" not in req  # keep the model's default thinking level (minimal)
+    assert req["max_tokens"] == cfg.max_tokens + cfg.reasoning_reserve_tokens
     assert req["response_format"]["type"] == "json_schema"
 
 

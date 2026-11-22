@@ -200,6 +200,41 @@ Profile name: `cpu_api` (see `results/env.json`).
   {md,csv,json}`, its figure and `judge_validation.{md,json}` from them; (b) `judge-validate` crashed with a
   KeyError when fewer than two answers had been labeled; (c) FINDINGS' Systems section did not point at
   `results/tables/systems.md` and lacked the token columns.
+- **D29 (free-tier pass, branch review)** A multi-agent review of the whole branch was started on 2026-11-17
+  but hit the account's usage limit: only the provider-compatibility reviewer finished. Its six findings were
+  checked against the providers' documentation (one by an independent verifier agent, five through a separate
+  documentation fetch), and two code leads were reproduced with failing tests before being fixed. **Not
+  independently reviewed** (those agents never ran): the rate-limiter math, config/statistics/text repair, and
+  docs/CLI hygiene beyond my own checks. Fixed, each with tests (`test_provider_fixes.py`,
+  `test_artifact_isolation.py`):
+  1. **Mistral is not free.** Its docs say free mode "doesn't include API access" and that API keys need
+     billing activation (pay-as-you-go); the docs here claimed $0. The Mistral roles now carry list prices
+     (Small 4 $0.15/$0.60, Large 4 $0.70/$2.10 per M tokens), so the spend ledger, the ceiling and the quota plan
+     meter them: $5.71 upper bound for the planned workload. **Open decision for the owner**: keep Mistral and
+     enable billing, or replace it with a provider whose free tier includes API access (the answerer must stay
+     non-Google so the generator and judge family rules hold).
+  2. Mistral reports exhausted credits, monthly budget or spending limit as HTTP 402: that was a traceback; it is
+     now a clean `BillingStop` (`limits.billing_stop_status_codes`, exit code 3, never retried). A crossed spend
+     ceiling now also exits cleanly (code 2, as `scripts/run_ablations.py` already did).
+  3. Reasoning: Mistral Large 4 reasons at `high` when `reasoning_effort` is omitted and rejects `none`; under
+     the 1,024-token answer budget the generator arm would have been cut off on every long answer and stopped the
+     sweep. It now runs at `low` with `reasoning_reserve_tokens: 2048`, added to each request's cap (part of the
+     cache key). Small 4 accepts only `none` or `high` and is sent `none`. Gemini's `low` raised thinking above
+     `gemini-3.5-flash-lite`'s default `minimal`: the field is no longer sent, with a 1,024-token reserve. The
+     generator arm is pinned to `mistral-large-4-0`; it now changes reasoning as well as size (METHODOLOGY).
+  4. Structured-output schemas are inlined (`$defs`/`$ref`) and default-free: Gemini's docs list neither.
+  5. `check-models` probes each model with its most demanding role's real call (the question generator's nested
+     schema; the answer prompt under `generation.max_output_tokens`) and flags replies cut off at the cap.
+  6. **Stale artifacts.** `index_signature` contained neither the enrichment (parse signature) nor the stub flag,
+     so an index built by `docrag index --stub` would have been reused by real runs, with hash vectors behind
+     real query embeddings, and an index would outlive a change of the enrichment models. Stub indexes now live in
+     `-stub` directories and collections, and the parse signature is part of the index signature (the vision
+     signature gains the text-repair flag). Stub runs were stored under the bare run hash: `docrag run --stub`
+     deleted the real run's rows and made `ablate` skip the real arm. They are now keyed `<hash>-stub` and left
+     out of `docrag report` unless `--include-stub`.
+  Design-level, not changed: a reply that is not valid JSON for its schema (e.g. cut off) is not cached and
+  aborts the run or sweep; at temperature 0 the rerun repeats it, so one persistently bad reply blocks a sweep
+  until a token limit is raised. The alternative is to score such replies as failed answers.
 
 ## Phase log
 

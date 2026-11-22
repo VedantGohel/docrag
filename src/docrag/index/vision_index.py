@@ -161,12 +161,14 @@ def vision_subset(
     return docs
 
 
-def vision_dir(cfg: PipelineConfig) -> Path:
-    return get_settings().index_root / "vision" / cfg.vision_index_signature()
+def vision_dir(cfg: PipelineConfig, stub: bool = False) -> Path:
+    """Vision index location; a stub (hash-vision) index lives apart, see ``index_dir``."""
+    suffix = "-stub" if stub else ""
+    return get_settings().index_root / "vision" / f"{cfg.vision_index_signature()}{suffix}"
 
 
-def vision_collection(cfg: PipelineConfig) -> str:
-    return f"docrag_vision_{cfg.vision_index_signature()}"
+def vision_collection(cfg: PipelineConfig, stub: bool = False) -> str:
+    return f"docrag_vision_{cfg.vision_index_signature()}{'_stub' if stub else ''}"
 
 
 def page_chunk_id(doc_id: str, page: int) -> str:
@@ -179,9 +181,9 @@ def build_vision_index(
     stub: bool = False,
     force: bool = False,
 ) -> dict[str, Any]:
-    out = vision_dir(cfg)
+    out = vision_dir(cfg, stub)
     meta_path = out / "meta.json"
-    store = MultiVectorStore(vision_collection(cfg), cfg.vision_embedder_model.dim)
+    store = MultiVectorStore(vision_collection(cfg, stub), cfg.vision_embedder_model.dim)
     docs = vision_subset(cfg, parsed_docs)
     expected = sum(len(p.pages) for p in docs)
     if meta_path.exists() and not force and store.exists() and store.count() == expected:
@@ -236,14 +238,14 @@ def build_vision_index(
     write_jsonl(out / "pages.jsonl", page_chunks)
     meta = {
         "vision_index_signature": cfg.vision_index_signature(),
-        "collection": vision_collection(cfg),
+        "collection": vision_collection(cfg, stub),
         "embedder": embedder.model_id,
         "n_docs": len(docs),
         "n_pages": len(page_chunks),
         "n_new_pages": n_new,
         "build_seconds": round(time.time() - t0, 1),
         "index_bytes": dir_size_bytes(out)
-        + dir_size_bytes(qdrant_local_path() / "collection" / vision_collection(cfg)),
+        + dir_size_bytes(qdrant_local_path() / "collection" / vision_collection(cfg, stub)),
         "stub": stub,
     }
     meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -251,15 +253,15 @@ def build_vision_index(
 
 
 class VisionIndex:
-    def __init__(self, cfg: PipelineConfig, embedder: VisionEmbedder) -> None:
+    def __init__(self, cfg: PipelineConfig, embedder: VisionEmbedder, stub: bool = False) -> None:
         self.cfg = cfg
         self.embedder = embedder
-        out = vision_dir(cfg)
+        out = vision_dir(cfg, stub)
         self.meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
         self.pages: dict[str, Chunk] = {
             c["chunk_id"]: Chunk.model_validate(c) for c in read_jsonl(out / "pages.jsonl")
         }
-        self.store = MultiVectorStore(vision_collection(cfg), cfg.vision_embedder_model.dim)
+        self.store = MultiVectorStore(vision_collection(cfg, stub), cfg.vision_embedder_model.dim)
 
     def search(self, query: str, k: int) -> list[RetrievedItem]:
         qv = self.embedder.embed_queries([query])[0]
@@ -285,4 +287,4 @@ class VisionIndex:
 
 
 def load_vision_index(cfg: PipelineConfig, stub: bool = False) -> VisionIndex:
-    return VisionIndex(cfg, get_vision_embedder(cfg, stub=stub))
+    return VisionIndex(cfg, get_vision_embedder(cfg, stub=stub), stub=stub)

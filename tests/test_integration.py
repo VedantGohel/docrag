@@ -16,7 +16,7 @@ import pytest
 from docrag.config import DEFAULT_BASE_CONFIG, get_settings, load_config
 from docrag.eval import results_db
 from docrag.eval.report import build_report
-from docrag.eval.runner import run_eval
+from docrag.eval.runner import run_eval, run_key
 from docrag.index.embedders import HashEmbedder
 from docrag.index.store import build_index, load_index, reset_qdrant
 from docrag.ingest.pipeline import ingest_corpus, load_parsed_corpus
@@ -226,7 +226,7 @@ def test_ingest_index_retrieve(corpus: tuple[Path, Path]) -> None:
     parsed = load_parsed_corpus(cfg, stub=True)
     meta = build_index(cfg, parsed, stub=True)
     assert meta["n_embedded"] >= meta["n_docs"] == 3
-    index = load_index(cfg)
+    index = load_index(cfg, stub=True)
     dense = DenseRetriever(
         index, HashEmbedder(dim=cfg.embedder_model.dim, model_id=f"hash:{cfg.embedder.name}")
     )
@@ -246,7 +246,7 @@ def test_full_eval_run_writes_duckdb_row(corpus: tuple[Path, Path], pipeline: st
     ingest_corpus(cfg, stub=True)
     summary = run_eval(cfg, stub=True)
     assert summary.n_questions == len(GOLD)
-    assert summary.run_hash == cfg.run_hash()
+    assert summary.run_hash == run_key(cfg, stub=True) == f"{cfg.run_hash()}-stub"
     assert set(summary.per_category) >= {"text_lookup", "unanswerable"}
     assert 0.0 <= summary.metrics["accuracy"] <= 1.0
     if pipeline != "B":
@@ -258,14 +258,14 @@ def test_full_eval_run_writes_duckdb_row(corpus: tuple[Path, Path], pipeline: st
         )  # stub cites only shown ids
     assert summary.metrics["page_recall@3"] > 0.5
     runs = results_db.fetch_runs()
-    assert [r["run_hash"] for r in runs] == [cfg.run_hash()]
+    assert [r["run_hash"] for r in runs] == [run_key(cfg, stub=True)]
     assert runs[0]["per_category"]["text_lookup"]["n"] == 4
-    qres = results_db.fetch_question_results(cfg.run_hash())
+    qres = results_db.fetch_question_results(run_key(cfg, stub=True))
     assert len(qres) == len(GOLD)
     # idempotent upsert
     run_eval(cfg, stub=True)
     assert len(results_db.fetch_runs()) == 1
-    written = build_report(with_figures=False)
+    written = build_report(with_figures=False, include_stub=True)
     assert any(p.name == "per_category_accuracy.md" for p in written)
 
 
@@ -279,7 +279,7 @@ def test_parent_chunking_end_to_end(corpus: tuple[Path, Path]) -> None:
     ingest_corpus(cfg, stub=True)
     summary = run_eval(cfg, stub=True, max_questions=3)
     assert summary.n_questions == 3
-    index = load_index(cfg)
+    index = load_index(cfg, stub=True)
     child = next(c for c in index.chunks.values() if c.kind == "text" and c.parent_id)
     assert len(index.generation_text(child.chunk_id)) >= len(child.text)
 

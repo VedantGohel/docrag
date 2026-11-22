@@ -1,4 +1,5 @@
-# DocRAG base pipeline configuration (free API tiers, $0 API cost).
+# DocRAG base pipeline configuration: Gemini on its free tier; Mistral, which per its own docs
+# needs billing activation for API access, priced at list prices (README "Models and API cost").
 # Every ablation arm in configs/ablations/ overrides EXACTLY ONE factor of this file.
 # The run hash (sha256 of the resolved functional config) is the primary key in results/runs.duckdb.
 #
@@ -98,7 +99,7 @@ planning:
   rpd_scenarios: [1000, 500, 250, 100, 20]   # "what if the daily request limit is lower" table
 
 # ---------------------------------------------------------------------------------------------
-# Models. All LLM/VLM roles go through the `openai_compatible` provider on free API tiers.
+# Models. All LLM/VLM roles go through the `openai_compatible` provider.
 #
 #   family "mistral": answerer, table_llm, transform_llm (Mistral Small), generator_alt (Mistral Large)
 #   family "google" : chart_vlm, question_generator, judge (Gemini Flash-Lite)
@@ -117,31 +118,37 @@ models:
   # ---- Mistral Small: default answerer, table summaries, query transforms ----
   answerer: &mistral_small
     provider: openai_compatible
-    model: mistral-small-2603          # PLACEHOLDER (Mistral Small 4, v26.03). Vision support NOT confirmed
-                                       # in the public model card: check `capabilities.vision` in check-models.
+    model: mistral-small-2603          # Mistral Small 4 (v26.03), the API name in Mistral's reasoning docs;
+                                       # text + image input. Verify with check-models.
     family: mistral
     api_key_env: MISTRAL_API_KEY
     base_url: https://api.mistral.ai/v1
-    input_price_per_m: 0.0             # free tier; tokens are still recorded in the usage ledger
-    output_price_per_m: 0.0
+    # Mistral's docs: free mode has no API access, API use is billed pay-as-you-go. List prices
+    # (docs.mistral.ai/models/mistral-small-4-0-26-03), so the spend ledger and ceiling meter it.
+    # Set both to 0.0 only if your console gives you an API key without billing.
+    input_price_per_m: 0.15
+    output_price_per_m: 0.60
     max_tokens: 1024
     max_tokens_param: max_tokens       # Mistral does not accept max_completion_tokens
     temperature_supported: true
     structured_output: json_schema     # fallback if the endpoint rejects a schema: json_object
-    reasoning_effort: null             # provider default; set e.g. "none" / "low" after check-models
+    reasoning_effort: "none"           # Small 4 accepts only "none" or "high": none = no thinking chunk
+    reasoning_reserve_tokens: 0
     supports_images: true
     image_max_side: null               # callers already cap images at vision.image_max_side
     max_images: 8                      # CONFIRM in Mistral docs/console (per-request image cap)
     max_image_bytes: 10000000          # CONFIRM (10 MB per image)
-    # Free-tier limits, PER MODEL. Mistral does not publish the numbers: these are the commonly
-    # reported free-tier values. CONFIRM ALL of them at https://admin.mistral.ai/plateforme/limits
+    # Limits, PER MODEL. Mistral documents only requests per second and tokens per minute and does
+    # not publish the numbers: these are the commonly reported lowest-tier values. CONFIRM ALL of
+    # them at https://admin.mistral.ai/plateforme/limits
     limits: &mistral_free_limits
       rps: 1                           # CONFIRM  requests per second
       rpm: null
-      rpd: null                        # Mistral has no daily limit, only per-minute and per-month
+      rpd: null                        # no daily request limit
       tpm: 500000                      # CONFIRM  tokens per minute
       tpd: null
-      tpmo: 1000000000                 # CONFIRM  tokens per month
+      tpmo: null                       # no monthly token limit; budgets and credits answer HTTP 402
+      billing_stop_status_codes: [402] # out of credits, monthly budget or spending limit: stop, no retry
       confirmed: false                 # set to true after checking the numbers in the console
       daily_reset_time: "00:00"
       daily_reset_tz: UTC              # CONFIRM  the monthly quota is assumed to reset on the 1st, UTC
@@ -150,7 +157,8 @@ models:
       backoff_max_s: 60.0
       max_wait_s: 120.0
       daily_quota_patterns: []
-      monthly_quota_patterns: ["month"]   # CONFIRM against a real 429 body
+      # 429s that do not clear by retrying ("a monthly limit or a limit of 0", e.g. Free mode)
+      monthly_quota_patterns: ["month", "[Ff]ree mode"]   # CONFIRM against a real 429 body
       retry_after_body_pattern: null
       chars_per_token_estimate: 4.0
       image_tokens_estimate: 3000      # a 1024 px page image, for pacing tpm before usage is known
@@ -164,9 +172,16 @@ models:
   # ---- Mistral Large: the generator ablation arm (configs/ablations/generator_alt.yaml) ----
   generator_alt:
     <<: *mistral_small
-    model: mistral-large-latest        # PLACEHOLDER alias (Mistral Large 4, v26.10): replace with the dated
-                                       # ID from check-models so runs are pinned to one model version.
+    model: mistral-large-4-0           # Mistral Large 4 (v26.10), pinned name from Mistral's reasoning docs
+                                       # (mistral-large-latest would follow future versions). Verify with check-models.
+    input_price_per_m: 0.70            # list prices, docs.mistral.ai/models/mistral-large-4-0
+    output_price_per_m: 2.10
     max_tokens: 1024
+    # Large 4 always reasons: it rejects "none" and uses "high" when the field is omitted. Its
+    # thinking counts against the token cap, so it gets a reserve on top of the 1,024-token
+    # answer budget that every answerer shares (generation.max_output_tokens).
+    reasoning_effort: low
+    reasoning_reserve_tokens: 2048
 
   # ---- Gemini Flash-Lite: chart VLM, question generator, judge ----
   chart_vlm: &gemini_flash_lite
@@ -177,11 +192,14 @@ models:
     base_url: https://generativelanguage.googleapis.com/v1beta/openai/
     input_price_per_m: 0.0
     output_price_per_m: 0.0
-    max_tokens: 4096                   # includes thinking tokens: Gemini 3.x cannot disable thinking
+    max_tokens: 4096
     max_tokens_param: max_tokens
     temperature_supported: false       # Google advises leaving temperature at its default for Gemini 3.x
     structured_output: json_schema     # fallback: json_object
-    reasoning_effort: low              # lowest documented setting that Gemini 3.x accepts everywhere
+    # gemini-3.5-flash-lite thinks at "minimal" by default (near-off; thinking cannot be turned off
+    # on Gemini 3.x). Not sending reasoning_effort keeps that default; "low" would raise it.
+    reasoning_effort: null
+    reasoning_reserve_tokens: 1024     # thinking tokens count against the same output cap
     supports_images: true
     image_max_side: null
     max_images: null

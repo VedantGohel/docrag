@@ -15,7 +15,7 @@ from docrag.cli import app
 from docrag.config import DEFAULT_BASE_CONFIG, PAID_BASE_CONFIG, get_settings, load_config
 from docrag.eval import results_db
 from docrag.eval.report import build_report, systems_table
-from docrag.eval.runner import aggregate, run_eval
+from docrag.eval.runner import aggregate, run_eval, run_key
 from docrag.generate.llm import LLMClient, Message
 from docrag.index.store import index_dir
 from docrag.ingest.pipeline import ingest_corpus, layout_dir, parsed_dir
@@ -251,7 +251,8 @@ def test_ledger_records_requests_and_tokens_per_model_per_day(
         monkeypatch.setattr(client, "_get_openai_client", lambda: fake)
         client.complete([Message.user(f"hello from {role}")])
         client.complete([Message.user(f"hello from {role}")])  # cache hit: not a request
-        assert client.complete([Message.user(f"again {role}")]).usage.cost_usd == 0.0
+        again = client.complete([Message.user(f"again {role}")]).usage.cost_usd
+        assert (again == 0.0) == (role == "judge")  # Gemini free; Mistral at list prices
     usage = {u["model"]: u for u in collect_status(cfg)["usage"]}
     small = usage[cfg.models.llm("answerer").model]  # answerer + table_llm share one bucket
     assert (small["requests"], small["input_tokens"], small["output_tokens"]) == (4, 400, 80)
@@ -275,7 +276,7 @@ def test_tokens_per_query_in_metrics_db_and_systems_table(
         m["input_tokens_per_query"] + m["output_tokens_per_query"], abs=1e-3
     )
     assert m["cost_per_query_usd"] == 0.0
-    rows = results_db.fetch_question_results(cfg.run_hash())
+    rows = results_db.fetch_question_results(run_key(cfg, stub=True))
     assert all(r["input_tokens"] > 0 and r["output_tokens"] > 0 for r in rows)
     assert sum(r["input_tokens"] for r in rows) / len(rows) == pytest.approx(
         m["input_tokens_per_query"], abs=1e-3
@@ -285,7 +286,7 @@ def test_tokens_per_query_in_metrics_db_and_systems_table(
     i_tok, i_cost = headers.index("input tokens / query"), headers.index("cost / query (USD)")
     assert i_cost == i_tok + 3  # tokens (in, out, judge) sit next to cost
     assert table[0][i_tok] == m["input_tokens_per_query"] and table[0][i_cost] == 0.0
-    written = build_report(with_figures=False)
+    written = build_report(with_figures=False, include_stub=True)
     systems = next(p for p in written if p.name == "systems.md")
     text = systems.read_text(encoding="utf-8")
     assert "input tokens / query" in text and "cost / query (USD)" in text

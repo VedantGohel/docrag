@@ -91,6 +91,21 @@ class QuotaExhausted(QuotaStop):
         )
 
 
+class BillingStop(QuotaStop):
+    """The provider refused the request for billing reasons (no credits, monthly budget or
+    spending limit reached). Waiting does not help, so nothing is retried."""
+
+    def __init__(self, model: str, status_code: int, detail: str) -> None:
+        self.model = model
+        self.status_code = status_code
+        super().__init__(
+            f"{model}: the provider refused the request with HTTP {status_code} ({detail}). "
+            "This is a billing or budget limit (credits, monthly budget or spending limit), "
+            "not a rate limit, and it does not clear by waiting. Check the provider console; "
+            "then rerun the same command to continue"
+        )
+
+
 class RateLimitStop(QuotaStop):
     """The provider kept answering 429 (or asked for a very long wait); we stop, never spin."""
 

@@ -344,6 +344,9 @@ class RateLimitConfig(StrictModel):
     monthly_quota_patterns: list[str] = Field(default_factory=list)
     # Optional regex with one group: seconds to wait, when the provider puts it in the 429 body
     retry_after_body_pattern: str | None = None
+    # HTTP statuses that mean "billing or budget exhausted" (e.g. Mistral's 402 for no credits,
+    # monthly budget or spending limit): stop cleanly, never retry.
+    billing_stop_status_codes: list[int] = Field(default_factory=list)
     # Token estimates used to pace tpm BEFORE the provider reports real usage
     chars_per_token_estimate: float = Field(4.0, gt=0)
     image_tokens_estimate: int = Field(1000, ge=0)
@@ -406,6 +409,9 @@ class LLMModelConfig(StrictModel):
     max_tokens_param: MaxTokensParam = "max_completion_tokens"
     structured_output: StructuredOutputMode = "json_schema"
     reasoning_effort: str | None = None  # sent as `reasoning_effort` when set
+    # Extra output tokens for models that think before answering: added to the token cap of
+    # every request, because thinking counts against the same cap as the answer.
+    reasoning_reserve_tokens: int = Field(0, ge=0)
     # image input
     supports_images: bool = True
     image_max_side: int | None = Field(None, ge=64)  # downscale larger images before sending
@@ -618,11 +624,17 @@ class PipelineConfig(StrictModel):
         return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
 
     def index_signature(self) -> str:
-        """Hash of the factors that determine the *text index* (arms can share indexes)."""
+        """Hash of the factors that determine the *text index* (arms can share indexes).
+
+        Includes the parse signature, because chunks embed the enrichment (figure readings,
+        table summaries): an index must not outlive a change of the enrichment models. Whether
+        the index was built with the offline stub embedder is kept apart by ``index_dir``.
+        """
         d = self.functional_dict()
         keep = {
             "corpus": d["corpus"],
             "ingest": d["ingest"],
+            "parse_signature": self.parse_signature(),
             "chunking": d["chunking"],
             "embedder": d["embedder"],
             "embedder_model": d["models"]["embedders"][self.embedder.name],
@@ -634,6 +646,7 @@ class PipelineConfig(StrictModel):
         keep = {
             "corpus": d["corpus"],
             "dpi": d["ingest"]["dpi"],
+            "repair_mojibake": d["ingest"]["repair_mojibake"],  # page texts shown with images
             "vision": {
                 k: v for k, v in d["vision"].items() if k in ("embedder", "max_docs", "doc_ids")
             },

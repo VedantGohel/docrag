@@ -130,7 +130,7 @@ def run_strategy(strategy: str, base: Path, doc_ids: list[str]) -> dict[str, Any
         for pd in parsed
     ]
     meta = build_index(cfg, parsed, stub=True, force=True)
-    index = load_index(cfg)
+    index = load_index(cfg, stub=True)
     retriever = build_retriever(cfg, stub=True)
     answerer = Answerer(cfg, retriever, stub=True)
     doc_pages = {pd.doc.doc_id: len(pd.pages) for pd in parsed}
@@ -240,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
 
     configure_logging(get_settings().docrag_log_level)
     cfg = load_config(args.base)
-    assert scratch in index_dir(cfg).parents and scratch in qdrant_local_path().parents
+    assert scratch in index_dir(cfg, stub=True).parents and scratch in qdrant_local_path().parents
     failures = 0
     try:
         results = [run_strategy(s, args.base, args.docs) for s in STRATEGIES]

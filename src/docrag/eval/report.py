@@ -174,15 +174,23 @@ def systems_table(runs: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]
 
 
 def build_report(
-    db_path: Path | None = None, out_dir: Path | None = None, with_figures: bool = True
+    db_path: Path | None = None,
+    out_dir: Path | None = None,
+    with_figures: bool = True,
+    include_stub: bool = False,
 ) -> list[Path]:
+    """Tables and figures from the results database. Runs made with the offline stub models
+    are plumbing checks and are left out unless ``include_stub`` is set."""
     settings = get_settings()
     out_dir = out_dir or settings.results_dir
     tables = out_dir / "tables"
     figures = out_dir / "figures"
     tables.mkdir(parents=True, exist_ok=True)
     figures.mkdir(parents=True, exist_ok=True)
-    runs = sorted(results_db.fetch_runs(db_path), key=_sort_key)
+    runs = sorted(
+        (r for r in results_db.fetch_runs(db_path) if include_stub or not r.get("stub")),
+        key=_sort_key,
+    )
     written: list[Path] = []
 
     h, rows = overview_table(runs)

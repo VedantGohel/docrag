@@ -59,6 +59,15 @@ log = get_logger(__name__)
 console = get_console()
 
 
+def run_key(cfg: PipelineConfig, stub: bool = False) -> str:
+    """Primary key of a run in the results database.
+
+    The run hash for real runs; ``<hash>-stub`` for runs with the offline stub models, so a stub
+    run can never overwrite the real run of the same config or make a sweep skip it.
+    """
+    return f"{cfg.run_hash()}-stub" if stub else cfg.run_hash()
+
+
 def load_goldset(path: str | Path) -> list[GoldRecord]:
     p = Path(path)
     p = p if p.is_absolute() else REPO_ROOT / p
@@ -323,7 +332,7 @@ def run_eval(
     config["_index_signature"] = cfg.index_signature()
     config["_parse_signature"] = cfg.parse_signature()
     summary = RunSummary(
-        run_hash=cfg.run_hash(),
+        run_hash=run_key(cfg, stub),
         run_name=cfg.run.name,
         arm_factor=arm_factor or ("base" if cfg.run.arm_kind == "base" else cfg.run.arm_kind),
         arm_kind=cfg.run.arm_kind,
@@ -428,7 +437,7 @@ def run_ablations(
     todo: list[tuple[PipelineConfig, str]] = []
     projected = 0.0
     for cfg, factor in arms:
-        done = results_db.run_exists(cfg.run_hash()) and not force
+        done = results_db.run_exists(run_key(cfg, stub)) and not force
         cost = 0.0 if (done or stub) else project_run_cost(cfg, n_q)
         projected += cost
         t.add_row(

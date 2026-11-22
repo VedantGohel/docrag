@@ -63,6 +63,23 @@ class Load:
     def tokens(self) -> int:
         return self.input_tokens + self.output_tokens
 
+    @property
+    def cost_usd(self) -> float:
+        """Cost at the configured prices (0 on a free tier)."""
+        return cost_at_config_prices(self.model, self.input_tokens, self.output_tokens)
+
+
+def cost_at_config_prices(model: LLMModelConfig, input_tokens: int, output_tokens: int) -> float:
+    return (
+        input_tokens * model.input_price_per_m + output_tokens * model.output_price_per_m
+    ) / 1_000_000
+
+
+def _out(model: LLMModelConfig, calls: int, per_call: int) -> int:
+    """Output tokens of ``calls`` calls: the expected answer plus, as an upper bound, the
+    model's whole reasoning reserve (thinking counts as output and is billed as output)."""
+    return calls * (per_call + model.reasoning_reserve_tokens)
+
 
 @dataclass
 class QuotaPlan:
@@ -202,7 +219,7 @@ def build_plan(cfg: PipelineConfig, stats: CorpusStats, base: Path) -> QuotaPlan
             chart,
             n_fig,
             n_fig * fig_in,
-            n_fig * out_tok["figure_reading"],
+            _out(chart, n_fig, out_tok["figure_reading"]),
             f"{stats.figure_readings:,} figures above the size floor, {n_fig:,} distinct",
         )
     )
@@ -220,7 +237,7 @@ def build_plan(cfg: PipelineConfig, stats: CorpusStats, base: Path) -> QuotaPlan
             table,
             n_tab,
             tab_in,
-            n_tab * out_tok["table_summary"],
+            _out(table, n_tab, out_tok["table_summary"]),
             f"{stats.table_summaries:,} qualifying tables, {n_tab:,} distinct; input measured",
         )
     )
@@ -243,7 +260,7 @@ def build_plan(cfg: PipelineConfig, stats: CorpusStats, base: Path) -> QuotaPlan
             qgen,
             pages,
             pages * qgen_in,
-            pages * out_tok["question_generation"],
+            _out(qgen, pages, out_tok["question_generation"]),
             f"{QUESTIONS_PER_PAGE} questions per sampled page, one page image per call",
         )
     )
@@ -276,7 +293,7 @@ def build_plan(cfg: PipelineConfig, stats: CorpusStats, base: Path) -> QuotaPlan
             arm.answerer_model,
             q,
             q * _answer_input_tokens(arm, answer_prompt),
-            q * out_tok["answer"],
+            _out(arm.answerer_model, q, out_tok["answer"]),
         )
         if a["query_transform"] != "none":
             add(
@@ -285,7 +302,7 @@ def build_plan(cfg: PipelineConfig, stats: CorpusStats, base: Path) -> QuotaPlan
                 arm.models.llm(arm.retrieval.transform_model),
                 q,
                 q * (transform_prompt + QUESTION_TOKENS),
-                q * out_tok["query_transform"],
+                _out(arm.models.llm(arm.retrieval.transform_model), q, out_tok["query_transform"]),
             )
         add(
             "ablation: judge",
@@ -293,7 +310,7 @@ def build_plan(cfg: PipelineConfig, stats: CorpusStats, base: Path) -> QuotaPlan
             arm.models.llm(arm.eval.judge),
             a["judged"],
             a["judged"] * (judge_prompt + 3 * QUESTION_TOKENS),
-            a["judged"] * out_tok["judge"],
+            _out(arm.models.llm(arm.eval.judge), a["judged"], out_tok["judge"]),
         )
     n_arms = len(arms)
     n_vision = sum(1 for a in arms if a["pipeline"] in ("B", "C"))
@@ -373,6 +390,15 @@ def render_plan(plan: QuotaPlan) -> str:
     models = by_model(loads)
     d_enrich, d_sweep = phase_days(loads, PHASE_ENRICH), phase_days(loads, PHASE_SWEEP)
     unconfirmed = [m["model"].model for m in models.values() if not m["model"].limits.confirmed]
+    cost = sum(ld.cost_usd for ld in loads)
+    priced = sorted({ld.model.model for ld in loads if ld.cost_usd > 0})
+    cost_text = (
+        f"API cost at the configured prices: **${cost:,.2f}**, all of it on "
+        + ", ".join(f"`{m}`" for m in priced)
+        + " (upper bound: every call, the full reasoning reserve, worst-case answer context)."
+        if cost > 0
+        else "API cost at the configured prices: $0."
+    )
     lines = [
         "# Free-tier quota plan",
         "",
@@ -382,7 +408,7 @@ def render_plan(plan: QuotaPlan) -> str:
         "",
         f"**Bottom line: {d_enrich + d_sweep} quota days** ({d_enrich} for enrichment + question "
         f"generation, {d_sweep} for the ablation sweep), plus your review time and the CPU-bound "
-        "steps listed at the end. API cost: $0.",
+        f"steps listed at the end. {cost_text}",
         "",
     ]
     if unconfirmed:
@@ -483,6 +509,7 @@ def render_plan(plan: QuotaPlan) -> str:
         tokens = m["input_tokens"] + m["output_tokens"]
         monthly = f"{tokens / lim.tpmo:.2%} of the monthly token quota" if lim.tpmo else "-"
         daily = f"{m['calls'] / lim.rpd:.1f} days of requests" if lim.rpd else "no daily limit"
+        model_cost = cost_at_config_prices(m["model"], m["input_tokens"], m["output_tokens"])
         rows.append(
             [
                 f"`{m['model'].model}`",
@@ -491,6 +518,7 @@ def render_plan(plan: QuotaPlan) -> str:
                 _n(m["output_tokens"]),
                 daily,
                 monthly,
+                f"${model_cost:,.2f}",
             ]
         )
     lines.append(
@@ -502,6 +530,7 @@ def render_plan(plan: QuotaPlan) -> str:
                 "output tokens",
                 "vs daily limit",
                 "vs monthly limit",
+                "cost at configured prices",
             ],
             rows,
         )

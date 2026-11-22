@@ -38,6 +38,7 @@ config_app = typer.Typer(help="Inspect resolved configs and run hashes.")
 app.add_typer(config_app, name="config")
 console = get_console()
 READ_ONLY_COMMANDS = frozenset({"status"})
+EXIT_CODE_SPEND_CEILING = 2  # same as scripts/run_ablations.py
 
 ArmOpt = Annotated[
     str | None,
@@ -281,11 +282,15 @@ def ablate(
 
 
 @app.command()
-def report() -> None:
+def report(
+    include_stub: Annotated[
+        bool, typer.Option(help="Also include runs made with the offline stub models")
+    ] = False,
+) -> None:
     """Regenerate results/tables and results/figures from results/runs.duckdb."""
     from docrag.eval.report import build_report
 
-    build_report()
+    build_report(include_stub=include_stub)
 
 
 @app.command()
@@ -479,6 +484,7 @@ def main() -> None:
     resets, "rerun the same command to continue") and exit with a distinct code instead of a
     traceback. Nothing is retried and no other model is tried.
     """
+    from docrag.utils.cost import SpendCeilingExceeded
     from docrag.utils.usage import EXIT_CODE_QUOTA_STOP, QuotaStop
 
     try:
@@ -486,6 +492,11 @@ def main() -> None:
     except QuotaStop as e:
         console.print(str(e), markup=False, highlight=False, soft_wrap=True)
         raise SystemExit(EXIT_CODE_QUOTA_STOP) from None
+    except SpendCeilingExceeded as e:
+        # Same exit code as scripts/run_ablations.py; the reply that crossed the ceiling is
+        # already cached, so raising the ceiling and rerunning loses nothing.
+        console.print(f"STOPPED: {e}", markup=False, highlight=False, soft_wrap=True)
+        raise SystemExit(EXIT_CODE_SPEND_CEILING) from None
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Windows equivalent of the Makefile.  Usage:  .\make.ps1 <target> [-Arm name] [-Limit n] [-Stub] [-Force] [-DryRun]
-  Targets: setup acquire reparse ingest index index-all eval-candidates eval-review ablate report status serve test lint fmt docker-up docker-down env spend
+  Targets: setup acquire reparse ingest index index-all eval-candidates eval-review ablate report status next serve test lint fmt docker-up docker-down env spend
   reparse  overnight, resumable: re-download + re-render all 60 filings with UTF-8 declared, then the key-free layout pass
   -Stub   key-free pass: stub LLM/VLM and offline hash embedder (ingest, index, eval-candidates, ablate)
   -Force  redo work that is already cached (acquire, ingest, index). CAUTION: ingest -Force re-runs the ~10 h layout parse.
@@ -57,6 +57,7 @@ switch ($Target) {
     }
     "spend"       { Invoke-Step (@("uv", "run", "docrag", "spend")) }
     "status"      { Invoke-Step (@("uv", "run", "docrag", "status")) }
+    "next"        { Invoke-Step (@("uv", "run", "docrag", "next")) }
     "reparse" {
         # PROGRESS.md D34. Both steps skip finished filings: rerun the same target after an interruption.
         # Each command writes its full output to results/logs/<command>_<timestamp>.log.

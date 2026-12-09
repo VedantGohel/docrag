@@ -296,6 +296,14 @@ Profile name: `cpu_api` (see `results/env.json`).
   `ingest.repair_mojibake: false` in `configs/base.yaml` and `configs/base_paid.yaml` (now explicit in both),
   run `docrag ingest --stub` again (stub enrichment only, minutes), regenerate `corpus-stats`, `quota-plan`
   and `index-plan`, and commit the updated manifest page counts. `docrag next` checks all of this.
+- **D36 (`docrag next`)** One read-only command prints the single next step from the current state to the final
+  report: command, what it does, who does it (you / laptop / API) and the expected time, with the reason it is
+  next. It reads the manifest, re-render markers, layout and parse directories, `corpus_stats.md`, the saved
+  `check-models` verdicts, the limits' `confirmed` flags, the eval files, index `meta.json` files of all 25
+  configs and `runs.duckdb` (read-only); it creates nothing. It stops at human steps (`.env`, model-check
+  actions, confirming limits, `eval-review`, `chart-label`, choosing `vision.doc_ids` with a suggestion from
+  the goldset, `judge-validate`) until they are done. Durations come from `planning.*` (measured rates where
+  available, e.g. the layout pass's own s/page) and from `results/tables/quota_plan.md` / `index_plan.md`.
 
 ## Phase log
 

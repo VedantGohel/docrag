@@ -35,7 +35,8 @@ ungrounded citations are reported as a metric, never dropped.
 Corpus numbers: `results/tables/corpus_stats.md` (`docrag corpus-stats`). API workload and
 calendar: `results/tables/quota_plan.md` (`docrag quota-plan`). CPU time and disk for the
 indexes: `results/tables/index_plan.md` (`docrag index-plan`). Live state of this checkout:
-`docrag status`. Decision log: `PROGRESS.md`.
+`docrag status`; the single next step towards the final report: `docrag next`. Decision log:
+`PROGRESS.md`.
 
 ## Models and API cost
 
@@ -90,6 +91,7 @@ Copy-Item .env.example .env           # fill in DOCRAG_EDGAR_USER_AGENT (your co
 .\make.ps1 ingest  -Limit 3           # enrichment (API): reuses the cached layout
 .\make.ps1 index   -Limit 3           # chunk + embed + store
 .\make.ps1 serve                      # http://localhost:8000  (demo UI at /)
+.\make.ps1 next                       # on the full corpus: what to do next, by whom, how long
 ```
 
 Linux/macOS: `make setup`, `make acquire LIMIT=3`, `make ingest STUB=1`, etc. Docker:
@@ -179,6 +181,7 @@ an SSD folder makes index builds ~100x faster (PROGRESS.md D26).
 |---|---|
 | `docrag env` | detect hardware/software profile → `results/env.json` |
 | `docrag status [--json]` | read-only overview: manifest, layout parse (s/page, ETA), enrichment (real vs stub), indexes, eval set, runs, today's API usage and remaining quota per model, which API keys are set |
+| `docrag next [--json]` | read-only: the single next step towards the final report (command, what it does, who does it, expected time); stops at your review and labeling steps |
 | `docrag check-models` | verify the configured model ids against each provider's model list and probe one text + one image call per model (at most 10 API calls, no retries); for Mistral it says "usable on free mode", "billing required (402/403)" or "model id not found" and what to change |
 | `docrag clear-stops [--model M]` | forget recorded quota stops, e.g. after enabling billing |
 | `docrag acquire [--limit N]` | download 10-K filings, convert to PDF, write manifest |

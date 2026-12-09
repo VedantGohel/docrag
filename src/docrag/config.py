@@ -330,8 +330,16 @@ class PlanningConfig(StrictModel):
     )
     # Daily request limits to show in the "what if the limit is lower" table
     rpd_scenarios: list[int] = Field(default_factory=lambda: [1000, 500, 250, 100, 20])
-    # Duration used by the index plan for the vision index (CPU)
+    # Durations used by `docrag next` and the index plan (measured on this machine unless noted)
+    layout_seconds_per_page: float = Field(5.5, gt=0)  # Docling FAST, PROGRESS.md layout log
+    rerender_seconds_per_filing: float = Field(15.0, gt=0)  # Chromium print (Phase 1: ~9 s)
     colsmol_seconds_per_page: float = Field(45.0, gt=0)  # PROGRESS.md D12: 30-60 s/page
+    review_minutes_per_candidate: float = Field(1.5, gt=0)  # your estimate; adjust
+    chart_label_minutes_per_chart: float = Field(3.0, gt=0)
+    judge_label_minutes_per_answer: float = Field(1.0, gt=0)
+    # After the re-parse: switch ingest.repair_mojibake off when corpus-stats reports at most
+    # this many repaired elements (it was 39,783 before the encoding fix)
+    repair_off_max_elements: int = Field(100, ge=0)
 
 
 class EvalConfig(StrictModel):

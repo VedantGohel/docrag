@@ -567,6 +567,23 @@ def status(
         render_status(data, console)
 
 
+@app.command("next")
+def next_(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the step as JSON")] = False,
+) -> None:
+    """Print the single next step towards the final report (read-only)."""
+    from dataclasses import asdict
+
+    from docrag.next_step import next_step, render_step
+
+    step = next_step(base)
+    if as_json:
+        console.print_json(json.dumps(asdict(step)))
+    else:
+        render_step(step, console)
+
+
 @app.command("clear-stops")
 def clear_stops(
     model: Annotated[

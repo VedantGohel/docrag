@@ -1,0 +1,511 @@
+"""``docrag next``: the single next step from the current state to the final report.
+
+Strictly read-only (like ``docrag status``): it reads the manifest, marker files, the parse and
+index directories, the saved ``check-models`` verdicts, the corpus statistics report, the eval
+files and the results database, and prints one step: the command, what it does, who does it,
+the expected time and why it is next. It stops at human steps (review, labeling) until they
+are done. The order follows the full 25-run plan; nothing is skipped or shrunk.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from docrag.config import (
+    ABLATIONS_DIR,
+    REPO_ROOT,
+    PipelineConfig,
+    get_settings,
+    load_config,
+)
+from docrag.index.index_plan import sweep_configs
+from docrag.ingest.acquire import RERENDER_MARKER
+from docrag.ingest.pipeline import parsed_dir
+from docrag.status import collect_status
+
+YOU, LAPTOP, API = "you", "laptop (CPU)", "API"
+
+
+@dataclass
+class Step:
+    title: str
+    command: str
+    what: str
+    who: str
+    expected: str
+    why: str
+    human: bool = False
+
+
+def _dur(seconds: float) -> str:
+    if seconds < 90:
+        return "about 1 min"
+    if seconds < 5400:
+        return f"about {seconds / 60:.0f} min"
+    return f"about {seconds / 3600:.1f} h"
+
+
+def _manifest(cfg: PipelineConfig) -> list[dict[str, Any]]:
+    path = Path(cfg.corpus.manifest)
+    path = path if path.is_absolute() else REPO_ROOT / path
+    try:
+        docs = json.loads(path.read_text(encoding="utf-8"))["documents"]
+    except (OSError, KeyError, json.JSONDecodeError):
+        return []
+    docs = sorted(docs, key=lambda d: d["doc_id"])
+    return docs[: cfg.corpus.limit] if cfg.corpus.limit else docs
+
+
+def _corpus_stats_repair(cfg: PipelineConfig) -> tuple[str | None, int | None]:
+    """(layout signature, repaired elements) from results/tables/corpus_stats.md, if present."""
+    path = get_settings().results_dir / "tables" / "corpus_stats.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None, None
+    sig = re.search(r"layout signature `([0-9a-f]+)`", text)
+    rep = re.search(r"mojibake was undone in ([\d,]+) elements", text)
+    return (sig.group(1) if sig else None), (int(rep.group(1).replace(",", "")) if rep else 0)
+
+
+def _check_models() -> dict[str, Any] | None:
+    path = get_settings().cache_dir / "check_models.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _enrichment_expected(cfg: PipelineConfig) -> str:
+    """Enrichment calls from the corpus statistics, paced by each model's configured limits."""
+    import csv
+
+    from docrag.eval.quota_plan import days_needed, pacing_minutes
+
+    path = get_settings().results_dir / "tables" / "corpus_stats.csv"
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            total = next(r for r in csv.DictReader(f) if r["scope"] == "total")
+        calls = {
+            cfg.ingest.table_summarizer: int(total["tables_to_summarize"]),
+            cfg.ingest.chart_vlm: int(total["figures_above_min_area"]),
+        }
+    except (OSError, StopIteration, KeyError, ValueError):
+        return "see results/tables/quota_plan.md"
+    per_model: dict[str, int] = {}
+    limits = {}
+    for role, n in calls.items():
+        m = cfg.models.llm(role)
+        per_model[m.model] = per_model.get(m.model, 0) + n
+        limits[m.model] = m.limits
+    minutes = sum(pacing_minutes(n, 0, limits[k]) for k, n in per_model.items())
+    days = max(days_needed(n, 0, limits[k]) for k, n in per_model.items())
+    return (
+        f"{_dur(minutes * 60)} of rate-limit pacing plus API latency, over {days} quota day(s) "
+        f"({sum(per_model.values()):,} calls; results/tables/quota_plan.md)"
+    )
+
+
+def _index_built(path: Path) -> bool:
+    return (path / "meta.json").exists()
+
+
+def _real_runs() -> set[str]:
+    """Run keys of the finished real runs (read-only; empty if the database is missing or busy)."""
+    from docrag.eval.results_db import connect_read_only
+
+    try:
+        con = connect_read_only()
+    except Exception:  # locked by a running evaluation
+        return set()
+    if con is None:
+        return set()
+    try:
+        if "runs" not in {r[0] for r in con.execute("SHOW TABLES").fetchall()}:
+            return set()
+        rows = con.execute("SELECT run_hash FROM runs WHERE NOT stub").fetchall()
+    finally:
+        con.close()
+    return {str(r[0]) for r in rows}
+
+
+def _judge_labels(run_hash: str) -> int:
+    """Answers labeled so far by ``docrag judge-validate`` for the base run."""
+    from docrag.eval.judge_validation import load_labels
+
+    path = get_settings().eval_dir / f"judge_labels_{run_hash}.json"
+    try:
+        return len(load_labels(path))
+    except (OSError, json.JSONDecodeError):
+        return 0
+
+
+def suggest_vision_docs(cfg: PipelineConfig) -> list[str]:
+    """Filings with the most verified questions, until they hold the planned share of them."""
+    path = Path(cfg.eval.goldset)
+    path = path if path.is_absolute() else REPO_ROOT / path
+    counts: dict[str, int] = {}
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                doc = json.loads(line)["gold_doc_id"]
+                counts[doc] = counts.get(doc, 0) + 1
+    except (OSError, json.JSONDecodeError, KeyError):
+        return []
+    total = sum(counts.values())
+    picked: list[str] = []
+    covered = 0
+    for doc, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        if total and covered / total >= cfg.planning.vision_subset_share:
+            break
+        picked.append(doc)
+        covered += n
+    return picked
+
+
+def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
+    """The first unfinished step of the checklist, read top to bottom."""
+    cfg = load_config(base, inline=inline)
+    settings = get_settings()
+    p = cfg.planning
+    status = collect_status(cfg)
+    docs = _manifest(cfg)
+    pages = sum(int(d.get("n_pages", 0)) for d in docs)
+
+    # 1. corpus
+    if not docs:
+        return Step(
+            "Download the corpus",
+            "uv run docrag acquire",
+            "Downloads the 60 10-K filings from EDGAR and prints them to PDF.",
+            f"{LAPTOP} + EDGAR",
+            "about 10 min",
+            "No manifest yet.",
+        )
+
+    # 2. re-render with the encoding fix, then the key-free layout pass (overnight)
+    marked = sum((settings.raw_dir / d["doc_id"] / RERENDER_MARKER).exists() for d in docs)
+    layout = status["layout"]
+    if marked < len(docs) or layout["state"] != "complete":
+        try:
+            settings.require_edgar_user_agent()
+            ua_ok = True
+        except ValueError:
+            ua_ok = False
+        if marked < len(docs) and not ua_ok:
+            return Step(
+                "Create .env with your EDGAR contact",
+                "Copy-Item .env.example .env   # then edit DOCRAG_EDGAR_USER_AGENT",
+                "The re-parse re-downloads the filings' HTML from EDGAR, which requires a "
+                "User-Agent with your contact email. API keys can be added later.",
+                YOU,
+                "about 2 min",
+                "DOCRAG_EDGAR_USER_AGENT is not set.",
+                human=True,
+            )
+        left_pages = pages - (layout["pages_done"] if layout["state"] != "not started" else 0)
+        seconds = (len(docs) - marked) * p.rerender_seconds_per_filing + max(0, left_pages) * (
+            layout["s_per_page"] or p.layout_seconds_per_page
+        )
+        return Step(
+            "Re-parse the corpus with the encoding fix (overnight)",
+            ".\\make.ps1 reparse",
+            "Re-downloads the 60 filings' HTML, prints them to PDF with UTF-8 declared (old PDFs and "
+            "page images move to _old folders), then runs the key-free Docling layout pass into a "
+            "new layout directory. Resumable: rerun the same command after an interruption.",
+            LAPTOP,
+            _dur(seconds),
+            f"{marked}/{len(docs)} filings re-rendered; layout parse "
+            f"{layout['docs_done']}/{layout['docs_total']} filings for signature "
+            f"{layout['signature']}.",
+        )
+
+    # 3. mojibake follow-up
+    if cfg.ingest.repair_mojibake:
+        sig, repaired = _corpus_stats_repair(cfg)
+        if sig != cfg.layout_signature():
+            return Step(
+                "Recount the corpus on the new parse",
+                "uv run docrag corpus-stats",
+                "Counts elements, tables, figures and tokens on the new layout parse and how many "
+                "elements still needed the mojibake repair.",
+                LAPTOP,
+                "about 1 min",
+                "corpus_stats.md describes an older layout parse.",
+            )
+        if repaired is not None and repaired <= p.repair_off_max_elements:
+            return Step(
+                "Switch the mojibake repair off",
+                "edit configs/base.yaml and configs/base_paid.yaml: ingest.repair_mojibake: false; "
+                "then uv run docrag ingest --stub",
+                f"The new parse needed the repair in only {repaired} elements (limit "
+                f"{p.repair_off_max_elements}), so the PDFs are fixed; repairing on load is no "
+                "longer needed. The stub pass refreshes the key-free enrichment (minutes).",
+                YOU,
+                "about 5 min",
+                "corpus_stats.md on the new parse reports near-zero mojibake.",
+                human=True,
+            )
+
+    # 4. keys, limits, model check
+    keys = status["api_keys"]
+    missing = [k for k, ok in keys.items() if not ok]
+    if missing:
+        return Step(
+            "Add the API keys",
+            f"edit .env: {', '.join(missing)}",
+            "Free-mode Mistral key and Gemini key from the provider consoles.",
+            YOU,
+            "about 10 min",
+            f"{', '.join(missing)} not set.",
+            human=True,
+        )
+    checked = _check_models()
+    open_actions = [
+        m
+        for m in (checked or {}).get("models", [])
+        if m.get("verdict") not in (None, "usable on free mode")
+        or (m.get("verdict") is None and False in (m.get("listed"), m.get("text_ok")))
+        or (m.get("verdict") is None and m.get("image_ok") is False)
+        or (
+            m.get("verdict") == "usable on free mode"
+            and any(
+                cfg.models.llm(r).input_price_per_m or cfg.models.llm(r).output_price_per_m
+                for r in m.get("roles", [])
+                if r in cfg.models.llm_keys()
+            )
+        )
+    ]
+    if checked is None:
+        return Step(
+            "Check the configured models",
+            "uv run docrag check-models",
+            "Lists each provider's models, verifies the configured ids and sends one text and one "
+            "image probe per model; for Mistral it says whether free mode works.",
+            API,
+            "about 2 min (at most 10 calls)",
+            "No check-models result yet.",
+        )
+    if open_actions:
+        m = open_actions[0]
+        if m.get("verdict") is None:
+            what = (
+                "The last check failed for this model (id not listed or a probe refused). Rerun "
+                "uv run docrag check-models and follow the notes it prints for it."
+            )
+        else:
+            what = f"{m['verdict']}: {m['action']}"
+        return Step(
+            f"Act on the model check for {m['model']}",
+            "edit configs/base.yaml as below, then uv run docrag check-models",
+            what,
+            YOU,
+            "about 5 min",
+            "The last check-models run asks for a change.",
+            human=True,
+        )
+    unconfirmed = sorted(
+        {
+            cfg.models.llm(r).model
+            for r in cfg.models.llm_keys()
+            if not cfg.models.llm(r).limits.confirmed
+        }
+    )
+    if unconfirmed:
+        return Step(
+            "Confirm the free-tier limits",
+            "edit configs/base.yaml models.<role>.limits (+ confirmed: true); uv run docrag quota-plan",
+            "Copy each model's real limits from the consoles (Mistral: admin.mistral.ai -> Limits; "
+            "Gemini: AI Studio -> Rate limits), mark them confirmed and regenerate the quota plan.",
+            YOU,
+            "about 15 min",
+            f"Limits not confirmed for {', '.join(unconfirmed)}.",
+            human=True,
+        )
+
+    # 5. enrichment, naive baseline, candidates
+    if not status["enrichment"]["real"]["complete"]:
+        e = status["enrichment"]["real"]
+        return Step(
+            "Real enrichment (figure readings + table summaries)",
+            "uv run docrag ingest",
+            "Reads every qualifying figure with the chart VLM and summarises every table, on the "
+            "cached layout. On a quota stop, rerun the same command after the printed reset time.",
+            f"{API} + {LAPTOP}",
+            _enrichment_expected(cfg),
+            f"{e['docs_done']}/{e['docs_total']} filings enriched.",
+        )
+    naive = load_config(base, [ABLATIONS_DIR / "naive_baseline.yaml"], inline)
+    naive_done = all((parsed_dir(naive) / f"{d['doc_id']}.json").exists() for d in docs)
+    if not naive_done:
+        return Step(
+            "Parse the corpus for the naive baseline",
+            "uv run docrag ingest --arm naive_baseline",
+            "PyMuPDF text dump of every page, the input of the naive-baseline arm.",
+            LAPTOP,
+            "about 10 min",
+            "The naive baseline's parse is missing.",
+        )
+    ev = status["eval"]
+    if not ev["candidates"]:
+        return Step(
+            "Generate the candidate questions",
+            "uv run docrag eval-candidates",
+            f"Proposes {p.candidates} question/answer candidates from sampled pages with the "
+            "question generator (a different model family from the answerer).",
+            API,
+            "about 15 min",
+            "No candidates yet.",
+        )
+
+    # 6. human review steps
+    decided = sum(
+        n for s, n in ev["review_decisions"].items() if s in ("accepted", "edited", "rejected")
+    )
+    if decided < ev["candidates"]:
+        left = ev["candidates"] - decided
+        return Step(
+            "Review the candidate questions",
+            "uv run docrag eval-review",
+            "Accept, edit or reject each candidate with its page open; writes the goldset. "
+            "Resumable: quit any time.",
+            YOU,
+            _dur(left * p.review_minutes_per_candidate * 60),
+            f"{decided}/{ev['candidates']} candidates decided "
+            f"({ev['goldset_verified'] or 0} verified so far).",
+            human=True,
+        )
+    if ev["chart_labels"] < p.chart_label_sample:
+        left = p.chart_label_sample - ev["chart_labels"]
+        return Step(
+            "Label the chart values",
+            "uv run docrag chart-label",
+            "Confirm or correct the VLM's data table for each sampled chart (hallucination study).",
+            YOU,
+            _dur(left * p.chart_label_minutes_per_chart * 60),
+            f"{ev['chart_labels']}/{p.chart_label_sample} charts labeled.",
+            human=True,
+        )
+    if not cfg.vision.doc_ids and not cfg.vision.max_docs:
+        docs_for_b = suggest_vision_docs(cfg)
+        return Step(
+            "Choose the pipeline B/C document subset",
+            "edit configs/base.yaml: vision.doc_ids: [" + ", ".join(docs_for_b) + "]",
+            "Pipelines B and C run on the filings with the most verified questions (PROGRESS.md "
+            "D12). This changes every run hash, so it must be set before any run.",
+            YOU,
+            "about 2 min",
+            "vision.doc_ids is not set.",
+            human=True,
+        )
+
+    # 7. indexes, sweep, judge validation, report
+    configs = sweep_configs(base, inline)
+    from docrag.index.store import index_dir
+    from docrag.index.vision_index import vision_dir
+
+    missing_idx = {c.index_signature() for _, c in configs if c.pipeline in ("A", "C")} - {
+        c.index_signature() for _, c in configs if _index_built(index_dir(c))
+    }
+    missing_vis = any(
+        c.pipeline in ("B", "C") and not _index_built(vision_dir(c)) for _, c in configs
+    )
+    if missing_idx or missing_vis:
+        from docrag.index.index_plan import load_index_plan
+
+        plan = load_index_plan()
+        proj = (plan or {}).get("projection", {})
+        secs = sum(
+            v or 0
+            for v in (
+                proj.get("embedding_seconds"),
+                proj.get("qdrant_write_seconds_index_root"),
+                proj.get("vision_seconds"),
+            )
+        )
+        return Step(
+            "Build every index the sweep needs",
+            "uv run docrag index --all-arms",
+            "Embeds and stores all text indexes and the vision index (CPU only; resumable; "
+            "embeddings shared between arms are computed once). Set DOCRAG_INDEX_DIR to an SSD "
+            "folder first (see .env.example).",
+            LAPTOP,
+            _dur(secs) + " (results/tables/index_plan.md)" if secs else "see docrag index-plan",
+            f"{len(missing_idx)} text index(es) missing"
+            + ("; vision index missing" if missing_vis else "")
+            + ".",
+        )
+    from docrag.eval.runner import run_key
+
+    done = _real_runs()
+    pending = [n for n, c in configs if run_key(c) not in done]
+    if pending:
+        return Step(
+            "Run the ablation sweep",
+            "uv run docrag ablate",
+            f"All {len(configs)} runs (base, naive baseline and every arm), then the report. "
+            "On a quota stop, rerun the same command after the printed reset time; finished arms "
+            "and calls are never repeated.",
+            f"{API} + {LAPTOP}",
+            "see results/tables/quota_plan.md (quota days)",
+            f"{len(configs) - len(pending)}/{len(configs)} runs done; next: {pending[0]}.",
+        )
+    labels = _judge_labels(run_key(configs[0][1]))
+    if labels < p.judge_validation_sample:
+        left = p.judge_validation_sample - labels
+        return Step(
+            "Validate the judge",
+            "uv run docrag judge-validate",
+            "Label sampled string answers yourself, without seeing the judge's verdict; computes "
+            "Cohen's kappa.",
+            YOU,
+            _dur(left * p.judge_label_minutes_per_answer * 60),
+            f"{labels}/{p.judge_validation_sample} answers labeled.",
+            human=True,
+        )
+    overview = settings.results_dir / "tables" / "runs_overview.md"
+    newest = max(
+        [settings.runs_db.stat().st_mtime]
+        + [f.stat().st_mtime for f in settings.eval_dir.glob("judge_labels_*.json")]
+    )
+    if not overview.exists() or overview.stat().st_mtime < newest:
+        return Step(
+            "Write the report",
+            "uv run docrag report",
+            "Regenerates every table and figure from results/runs.duckdb.",
+            LAPTOP,
+            "about 2 min",
+            "The tables are older than the results database.",
+        )
+    return Step(
+        "Write up the findings",
+        "edit docs/FINDINGS.md and README.md (headline results)",
+        "All runs, labels and tables are done: fill the [TBD] sections from results/tables.",
+        YOU,
+        "a few hours",
+        "Everything else is complete.",
+        human=True,
+    )
+
+
+def render_step(step: Step, console: Any) -> None:
+    """Print the step as a short panel: command first, then who, how long, what and why."""
+    from rich.panel import Panel
+
+    stop = (
+        "  [bold yellow](your step: the checklist waits for you)[/bold yellow]"
+        if step.human
+        else ""
+    )
+    body = (
+        f"[bold]{step.command}[/bold]\n\n"
+        f"who:      {step.who}{stop}\n"
+        f"expected: {step.expected}\n"
+        f"what:     {step.what}\n"
+        f"why now:  {step.why}"
+    )
+    console.print(Panel(body, title=f"next: {step.title}", border_style="cyan", expand=False))

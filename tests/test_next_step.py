@@ -1,0 +1,253 @@
+"""`docrag next`: read-only, prints the single next step, stops at human steps."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from docrag.cli import app
+from docrag.config import DEFAULT_BASE_CONFIG, get_settings, load_config
+from docrag.ingest.acquire import RERENDER_MARKER
+from docrag.ingest.pipeline import layout_dir, parsed_dir
+from docrag.next_step import next_step, render_step, suggest_vision_docs
+from docrag.utils.logging import get_console
+from tests.test_status import _tree, _write
+
+UA = "DocRAG test tester@example.org"
+KEYS = ("MISTRAL_API_KEY", "GEMINI_API_KEY")
+
+
+def _inline(confirmed: bool = False) -> dict[str, Any]:
+    settings = get_settings()
+    inline: dict[str, Any] = {
+        "corpus.manifest": (settings.raw_dir / "manifest.json").as_posix(),
+        "eval.goldset": (settings.eval_dir / "goldset.jsonl").as_posix(),
+    }
+    if confirmed:
+        for role in load_config(DEFAULT_BASE_CONFIG).models.llm_keys():
+            inline[f"models.{role}.limits.confirmed"] = True
+    return inline
+
+
+def _corpus(n: int = 3, rerendered: bool = True, layout: bool = True) -> list[str]:
+    settings = get_settings()
+    ids = [f"CO{i}_2024" for i in range(n)]
+    docs = [{"doc_id": d, "n_pages": 10} for d in ids]
+    _write(settings.raw_dir / "manifest.json", json.dumps({"documents": docs}))
+    cfg = load_config(DEFAULT_BASE_CONFIG, inline=_inline())
+    for d in ids:
+        if rerendered:
+            _write(settings.raw_dir / d / RERENDER_MARKER)
+        if layout:
+            _write(layout_dir(cfg) / f"{d}.json")
+    return ids
+
+
+def _corpus_stats(signature: str, repaired: int) -> None:
+    _write(
+        get_settings().results_dir / "tables" / "corpus_stats.md",
+        f"from the cached layout parse (layout signature `{signature}`); regenerate after "
+        f"re-parsing.\n\nText repair: mojibake was undone in {repaired:,} elements before "
+        "counting.\n",
+    )
+    _write(
+        get_settings().results_dir / "tables" / "corpus_stats.csv",
+        "scope,key,tables_to_summarize,figures_above_min_area\ntotal,all,40,6\n",
+    )
+
+
+def _keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    for k in KEYS:
+        monkeypatch.setenv(k, "test-key-not-real")
+    get_settings.cache_clear()
+
+
+def _repair_off() -> dict[str, Any]:
+    return {"ingest.repair_mojibake": False}
+
+
+def _checked(models: list[dict[str, Any]]) -> None:
+    _write(get_settings().cache_dir / "check_models.json", json.dumps({"models": models}))
+
+
+def test_empty_checkout_starts_with_the_download_and_writes_nothing(tmp_path: Path) -> None:
+    before = _tree(tmp_path)
+    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    assert step.command == "uv run docrag acquire" and not step.human
+    render_step(step, get_console())
+    assert _tree(tmp_path) == before
+
+
+def test_reparse_needs_the_edgar_contact_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    _corpus(rerendered=False, layout=False)
+    monkeypatch.setenv("DOCRAG_EDGAR_USER_AGENT", "")
+    get_settings.cache_clear()
+    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    assert step.human and "DOCRAG_EDGAR_USER_AGENT" in step.why
+
+    monkeypatch.setenv("DOCRAG_EDGAR_USER_AGENT", UA)
+    get_settings.cache_clear()
+    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    assert step.command == ".\\make.ps1 reparse" and step.who == "laptop (CPU)"
+    assert "0/3 filings re-rendered" in step.why
+    assert step.expected == "about 4 min"  # 3 x 15 s re-render + 30 pages x 5.5 s layout
+
+
+def test_reparse_is_next_until_the_new_layout_parse_is_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _corpus(layout=False)  # all re-rendered, no layout parse for the current signature yet
+    monkeypatch.setenv("DOCRAG_EDGAR_USER_AGENT", UA)
+    get_settings.cache_clear()
+    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    assert step.command == ".\\make.ps1 reparse" and "3/3 filings re-rendered" in step.why
+
+
+def test_mojibake_follow_up_after_the_reparse() -> None:
+    _corpus()
+    cfg = load_config(DEFAULT_BASE_CONFIG, inline=_inline())
+    _corpus_stats("0000000000000000", 39783)  # from the old parse
+    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    assert step.command == "uv run docrag corpus-stats"
+
+    _corpus_stats(cfg.layout_signature(), 12)
+    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    assert step.human and "repair_mojibake: false" in step.command and "12 elements" in step.what
+
+    # still many repairs: the repair stays on and the checklist moves on (to the API keys)
+    _corpus_stats(cfg.layout_signature(), 5000)
+    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    assert "API keys" in step.title
+
+
+def test_model_check_verdicts_drive_the_next_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    _corpus()
+    _keys(monkeypatch)
+    inline = {**_inline(), **_repair_off()}
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert step.command == "uv run docrag check-models" and step.who == "API"
+
+    cfg = load_config(DEFAULT_BASE_CONFIG, inline=inline)
+    answerer = cfg.models.llm("answerer")
+    billing = "Enable billing in the Mistral console, keep the list prices"
+    _checked(
+        [
+            {
+                "model": answerer.model,
+                "roles": ["answerer"],
+                "verdict": "billing required (402/403)",
+                "action": billing,
+            }
+        ]
+    )
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert step.human and answerer.model in step.title and billing in step.what
+
+    # usable on free mode but the prices are still the list prices -> set them to 0
+    _checked(
+        [
+            {
+                "model": answerer.model,
+                "roles": ["answerer"],
+                "verdict": "usable on free mode",
+                "action": "set input_price_per_m and output_price_per_m to 0.0",
+            }
+        ]
+    )
+    priced = answerer.input_price_per_m or answerer.output_price_per_m
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert ("price" in step.what) == bool(priced)
+
+    # a failed Gemini probe (no verdict) also stops the checklist
+    _checked([{"model": "gemini-x", "roles": ["judge"], "verdict": None, "text_ok": False}])
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert step.human and "gemini-x" in step.title
+
+
+def test_unconfirmed_limits_then_enrichment(monkeypatch: pytest.MonkeyPatch) -> None:
+    _corpus()
+    _keys(monkeypatch)
+    _checked([])
+    _corpus_stats("x", 0)
+    step = next_step(DEFAULT_BASE_CONFIG, {**_inline(), **_repair_off()})
+    assert step.human and "limits" in step.title
+
+    step = next_step(DEFAULT_BASE_CONFIG, {**_inline(confirmed=True), **_repair_off()})
+    assert step.command == "uv run docrag ingest" and "API" in step.who
+    assert "46 calls" in step.expected  # 40 tables + 6 figures from corpus_stats.csv
+
+
+def _through_enrichment(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], list[str]]:
+    ids = _corpus()
+    _keys(monkeypatch)
+    _checked([])
+    inline = {**_inline(confirmed=True), **_repair_off()}
+    cfg = load_config(DEFAULT_BASE_CONFIG, inline=inline)
+    naive = load_config(
+        DEFAULT_BASE_CONFIG, [Path("configs/ablations/naive_baseline.yaml")], inline
+    )
+    for d in ids:
+        _write(parsed_dir(cfg) / f"{d}.json")
+        _write(parsed_dir(naive) / f"{d}.json")
+    return inline, ids
+
+
+def test_human_review_steps_stop_the_checklist(monkeypatch: pytest.MonkeyPatch) -> None:
+    inline, ids = _through_enrichment(monkeypatch)
+    ev = get_settings().eval_dir
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert step.command == "uv run docrag eval-candidates"
+
+    _write(ev / "candidates.jsonl", "\n".join(["{}"] * 4) + "\n")
+    _write(
+        ev / "review_progress.json",
+        json.dumps({"c1": {"status": "accepted"}, "c2": {"status": "skipped"}}),
+    )
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert step.human and step.command == "uv run docrag eval-review"
+    assert "1/4 candidates decided" in step.why  # skipped is not a decision
+
+    _write(
+        ev / "review_progress.json",
+        json.dumps({f"c{i}": {"status": "accepted"} for i in range(4)}),
+    )
+    gold = [{"gold_doc_id": ids[0]}] * 3 + [{"gold_doc_id": ids[1]}]
+    _write(ev / "goldset.jsonl", "\n".join(json.dumps(g) for g in gold) + "\n")
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert step.human and step.command == "uv run docrag chart-label"
+
+    cfg = load_config(DEFAULT_BASE_CONFIG, inline=inline)
+    labels = {f"chart{i}": {} for i in range(cfg.planning.chart_label_sample)}
+    _write(ev / "chart_labels.json", json.dumps(labels))
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert step.human and f"vision.doc_ids: [{ids[0]}]" in step.command
+
+    step = next_step(DEFAULT_BASE_CONFIG, {**inline, "vision.doc_ids": [ids[0]]})
+    assert step.command == "uv run docrag index --all-arms" and step.who == "laptop (CPU)"
+
+
+def test_vision_subset_suggestion_covers_the_planned_share() -> None:
+    settings = get_settings()
+    gold = (
+        [{"gold_doc_id": "A"}] * 5
+        + [{"gold_doc_id": "B"}] * 3
+        + [{"gold_doc_id": "C"}] * 2
+        + [{"gold_doc_id": "D"}] * 10
+    )
+    _write(settings.eval_dir / "goldset.jsonl", "\n".join(json.dumps(g) for g in gold))
+    cfg = load_config(
+        DEFAULT_BASE_CONFIG,
+        inline={**_inline(), "planning.vision_subset_share": 0.6},
+    )
+    assert suggest_vision_docs(cfg) == ["D", "A"]  # 10/20 < 60%, then 15/20 >= 60%
+
+
+def test_next_cli_prints_json() -> None:
+    result = CliRunner().invoke(app, ["next", "--json"])
+    assert result.exit_code == 0, result.output
+    step = json.loads(result.output)
+    assert {"title", "command", "what", "who", "expected", "why", "human"} <= set(step)

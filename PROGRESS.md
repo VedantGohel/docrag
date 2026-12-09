@@ -267,6 +267,9 @@ Profile name: `cpu_api` (see `results/env.json`).
   missing value, the unchanged placeholder or a value without a contact email, with a message that says
   what to set. Note: the earlier default is still present in the files of older commits (first added in
   the Phase 0 commit); only rewriting file contents removes it from history.
+- **D32 (publication)** `results/runs.duckdb` is no longer tracked (ignored; the local file with the full layout-
+  parse ingest record is kept). It is committed deliberately once the real runs are final. CI badge and clone URL
+  point at `VedantGohel/docrag`.
 
 ## Phase log
 

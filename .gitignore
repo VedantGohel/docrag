@@ -11,6 +11,8 @@ data/page_images/*
 data/eval/review_progress.json
 data/eval/crops/
 models/
+# Results database: local until the real runs are final, then committed on purpose
+results/runs.duckdb
 results/runs.duckdb-wal
 results/*.duckdb.wal
 results/tmp/

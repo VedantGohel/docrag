@@ -46,7 +46,7 @@ A "quota day" is one daily-limit period of the model that limits the phase. When
 |---|---|---|---|
 | 0 | Setup: keys in `.env`, verify model ids, confirm limits in the consoles | `uv run docrag check-models` | at most 10 requests in total |
 | 1 | Real enrichment, then candidate questions | `uv run docrag ingest`, then `uv run docrag eval-candidates` | `gemini-3.5-flash-lite`: 308 requests of 1,000/day; `mistral-small-2603`: 4,682 requests |
-| then | Review 260 candidates into the goldset; build indexes; label 40 charts | `uv run docrag eval-review`, `uv run docrag index`, `uv run docrag chart-label` | no API calls (your time and CPU time) |
+| then | Review 260 candidates into the goldset; build indexes; label 40 charts | `uv run docrag eval-review`, `uv run docrag index --all-arms`, `uv run docrag chart-label` | no API calls (your time and CPU time) |
 | 2 | Ablation sweep (answers, query transforms, judge) (day 1 of 2) | `uv run python scripts/run_ablations.py` | `mistral-small-2603`: 3,826 requests; `gemini-3.5-flash-lite`: 1,000 requests of 1,000/day; `mistral-large-4-0`: 150 requests |
 | 3 | Ablation sweep (answers, query transforms, judge) (day 2 of 2) | same command again | `gemini-3.5-flash-lite`: 412 requests of 1,000/day |
 | last | Judge validation (50 labels) and report | `uv run docrag judge-validate`, `uv run docrag report` | no API calls |
@@ -74,8 +74,8 @@ Below roughly 250 requests/day the sweep is no longer practical on this model: p
 These decide the calendar more than the quotas do:
 
 * **Goldset review (you).** 260 candidates to accept, edit or reject in `docrag eval-review`; the sweep is planned for 150 verified questions.
-* **Text indexes (CPU).** One BGE-M3 index per distinct index signature (chunking, table representation, chart handling and embedder arms each need their own); embeddings are content-cached, so chunks shared between arms are embedded once. BGE-M3 speed on this CPU has not been measured.
-* **Vision index (CPU).** ColSmol-256M measured at about 30-60 s/page on this CPU (PROGRESS.md D12), so pipelines B and C run on a document subset (planned here as 25% of the goldset questions).
+* **Text indexes (CPU).** 13 distinct text indexes serve the 24 pipeline A/C runs (349,822 points). Embeddings are content-cached by (model, text), so chunks shared between arms are embedded once. Measured on this CPU (2026-12-09 13:50, 300 sampled chunks): bge-m3 55 tokens/s (0.25 chunks/s; 68,785 distinct chunks and 65,330 sentences to embed: 140.0 h); bge-small 882 tokens/s (4.57 chunks/s; 22,243 distinct chunks and 0 sentences to embed: 1.8 h); e5-base 275 tokens/s (1.41 chunks/s; 22,243 distinct chunks and 0 sentences to embed: 5.6 h). **Projected embedding CPU time: 147.4 h**, plus Qdrant writes (36.7 h at `D:\DocRag\data\processed`, 26 min on an SSD). Disk: 5.1 GB. Details: `results/tables/index_plan.md`.
+* **Vision index (CPU).** 1,630 pages (planning.vision_subset_share (25% of the corpus pages)) at about 45 s/page (ColSmol-256M, PROGRESS.md D12): 20.4 h; 2.2 GB.
 * **Chart labels and judge validation (you).** 40 charts and 50 judged answers, labeled by hand; no API calls.
 
 ## Assumptions

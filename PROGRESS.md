@@ -296,6 +296,29 @@ Profile name: `cpu_api` (see `results/env.json`).
   `ingest.repair_mojibake: false` in `configs/base.yaml` and `configs/base_paid.yaml` (now explicit in both),
   run `docrag ingest --stub` again (stub enrichment only, minutes), regenerate `corpus-stats`, `quota-plan`
   and `index-plan`, and commit the updated manifest page counts. `docrag next` checks all of this.
+- **D35 (index workload, measured 2026-12-09)** Embedding speed on this CPU (i5-1035G1, 4 cores / 8 threads,
+  fp32, batch 8, no index written), timed on 300 random chunks of the stub-parsed corpus (`docrag index-plan
+  --measure --set ingest.layout_version=v2`; 8 warm-up texts excluded): **BGE-M3 55.2 tokens/s on chunks**
+  (292 chunks, mean 221 tokens, 0.25 chunks/s, 1,170 s) and 78.3 tokens/s on sentences (mean 33 tokens);
+  bge-small 882 tokens/s (4.6 chunks/s); e5-base 275 tokens/s (1.4 chunks/s). The machine was not idle
+  (Windows Update servicing, VS Code), so an idle laptop should be somewhat faster. The 25 runs need 13
+  distinct text indexes (12 runs share the base index) with 349,822 points. Embeddings are content-cached by
+  (model, text), so each distinct text is embedded once across all arms: BGE-M3 has 68,785 distinct chunks
+  (26.0M tokens) behind 289,772 BGE-M3 index points (4.2x fewer) plus 65,330 distinct sentences (2.6M tokens)
+  for semantic chunking; bge-small and e5-base 22,243 chunks each. **Projected embedding CPU time: 147.4 h**
+  (BGE-M3 140.0 h, e5-base 5.6 h, bge-small 1.8 h), plus 20.4 h for the vision index (1,630 pages at
+  45 s/page, D12) and Qdrant writes: 36.7 h with the indexes on D: (377 ms/point) vs 26 min on C: (4.5
+  ms/point). Disk: 5.1 GB text + 2.2 GB vision. Sweep texts are longer on average than the sample (parent,
+  fixed, HTML tables), so the projection is more likely low than high. About a week of continuous CPU, all
+  resumable (every embedding is cached as it is computed). Options that leave the study unchanged, your call:
+  run it as is with `DOCRAG_INDEX_DIR` on C:, or compute the embeddings on a free GPU notebook and bring the
+  content cache back (not built). Found on the way: the bge-small and e5-base arms inherited
+  `embedder.max_length: 1024` and crashed on any text over 512 tokens ("size of tensor a (1024) must match
+  ... (512)", reproduced here); the embedder now caps at the model's own maximum (BGE-M3's 8192 leaves 1024
+  unchanged). The measuring run timed all three embedders and then failed while deleting its throwaway
+  cache (a Windows file lock; fixed, and timings are now saved per embedder); its numbers were copied from
+  `results/logs/index-plan_20261209-125816.log` into `index_plan.json` (field `source`) and the plan was
+  recomputed from them without re-measuring. Details: `results/tables/index_plan.md`, `quota_plan.md`.
 - **D36 (`docrag next`)** One read-only command prints the single next step from the current state to the final
   report: command, what it does, who does it (you / laptop / API) and the expected time, with the reason it is
   next. It reads the manifest, re-render markers, layout and parse directories, `corpus_stats.md`, the saved

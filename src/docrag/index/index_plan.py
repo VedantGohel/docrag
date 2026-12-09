@@ -258,7 +258,10 @@ def _cpu_busy(seconds: float = 3.0) -> float | None:
 
 
 def measure_embedders(
-    base: Path, n: int = 300, inline: dict[str, Any] | None = None
+    base: Path,
+    n: int = 300,
+    inline: dict[str, Any] | None = None,
+    on_result: Any = None,
 ) -> dict[str, Any]:
     """Time every configured embedder on ``n`` real chunks (and the base embedder on ``n``
     sentences) on this machine. Uses a throwaway content cache; loads (downloads once) models."""
@@ -274,12 +277,15 @@ def measure_embedders(
         # other programs' CPU use just before timing; a busy machine understates the speed
         "background_cpu_percent": _cpu_busy(),
     }
-    with tempfile.TemporaryDirectory(prefix="docrag-measure-") as tmp:
+    log.info("embedder timing: %s", out)
+    # ignore_cleanup_errors: on Windows a just-closed SQLite file can still be locked briefly
+    with tempfile.TemporaryDirectory(prefix="docrag-measure-", ignore_cleanup_errors=True) as tmp:
         for name, mcfg in cfg.models.embedders.items():
             sel = EmbedderSelection(
                 name=name, batch_size=cfg.embedder.batch_size, max_length=cfg.embedder.max_length
             )
-            emb = STEmbedder(mcfg, sel, device="cpu", cache=ContentCache(Path(tmp) / name))
+            cache = ContentCache(Path(tmp) / name)
+            emb = STEmbedder(mcfg, sel, device="cpu", cache=cache)
             t0 = time.perf_counter()
             model = emb._load()
             res: dict[str, Any] = {
@@ -313,6 +319,10 @@ def measure_embedders(
                 }
                 log.info("measured %s on %s: %s", name, kind, res[kind])
             out[name] = res
+            log.info("measured %s: %s", name, res)
+            if on_result is not None:
+                on_result(out)  # saved per embedder, so a later failure loses nothing
+            cache.close()
             del emb, model
     return out
 
@@ -355,7 +365,7 @@ def probe_disk(n_points: int = 40) -> dict[str, Any]:
         shutil.rmtree(path, ignore_errors=True)
         return size, ms
 
-    with tempfile.TemporaryDirectory(prefix="docrag-probe-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="docrag-probe-", ignore_cleanup_errors=True) as tmp:
         for dim in sorted({m.dim for m in load_config().models.embedders.values()}):
             size, ms = text_probe(Path(tmp), dim)
             out[f"bytes_per_point_dim{dim}"] = round(size)
@@ -547,8 +557,15 @@ def render_markdown(d: dict[str, Any]) -> str:
         "",
         f"* Embedders timed on {d['speed'].get('sample', '?')} random chunks of the corpus on "
         f"{d['speed'].get('cpu_threads', '?')} CPU threads ({d['speed'].get('measured_at', 'never')}; "
-        f"other programs used {d['speed'].get('background_cpu_percent', '?')}% of the CPU just "
-        "before, so on an idle machine expect it somewhat faster).",
+        + (
+            f"other programs used {bg}% of the CPU just before"
+            if (bg := d["speed"].get("background_cpu_percent")) is not None
+            else "background CPU load not recorded"
+        )
+        + "; on an idle machine expect it somewhat faster). Texts in the sweep are longer on "
+        "average than the sample (parent, fixed and HTML-table chunks), and attention cost grows "
+        "with length, so the projection is more likely low than high."
+        + (f" Source: {d['speed']['source']}" if d["speed"].get("source") else ""),
         f"* Embedded Qdrant: {disk.get('write_ms_per_point_index_root', '?')} ms per point at "
         f"`{disk.get('index_root', '?')}`, {disk.get('write_ms_per_point_temp', '?')} ms per point "
         "in the system temp folder; "
@@ -576,6 +593,17 @@ def write_index_plan(d: dict[str, Any], out_dir: Path | None = None) -> list[Pat
     jpath.write_text(json.dumps(d, indent=1), encoding="utf-8")
     mpath.write_text(render_markdown(d), encoding="utf-8", newline="\n")
     return [jpath, mpath]
+
+
+def save_speed(speed: dict[str, Any], path: Path | None = None) -> Path:
+    """Store embedder timings in ``index_plan.json`` right away (kept by later runs without
+    ``--measure``), before the rest of the plan is computed."""
+    path = path or (get_settings().results_dir / "tables" / "index_plan.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    d = load_index_plan(path) or {}
+    d["speed"] = speed
+    path.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    return path
 
 
 def load_index_plan(path: Path | None = None) -> dict[str, Any] | None:

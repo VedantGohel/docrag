@@ -164,7 +164,7 @@ of its resolved config (`docrag config show --arm chunking_fixed`).
 Runtime settings (keys, spend ceiling, paths) come from `.env`; every key is listed in
 `.env.example`. `MISTRAL_API_KEY` and `GEMINI_API_KEY` are required for the default config;
 `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` only for `configs/base_paid.yaml`. The spend ceiling
-(`DOCRAG_SPEND_CEILING_USD`, default 25) is enforced across processes: the run aborts the
+(`DOCRAG_SPEND_CEILING_USD`; `.env.example` sets 1, the default without it is 25) is enforced across processes: the run aborts the
 moment it is crossed, and `docrag ablate` projects the sweep's cost before starting. Gemini
 is priced at 0 and Mistral at its list prices, so the ceiling meters the Mistral calls; set it
 to what you are willing to spend (0 blocks paid calls: `ablate` refuses up front, other stages
@@ -172,8 +172,15 @@ stop after the first priced call). Tokens per query are reported next to cost pe
 (`results/tables/systems.md`).
 
 `DOCRAG_INDEX_DIR` moves the indexes and the embedded Qdrant store. On this machine `data/`
-is on a hard disk where embedded Qdrant writes ~1.5 points/s; pointing `DOCRAG_INDEX_DIR` at
-an SSD folder makes index builds ~100x faster (PROGRESS.md D26).
+is on a hard disk where embedded Qdrant needs 377 ms per point against 4.5 ms on the C: SSD;
+for the sweep's 13 text indexes (349,822 points) that is ~37 h of writes against ~26 min.
+Point it at an SSD folder with ~8 GB free (`.env.example`; PROGRESS.md D26, D35).
+
+Indexing is CPU-bound on a laptop: BGE-M3 embeds ~55 tokens/s on this 4-core CPU, so the
+13 text indexes need ~147 h of embedding even though every chunk shared between arms is
+embedded once (the content cache cuts the BGE-M3 work ~4x), plus ~20 h for the vision index.
+`docrag index-plan` projects this from the parsed corpus; `results/tables/index_plan.md` has
+the breakdown.
 
 ## Commands
 

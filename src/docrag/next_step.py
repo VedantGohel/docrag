@@ -417,15 +417,23 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
     if missing_idx or missing_vis:
         from docrag.index.index_plan import load_index_plan
 
-        plan = load_index_plan()
-        proj = (plan or {}).get("projection", {})
-        secs = sum(
-            v or 0
-            for v in (
-                proj.get("embedding_seconds"),
-                proj.get("qdrant_write_seconds_index_root"),
-                proj.get("vision_seconds"),
-            )
+        plan = load_index_plan() or {}
+        proj = plan.get("projection", {})
+        cpu = (proj.get("embedding_seconds") or 0) + (proj.get("vision_seconds") or 0)
+        probed_at = (plan.get("disk") or {}).get("index_root")
+        on_hdd, on_ssd = (
+            proj.get("qdrant_write_seconds_index_root"),
+            proj.get("qdrant_write_seconds_temp"),
+        )
+        writes = (
+            f" + Qdrant writes ({_dur(on_hdd)} at {probed_at}, {_dur(on_ssd)} on an SSD)"
+            if on_hdd and on_ssd
+            else ""
+        )
+        expected = (
+            f"{_dur(cpu)} of CPU{writes}; results/tables/index_plan.md"
+            if cpu
+            else "run uv run docrag index-plan --measure first"
         )
         return Step(
             "Build every index the sweep needs",
@@ -434,7 +442,7 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
             "embeddings shared between arms are computed once). Set DOCRAG_INDEX_DIR to an SSD "
             "folder first (see .env.example).",
             LAPTOP,
-            _dur(secs) + " (results/tables/index_plan.md)" if secs else "see docrag index-plan",
+            expected,
             f"{len(missing_idx)} text index(es) missing"
             + ("; vision index missing" if missing_vis else "")
             + ".",

@@ -1,0 +1,283 @@
+{
+ "parse_signature": "36a08bb3ae0397ec",
+ "indexes": [
+  {
+   "arms": [
+    "base",
+    "generator_alt",
+    "pipeline_C",
+    "qt_hyde",
+    "qt_multi_query",
+    "qt_rewrite",
+    "reranker_off",
+    "retrieval_dense",
+    "retrieval_sparse",
+    "top_k_12",
+    "top_k_3",
+    "top_k_8"
+   ],
+   "signature": "b1e99a0d040743a4",
+   "embedder": "bge-m3",
+   "dim": 1024,
+   "points": 30025,
+   "jsonl_bytes": 114451068,
+   "bm25_bytes": 24760102
+  },
+  {
+   "arms": [
+    "chart_caption"
+   ],
+   "signature": "e9382d3c7ad00810",
+   "embedder": "bge-m3",
+   "dim": 1024,
+   "points": 30025,
+   "jsonl_bytes": 114447451,
+   "bm25_bytes": 24760102
+  },
+  {
+   "arms": [
+    "chart_none"
+   ],
+   "signature": "b879e6458495be88",
+   "embedder": "bge-m3",
+   "dim": 1024,
+   "points": 29513,
+   "jsonl_bytes": 114235328,
+   "bm25_bytes": 24337881
+  },
+  {
+   "arms": [
+    "chart_vlm_table_summary"
+   ],
+   "signature": "c49ad78c3ebf9d40",
+   "embedder": "bge-m3",
+   "dim": 1024,
+   "points": 30025,
+   "jsonl_bytes": 114453834,
+   "bm25_bytes": 24760102
+  },
+  {
+   "arms": [
+    "chunking_fixed"
+   ],
+   "signature": "2bad10a6823a091f",
+   "embedder": "bge-m3",
+   "dim": 1024,
+   "points": 18416,
+   "jsonl_bytes": 112158664,
+   "bm25_bytes": 15186746
+  },
+  {
+   "arms": [
+    "chunking_parent"
+   ],
+   "signature": "e489617ffe62612b",
+   "embedder": "bge-m3",
+   "dim": 1024,
+   "points": 30039,
+   "jsonl_bytes": 142110755,
+   "bm25_bytes": 24771647
+  },
+  {
+   "arms": [
+    "chunking_semantic"
+   ],
+   "signature": "057dde9c908e5d8b",
+   "embedder": "bge-m3",
+   "dim": 1024,
+   "points": 33929,
+   "jsonl_bytes": 115243681,
+   "bm25_bytes": 27979534
+  },
+  {
+   "arms": [
+    "naive_baseline"
+   ],
+   "signature": "148cfac9c3500061",
+   "embedder": "bge-m3",
+   "dim": 1024,
+   "points": 11960,
+   "jsonl_bytes": 56363653,
+   "bm25_bytes": 9862808
+  },
+  {
+   "arms": [
+    "table_repr_html"
+   ],
+   "signature": "f92d8b2ab94ec924",
+   "embedder": "bge-m3",
+   "dim": 1024,
+   "points": 25280,
+   "jsonl_bytes": 99725471,
+   "bm25_bytes": 20847140
+  },
+  {
+   "arms": [
+    "table_repr_linearized"
+   ],
+   "signature": "5b332a2721f2de6e",
+   "embedder": "bge-m3",
+   "dim": 1024,
+   "points": 25280,
+   "jsonl_bytes": 100627481,
+   "bm25_bytes": 20847140
+  },
+  {
+   "arms": [
+    "table_repr_markdown"
+   ],
+   "signature": "da48e76a7aded60b",
+   "embedder": "bge-m3",
+   "dim": 1024,
+   "points": 25280,
+   "jsonl_bytes": 98544105,
+   "bm25_bytes": 20847140
+  },
+  {
+   "arms": [
+    "embedder_bge_small"
+   ],
+   "signature": "f205b63dcd30d690",
+   "embedder": "bge-small",
+   "dim": 384,
+   "points": 30025,
+   "jsonl_bytes": 114451068,
+   "bm25_bytes": 24760102
+  },
+  {
+   "arms": [
+    "embedder_e5_base"
+   ],
+   "signature": "de3238d036d0133f",
+   "embedder": "e5-base",
+   "dim": 768,
+   "points": 30025,
+   "jsonl_bytes": 114451068,
+   "bm25_bytes": 24760102
+  }
+ ],
+ "embedders": {
+  "bge-m3": {
+   "name": "bge-m3",
+   "hf_id": "BAAI/bge-m3",
+   "dim": 1024,
+   "distinct_chunks": 68785,
+   "chunk_tokens": 25990373,
+   "distinct_sentences": 65330,
+   "sentence_tokens": 2585434,
+   "exact_tokenizer": true
+  },
+  "bge-small": {
+   "name": "bge-small",
+   "hf_id": "BAAI/bge-small-en-v1.5",
+   "dim": 384,
+   "distinct_chunks": 22243,
+   "chunk_tokens": 5556982,
+   "distinct_sentences": 0,
+   "sentence_tokens": 0,
+   "exact_tokenizer": true
+  },
+  "e5-base": {
+   "name": "e5-base",
+   "hf_id": "intfloat/e5-base-v2",
+   "dim": 768,
+   "distinct_chunks": 22243,
+   "chunk_tokens": 5596322,
+   "distinct_sentences": 0,
+   "sentence_tokens": 0,
+   "exact_tokenizer": true
+  }
+ },
+ "vision": {
+  "signature": "6100677bb2eb4849",
+  "doc_ids": null,
+  "corpus_pages": 6521,
+  "planned_pages": 1630,
+  "subset_basis": "planning.vision_subset_share (25% of the corpus pages)"
+ },
+ "speed": {
+  "measured_at": "2026-12-09 13:50",
+  "cpu_threads": 8,
+  "sample": 300,
+  "background_cpu_percent": null,
+  "source": "results/logs/index-plan_20261209-125816.log: that run timed all three embedders, then failed while deleting its temporary cache (fixed); the numbers are copied from its log. The machine was not idle (Windows Update servicing and VS Code; ~30% CPU before timing).",
+  "bge-m3": {
+   "hf_id": "BAAI/bge-m3",
+   "max_seq_length": 1024,
+   "chunks": {
+    "texts": 292,
+    "seconds": 1169.5,
+    "tokens": 64551,
+    "mean_tokens": 221.1,
+    "tokens_per_s": 55.2,
+    "texts_per_s": 0.25
+   },
+   "sentences": {
+    "texts": 292,
+    "seconds": 123.7,
+    "tokens": 9679,
+    "mean_tokens": 33.1,
+    "tokens_per_s": 78.3,
+    "texts_per_s": 2.36
+   }
+  },
+  "bge-small": {
+   "hf_id": "BAAI/bge-small-en-v1.5",
+   "max_seq_length": 512,
+   "chunks": {
+    "texts": 292,
+    "seconds": 63.9,
+    "tokens": 56360,
+    "mean_tokens": 193.0,
+    "tokens_per_s": 881.7,
+    "texts_per_s": 4.57
+   }
+  },
+  "e5-base": {
+   "hf_id": "intfloat/e5-base-v2",
+   "max_seq_length": 512,
+   "chunks": {
+    "texts": 292,
+    "seconds": 206.6,
+    "tokens": 56893,
+    "mean_tokens": 194.8,
+    "tokens_per_s": 275.4,
+    "texts_per_s": 1.41
+   }
+  }
+ },
+ "disk": {
+  "bytes_per_point_dim384": 4417,
+  "write_ms_per_point_temp": 4.5,
+  "bytes_per_point_dim768": 8513,
+  "bytes_per_point_dim1024": 10561,
+  "bytes_per_vision_page": 1323197,
+  "cache_write_ms_per_entry_temp": 0.29,
+  "index_root": "D:\\DocRag\\data\\processed",
+  "write_ms_per_point_index_root": 377.2,
+  "cache_dir": "D:\\DocRag\\data\\cache",
+  "cache_write_ms_per_entry_cache_dir": 2.78
+ },
+ "projection": {
+  "embedders": {
+   "bge-m3": {
+    "seconds": 503860
+   },
+   "bge-small": {
+    "seconds": 6303
+   },
+   "e5-base": {
+    "seconds": 20321
+   }
+  },
+  "embedding_seconds": 530483,
+  "points": 349822,
+  "qdrant_write_seconds_index_root": 131953,
+  "qdrant_write_seconds_temp": 1574,
+  "text_disk_bytes": 5148249515,
+  "vision_pages": 1630,
+  "vision_seconds": 73350,
+  "vision_disk_bytes": 2156811110,
+  "cache_write_seconds": 497
+ }
+}

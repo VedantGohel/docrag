@@ -294,6 +294,7 @@ def index_plan_cmd(
         measure_embedders,
         plan_to_dict,
         probe_disk,
+        save_speed,
         write_index_plan,
     )
 
@@ -301,7 +302,10 @@ def index_plan_cmd(
     cfg = load_config(base, inline=inline)
     plan = count_workload(base, inline)
     previous = load_index_plan() or {}
-    plan.speed = measure_embedders(base, inline=inline) if measure else previous.get("speed", {})
+    if measure:
+        plan.speed = measure_embedders(base, inline=inline, on_result=save_speed)
+    else:
+        plan.speed = previous.get("speed", {})
     plan.disk = probe_disk()
     d = plan_to_dict(plan, cfg.planning.colsmol_seconds_per_page)
     for path in write_index_plan(d):
@@ -489,11 +493,13 @@ def check_models_cmd(
 
 
 @app.command("corpus-stats")
-def corpus_stats(base: BaseOpt = DEFAULT_BASE_CONFIG, limit: LimitOpt = None) -> None:
+def corpus_stats(
+    base: BaseOpt = DEFAULT_BASE_CONFIG, limit: LimitOpt = None, set_: SetOpt = None
+) -> None:
     """Real corpus statistics from the cached layout parse -> results/tables/corpus_stats.{csv,md}."""
     from docrag.ingest.corpus_stats import collect_corpus_stats, write_corpus_stats
 
-    stats = collect_corpus_stats(_resolve(None, base, None, limit))
+    stats = collect_corpus_stats(_resolve(None, base, set_, limit))
     t = Table(title=f"Corpus statistics (layout {stats.layout_signature})")
     t.add_column("measure")
     t.add_column("value", justify="right")
@@ -528,7 +534,7 @@ def corpus_stats(base: BaseOpt = DEFAULT_BASE_CONFIG, limit: LimitOpt = None) ->
 
 
 @app.command("quota-plan")
-def quota_plan(base: BaseOpt = DEFAULT_BASE_CONFIG) -> None:
+def quota_plan(base: BaseOpt = DEFAULT_BASE_CONFIG, set_: SetOpt = None) -> None:
     """Project API calls, tokens and quota days per stage -> results/tables/quota_plan.md."""
     from docrag.eval.quota_plan import (
         PHASE_ENRICH,
@@ -539,7 +545,7 @@ def quota_plan(base: BaseOpt = DEFAULT_BASE_CONFIG) -> None:
     )
     from docrag.ingest.corpus_stats import collect_corpus_stats
 
-    cfg = load_config(base)
+    cfg = _resolve(None, base, set_)
     plan = build_plan(cfg, collect_corpus_stats(cfg), base)
     t = Table(title="Quota plan")
     for col in ("stage", "model", "calls", "tokens"):

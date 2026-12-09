@@ -115,3 +115,14 @@ def test_projection_and_reports(
     assert "13 distinct text indexes" in lines and "bge-m3 100 tokens/s" in lines
     assert "Projected embedding CPU time" in lines
     assert "index-plan --measure" in " ".join(_index_lines(None, 0.25))
+
+
+def test_measured_speed_is_saved_before_the_rest_of_the_plan(tmp_path: Path) -> None:
+    from docrag.index.index_plan import load_index_plan, save_speed
+
+    path = tmp_path / "index_plan.json"
+    path.write_text('{"projection": {"points": 1}}', encoding="utf-8")
+    save_speed({"bge-m3": {"chunks": {"tokens_per_s": 55.2}}}, path)
+    d = load_index_plan(path)
+    assert d is not None and d["projection"] == {"points": 1}  # the rest is kept
+    assert d["speed"]["bge-m3"]["chunks"]["tokens_per_s"] == 55.2

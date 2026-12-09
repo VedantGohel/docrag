@@ -270,6 +270,15 @@ Profile name: `cpu_api` (see `results/env.json`).
 - **D32 (publication)** `results/runs.duckdb` is no longer tracked (ignored; the local file with the full layout-
   parse ingest record is kept). It is committed deliberately once the real runs are final. CI badge and clone URL
   point at `VedantGohel/docrag`.
+- **D33 (Mistral free mode)** Mistral stays the answerer; you test a free-mode key with `check-models`. For every
+  model on a billable provider (config: `limits.billing_stop_status_codes` set, i.e. Mistral) it reports one of
+  "usable on free mode" (a probe was served: set that model's prices to 0.0, exact roles named), "billing
+  required (402/403)" (refused with 402/403, or a 429 that does not clear, as Mistral documents for Free mode's
+  limit of 0: enable billing and keep the list prices, or replace the provider) or "model id not found" (with
+  similar listed ids). Checks never retry (`max_retries` 0), so the 10-call cap counts real requests; after a
+  refusal the image probe is skipped. The verdicts are saved to `data/cache/check_models.json` for `docrag next`.
+  `docrag clear-stops` forgets recorded quota stops: a free-mode 429 records a monthly stop that would otherwise
+  keep blocking calls after billing is enabled. `.env.example` sets `DOCRAG_SPEND_CEILING_USD=1`.
 
 ## Phase log
 

@@ -102,6 +102,14 @@ class ProviderRateLimited(LLMError):
         self.retry_after = retry_after
 
 
+class ProviderHTTPError(LLMError):
+    """A non-retryable HTTP error from the provider (4xx other than 429 and billing stops)."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
 class ProviderUnavailable(LLMError):
     """Transient provider failure (5xx, timeout, connection error)."""
 
@@ -524,7 +532,9 @@ class LLMClient:
                 raise ProviderUnavailable(
                     f"{self.cfg.model} HTTP {e.status_code}: {e.message}"
                 ) from e
-            raise LLMError(f"{self.cfg.model} HTTP {e.status_code}: {e.message}") from e
+            raise ProviderHTTPError(
+                f"{self.cfg.model} HTTP {e.status_code}: {e.message}", e.status_code
+            ) from e
         except openai.APIConnectionError as e:
             raise ProviderUnavailable(f"{self.cfg.model} connection error: {e}") from e
         choice = resp.choices[0]

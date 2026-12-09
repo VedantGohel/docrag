@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -357,7 +358,7 @@ def check_models_cmd(
     max_calls: Annotated[int, typer.Option(help="Hard cap on real API calls")] = 10,
 ) -> None:
     """Check configured model ids against the providers' model lists and probe text + image calls."""
-    from docrag.generate.model_check import check_models
+    from docrag.generate.model_check import check_models, save_check_result
 
     cfg = load_config(base)
     result = check_models(cfg, probe=probe, max_calls=max_calls)
@@ -384,7 +385,15 @@ def check_models_cmd(
         ids = [e["id"] + (" [vision]" if e["vision"] else "") for e in entries]
         console.print(f"{endpoint}: {len(ids)} models listed")
         console.print("  " + ", ".join(ids), soft_wrap=True, markup=False, highlight=False)
+    for m in result.models:
+        if m.verdict:
+            console.print(
+                f"{m.cfg.model} ({', '.join(sorted(m.roles))}): {m.verdict}", markup=False
+            )
+            console.print(f"  -> {m.action}", markup=False, soft_wrap=True)
     console.print(f"real API calls made: {result.calls_made} (cap {max_calls})")
+    saved = save_check_result(result, get_settings().cache_dir / "check_models.json")
+    console.print(f"saved {saved}")
     if not result.ok:
         raise typer.Exit(code=1)
 
@@ -466,6 +475,30 @@ def status(
         console.print_json(json.dumps(data, default=str))
     else:
         render_status(data, console)
+
+
+@app.command("clear-stops")
+def clear_stops(
+    model: Annotated[
+        str | None, typer.Option(help="Only this model's stops (family/model, e.g. mistral/x)")
+    ] = None,
+) -> None:
+    """Forget recorded quota stops, e.g. after enabling billing or raising a provider limit."""
+    from docrag.utils.usage import UsageStore, default_store_path, format_local
+
+    path = default_store_path()
+    if not path.exists():
+        console.print("no usage ledger yet: nothing to clear")
+        return
+    store = UsageStore(path)
+    try:
+        for m, period, until in store.stops():
+            if model is None or m == model:
+                when = format_local(datetime.fromtimestamp(until).astimezone())
+                console.print(f"clearing {period} stop for {m} (was until {when})", markup=False)
+        console.print(f"removed {store.clear_stops(model)} stop(s)")
+    finally:
+        store.close()
 
 
 @app.command()

@@ -16,7 +16,11 @@ are reported and skipped; key values are never printed.
 from __future__ import annotations
 
 import io
+import json
+import re
+import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
@@ -48,6 +52,10 @@ class ModelReport:
     text_ok: bool | None = None
     image_ok: bool | None = None
     notes: list[str] = field(default_factory=list)
+    served: bool = False  # at least one probe got a reply from the provider
+    refusals: list[int] = field(default_factory=list)  # HTTP statuses of refused probes
+    verdict: str | None = None  # billable providers only, see assign_verdicts()
+    action: str | None = None
 
     @property
     def failed(self) -> bool:
@@ -63,6 +71,108 @@ class CheckResult:
     @property
     def ok(self) -> bool:
         return not any(m.failed for m in self.models)
+
+
+VERDICT_USABLE = "usable on free mode"
+VERDICT_BILLING = "billing required (402/403)"
+VERDICT_NOT_FOUND = "model id not found"
+VERDICT_UNDETERMINED = "undetermined"
+REFUSED_FOR_BILLING = {402, 403}
+
+
+def _status_of(e: Exception) -> int | None:
+    """HTTP status behind a failed probe (429 for a quota stop the limiter recognised)."""
+    from docrag.utils.usage import BillingStop, QuotaExhausted, RateLimitStop
+
+    if isinstance(e, BillingStop):
+        return e.status_code
+    if isinstance(e, QuotaExhausted | RateLimitStop):
+        return 429
+    code = getattr(e, "status_code", None)
+    return code if isinstance(code, int) else None
+
+
+def _similar_ids(model_id: str, available: list[str], limit: int = 6) -> list[str]:
+    stem = re.match(r"[a-z]+(?:-[a-z]+)?", model_id.lower())
+    prefix = stem.group(0) if stem else model_id
+    hits = [m for m in available if m.lower().startswith(prefix)]
+    return sorted(hits)[:limit]
+
+
+def assign_verdicts(result: CheckResult) -> None:
+    """For models on a billable provider (``limits.billing_stop_status_codes`` set), say whether
+    the key can use them without billing, and exactly what to change in configs/base.yaml."""
+    for rep in result.models:
+        lim = rep.cfg.limits
+        if not lim.billing_stop_status_codes or not rep.key_set:
+            continue
+        roles = ", ".join(sorted(rep.roles))
+        codes = sorted({c for c in rep.refusals if c is not None})
+        billing = [
+            c
+            for c in codes
+            if c in REFUSED_FOR_BILLING | set(lim.billing_stop_status_codes) | {429}
+        ]
+        if rep.listed is False:
+            ids = [e["id"] for entries in result.available.values() for e in entries]
+            similar = _similar_ids(rep.cfg.model, ids)
+            rep.verdict = VERDICT_NOT_FOUND
+            rep.action = (
+                f"In configs/base.yaml, change `model: {rep.cfg.model}` for {roles} to an id "
+                "the provider lists"
+                + (f" (similar: {', '.join(similar)})" if similar else "")
+                + ", then run `uv run docrag check-models` again."
+            )
+        elif billing:
+            rep.verdict = VERDICT_BILLING
+            rep.action = (
+                f"The provider refused {rep.cfg.model} on this key (HTTP "
+                f"{'/'.join(map(str, billing))}): the plan does not include it. Either enable "
+                "billing in the provider console and keep the list prices in configs/base.yaml "
+                f"for {roles} (set DOCRAG_SPEND_CEILING_USD to the most you will spend; "
+                "results/tables/quota_plan.md has the upper bound), or replace these roles with "
+                "a provider whose free tier includes API access (the answerer's family must stay "
+                "different from the question generator's and the judge's). If you enable billing, "
+                "run `uv run docrag clear-stops` first in case this check recorded a quota stop."
+            )
+        elif rep.served:
+            rep.verdict = VERDICT_USABLE
+            prices = (rep.cfg.input_price_per_m, rep.cfg.output_price_per_m)
+            rep.action = (
+                f"In configs/base.yaml set `input_price_per_m: 0.0` and `output_price_per_m: 0.0` "
+                f"for {roles} (now {prices[0]} / {prices[1]}, the list prices), then run "
+                "`uv run docrag quota-plan`."
+                if any(prices)
+                else "Nothing to change: the prices are already 0."
+            )
+            if rep.text_ok is False:
+                rep.action += " The probe reply itself was unusable: see the notes."
+        else:
+            rep.verdict = VERDICT_UNDETERMINED
+            rep.action = "No probe got through; see the notes, fix the cause and run it again."
+
+
+def save_check_result(result: CheckResult, path: Path) -> Path:
+    """What ``docrag next`` reads: per model, the outcome of the last check (no key values)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [
+        {
+            "model": m.cfg.model,
+            "roles": sorted(m.roles),
+            "key_set": m.key_set,
+            "listed": m.listed,
+            "text_ok": m.text_ok,
+            "image_ok": m.image_ok,
+            "verdict": m.verdict,
+            "action": m.action,
+        }
+        for m in result.models
+    ]
+    path.write_text(
+        json.dumps({"checked_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "models": rows}, indent=2),
+        encoding="utf-8",
+    )
+    return path
 
 
 def _endpoint(cfg: LLMModelConfig) -> tuple[str, str]:
@@ -186,7 +296,15 @@ def check_models(
     from docrag.ingest.figures import FigureExtraction
 
     settings = get_settings()
-    make = client_factory or (lambda m: LLMClient(m, prompt_version=cfg.ingest.prompt_version))
+    factory = client_factory or (lambda m: LLMClient(m, prompt_version=cfg.ingest.prompt_version))
+
+    def make(m: LLMModelConfig) -> LLMClient:
+        # A check reports, it does not wait: no 429 retries, so the call cap is the number of
+        # real requests.
+        return factory(
+            m.model_copy(update={"limits": m.limits.model_copy(update={"max_retries": 0})})
+        )
+
     reports = distinct_models(cfg)
     result = CheckResult(models=reports, available={})
     listed_by_endpoint: dict[tuple[str, str], dict[str, dict[str, Any]] | None] = {}
@@ -217,6 +335,9 @@ def check_models(
                     result.available[f"{env} @ {base_url}"] = sorted(entries, key=lambda e: e["id"])
                 except Exception as e:
                     listed_by_endpoint[ep] = None
+                    status = _status_of(e)
+                    if status is not None:
+                        rep.refusals.append(status)
                     rep.notes.append(_redact(f"model list failed: {type(e).__name__}: {e}"))
         listed = listed_by_endpoint[ep]
         if listed is not None:
@@ -246,6 +367,7 @@ def check_models(
                         namespace="check",
                         use_cache=False,
                     )
+                    rep.served = True
                     cut_off = r.stop_reason == "length"
                     rep.text_ok = r.parsed is not None and not cut_off
                     rep.notes.append(
@@ -254,8 +376,12 @@ def check_models(
                     )
                 except Exception as e:
                     rep.text_ok = False
+                    status = _status_of(e)
+                    if status is not None:
+                        rep.refusals.append(status)
                     rep.notes.append(_redact(f"text probe failed: {type(e).__name__}: {e}"))
-            if rep.cfg.supports_images and budget_left():
+            refused = any(c in REFUSED_FOR_BILLING or c == 429 for c in rep.refusals)
+            if rep.cfg.supports_images and budget_left() and not refused:
                 result.calls_made += 1
                 try:
                     r = client.complete(
@@ -272,6 +398,7 @@ def check_models(
                         namespace="check",
                         use_cache=False,
                     )
+                    rep.served = True
                     flat = " ".join(c for row in r.parsed.data_table for c in row)
                     read = [str(v) for _, v in PROBE_BARS if str(v) in flat]
                     rep.image_ok = len(read) == len(PROBE_BARS)
@@ -281,5 +408,9 @@ def check_models(
                     )
                 except Exception as e:
                     rep.image_ok = False
+                    status = _status_of(e)
+                    if status is not None:
+                        rep.refusals.append(status)
                     rep.notes.append(_redact(f"image probe failed: {type(e).__name__}: {e}"))
+    assign_verdicts(result)
     return result

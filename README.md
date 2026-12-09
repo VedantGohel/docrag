@@ -145,7 +145,8 @@ an SSD folder makes index builds ~100x faster (PROGRESS.md D26).
 |---|---|
 | `docrag env` | detect hardware/software profile → `results/env.json` |
 | `docrag status [--json]` | read-only overview: manifest, layout parse (s/page, ETA), enrichment (real vs stub), indexes, eval set, runs, today's API usage and remaining quota per model, which API keys are set |
-| `docrag check-models` | verify the configured model ids against each provider's model list and probe one text + one image call per model (at most 10 API calls) |
+| `docrag check-models` | verify the configured model ids against each provider's model list and probe one text + one image call per model (at most 10 API calls, no retries); for Mistral it says "usable on free mode", "billing required (402/403)" or "model id not found" and what to change |
+| `docrag clear-stops [--model M]` | forget recorded quota stops, e.g. after enabling billing |
 | `docrag acquire [--limit N]` | download 10-K filings, convert to PDF, write manifest |
 | `docrag ingest [--arm A] [--limit N] [--stub]` | render, layout-parse, enrich (figures via VLM, table summaries); `--stub` = key-free layout pass |
 | `docrag index [--arm A]` | chunk, embed, store (text and/or vision index) |

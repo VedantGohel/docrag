@@ -212,6 +212,23 @@ class UsageStore:
                 (model, period, until_ts),
             )
 
+    def clear_stops(self, model: str | None = None) -> int:
+        """Forget recorded quota stops (all models, or one ``family/model`` key); returns how
+        many were removed. For when the cause is gone early, e.g. billing was enabled."""
+        with self._lock:
+            if model is None:
+                cur = self._con.execute("DELETE FROM quota_stops")
+            else:
+                cur = self._con.execute("DELETE FROM quota_stops WHERE model = ?", (model,))
+        return int(cur.rowcount or 0)
+
+    def stops(self) -> list[tuple[str, str, float]]:
+        with self._lock:
+            rows = self._con.execute(
+                "SELECT model, period, until_ts FROM quota_stops ORDER BY model, period"
+            ).fetchall()
+        return [(str(m), str(p), float(t)) for m, p, t in rows]
+
     def settle_request(
         self, request_id: int, model: str, day: str, input_tokens: int, output_tokens: int
     ) -> None:

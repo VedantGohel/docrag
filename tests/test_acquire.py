@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import pytest
+
 from docrag.ingest.acquire import (
     RateLimiter,
     fiscal_year_of,
@@ -149,3 +151,36 @@ def test_rate_limiter_spacing() -> None:
     for _ in range(5):
         rl.wait()
     assert time.monotonic() - t0 >= 0.08 - 0.02
+
+
+def test_edgar_user_agent_is_a_required_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No personal address ships with the code: the User-Agent comes only from .env."""
+    from docrag.config import EDGAR_USER_AGENT_PLACEHOLDER, Settings, get_settings
+    from docrag.ingest.acquire import EdgarClient
+
+    monkeypatch.setenv("DOCRAG_EDGAR_USER_AGENT", "")
+    get_settings.cache_clear()
+    assert Settings.model_fields["docrag_edgar_user_agent"].default is None
+    with pytest.raises(ValueError, match="DOCRAG_EDGAR_USER_AGENT is not set"):
+        EdgarClient()
+    monkeypatch.setenv("DOCRAG_EDGAR_USER_AGENT", EDGAR_USER_AGENT_PLACEHOLDER)
+    get_settings.cache_clear()
+    with pytest.raises(ValueError, match="placeholder"):
+        EdgarClient()
+    monkeypatch.setenv("DOCRAG_EDGAR_USER_AGENT", "DocRAG research no-contact")
+    get_settings.cache_clear()
+    with pytest.raises(ValueError, match="contact email"):
+        EdgarClient()
+    monkeypatch.setenv("DOCRAG_EDGAR_USER_AGENT", "DocRAG test tester@example.org")
+    get_settings.cache_clear()
+    client = EdgarClient()
+    assert client.user_agent == "DocRAG test tester@example.org"
+    client.close()
+
+
+def test_env_example_ships_the_placeholder_not_an_address() -> None:
+    from docrag.config import EDGAR_USER_AGENT_PLACEHOLDER, REPO_ROOT
+
+    text = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("DOCRAG_EDGAR_USER_AGENT="))
+    assert line.split("=", 1)[1].strip().strip('"') == EDGAR_USER_AGENT_PLACEHOLDER

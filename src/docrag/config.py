@@ -33,6 +33,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BASE_CONFIG = REPO_ROOT / "configs" / "base.yaml"  # free API tiers
 PAID_BASE_CONFIG = REPO_ROOT / "configs" / "base_paid.yaml"  # original Claude + gpt-5-mini stack
+# The value .env.example ships with; require_edgar_user_agent() refuses it.
+EDGAR_USER_AGENT_PLACEHOLDER = "DocRAG research Your Name your.email@example.com"
 ABLATIONS_DIR = REPO_ROOT / "configs" / "ablations"
 
 # Fields that never influence results and are excluded from the run hash.
@@ -73,7 +75,9 @@ class Settings(BaseSettings):
     hf_token: str | None = None
 
     docrag_spend_ceiling_usd: float = 25.0
-    docrag_edgar_user_agent: str = "DocRAG research project your.email@example.com"
+    # Required for EDGAR downloads (SEC fair access asks for "Name contact-email"); no default,
+    # so no personal address ships with the code. See require_edgar_user_agent().
+    docrag_edgar_user_agent: str | None = None
     docrag_edgar_max_rps: float = 8.0
 
     qdrant_url: str | None = None
@@ -103,6 +107,7 @@ class Settings(BaseSettings):
         "mistral_api_key",
         "hf_token",
         "docrag_index_dir",
+        "docrag_edgar_user_agent",
         mode="before",
     )
     @classmethod
@@ -110,6 +115,27 @@ class Settings(BaseSettings):
         if isinstance(v, str) and not v.strip():
             return None
         return v
+
+    def require_edgar_user_agent(self) -> str:
+        """The EDGAR User-Agent from ``.env``, or a clear error if it is missing or unchanged."""
+        ua = (self.docrag_edgar_user_agent or "").strip()
+        if not ua:
+            raise ValueError(
+                "DOCRAG_EDGAR_USER_AGENT is not set. SEC EDGAR requires a descriptive User-Agent "
+                'with a contact email. Add it to .env, e.g. DOCRAG_EDGAR_USER_AGENT="DocRAG '
+                'research Your Name you@your-domain.org".'
+            )
+        if ua == EDGAR_USER_AGENT_PLACEHOLDER:
+            raise ValueError(
+                "DOCRAG_EDGAR_USER_AGENT still has the placeholder from .env.example. Replace it "
+                "with your own name and contact email."
+            )
+        if "@" not in ua:
+            raise ValueError(
+                "DOCRAG_EDGAR_USER_AGENT must contain a contact email ('Name email@domain'), as "
+                "SEC EDGAR's fair-access policy requires."
+            )
+        return ua
 
     def _abs(self, p: Path) -> Path:
         return p if p.is_absolute() else (REPO_ROOT / p)

@@ -259,6 +259,14 @@ Profile name: `cpu_api` (see `results/env.json`).
   this branch) found 4 errors, all in new code (unchecked `fetchone()` results and an untyped dict value in
   `status.py`, a non-narrowed `Optional` in the CLI log callback); fixed, now "no issues found in 54 source
   files".
+- **D31 (publication, 2026-12-09)** AI attribution removed from all 18 commit messages on `main` and
+  `free-tier-stack` (message-only rewrite: authors, dates and every commit's tree unchanged; backup bundle
+  outside the repo); a local, uncommitted `commit-msg` hook strips such lines from future commits. The EDGAR
+  User-Agent no longer has a default containing a personal address: `DOCRAG_EDGAR_USER_AGENT` is a required
+  `.env` setting, `.env.example` ships a placeholder, and `Settings.require_edgar_user_agent()` refuses a
+  missing value, the unchanged placeholder or a value without a contact email, with a message that says
+  what to set. Note: the earlier default is still present in the files of older commits (first added in
+  the Phase 0 commit); only rewriting file contents removes it from history.
 
 ## Phase log
 

@@ -65,7 +65,7 @@ def _retryable(exc: BaseException) -> bool:
 class EdgarClient:
     def __init__(self, user_agent: str | None = None, max_rps: float | None = None) -> None:
         settings = get_settings()
-        self.user_agent = user_agent or settings.docrag_edgar_user_agent
+        self.user_agent = user_agent or settings.require_edgar_user_agent()
         if "@" not in self.user_agent:
             raise ValueError(
                 "EDGAR requires a User-Agent with a contact email: 'Org name email@example.com'"

@@ -242,7 +242,7 @@ class IngestConfig(StrictModel):
     prompt_version: str = "v1"
     min_figure_area_px: int = 40000
     docling_table_mode: Literal["fast", "accurate"] = "fast"
-    layout_version: str = "v2"  # bump when layout.py parsing logic changes
+    layout_version: str = "v3"  # bump when layout.py parsing logic or the PDFs change
     min_table_rows_for_summary: int = 2
     # Undo UTF-8-rendered-as-Windows-1252 damage when the cached layout parse is loaded
     # (see ingest/textrepair.py). Part of the parse signature, not of the layout signature.

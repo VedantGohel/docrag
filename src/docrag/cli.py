@@ -186,10 +186,25 @@ def acquire(
     limit: LimitOpt = None,
     plan: Annotated[Path, typer.Option(help="Corpus plan YAML")] = Path("configs/corpus.yaml"),
     force: Annotated[bool, typer.Option(help="Re-download even if the PDF exists")] = False,
+    rerender: Annotated[
+        bool,
+        typer.Option(
+            help="Print the filings in the manifest to PDF again with the encoding fix; ids stay "
+            "the same, old PDFs and page images are moved to _old folders (resumable)"
+        ),
+    ] = False,
+    redownload: Annotated[
+        bool, typer.Option(help="With --rerender: fetch each filing's HTML from EDGAR again")
+    ] = False,
 ) -> None:
     """Download SEC 10-K filings from EDGAR and convert them to PDF."""
-    from docrag.ingest.acquire import acquire_corpus
+    from docrag.ingest.acquire import acquire_corpus, rerender_corpus
 
+    if redownload and not rerender:
+        raise typer.BadParameter("--redownload only applies together with --rerender")
+    if rerender:
+        rerender_corpus(plan_path=plan, limit=limit, redownload=redownload)
+        return
     acquire_corpus(plan_path=plan, limit=limit, force=force)
 
 

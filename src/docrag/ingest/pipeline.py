@@ -24,7 +24,7 @@ from rich.table import Table
 
 from docrag.config import REPO_ROOT, PipelineConfig, get_settings
 from docrag.eval.results_db import insert_ingest_run
-from docrag.ingest.acquire import load_documents
+from docrag.ingest.acquire import load_documents, rerender_pending
 from docrag.ingest.figures import FigureExtractor, crop_area_px, crop_figure, resolve_crop
 from docrag.ingest.layout import parse_layout
 from docrag.ingest.render import page_image_path, render_document
@@ -216,6 +216,13 @@ def ingest_document(
 
 def ingest_corpus(cfg: PipelineConfig, stub: bool = False, force: bool = False) -> dict[str, Any]:
     docs = corpus_documents(cfg)
+    pending = rerender_pending([d.doc_id for d in docs])
+    if pending:
+        # Parsing now would cache a layout of the old, mis-encoded PDFs under the new signature.
+        raise RuntimeError(
+            f"{len(pending)} filings are not re-rendered yet (first: {pending[0]}); finish "
+            "`docrag acquire --rerender --redownload` (make.ps1 reparse) before ingesting"
+        )
     settings = get_settings()
     cache = get_cache()
     cache.reset_stats()

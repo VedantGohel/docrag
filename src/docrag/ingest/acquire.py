@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import threading
 import time
 from dataclasses import dataclass, field
@@ -435,6 +436,145 @@ def acquire_corpus(
     save_manifest(manifest_path, manifest)
     log.info("corpus: %d documents, %d total pages", len(docs), sum(d.n_pages for d in docs))
     return docs
+
+
+# ---------------------------------------------------------------------------------------
+# Re-rendering with the encoding fix, without changing the corpus
+# ---------------------------------------------------------------------------------------
+
+RERENDER_MARKER = "rerender.json"
+OLD_PDFS_DIR = "_old_pdfs"  # under data/raw/
+OLD_IMAGES_DIR = "_old"  # under data/page_images/
+
+
+def rerender_pending(doc_ids: list[str]) -> list[str]:
+    """Filings a started re-render (``acquire --rerender``) has not printed yet.
+
+    Empty when no re-render was ever started (no ``data/raw/_old_pdfs/``), so a corpus acquired
+    fresh, whose PDFs already declare UTF-8, is never blocked.
+    """
+    raw = get_settings().raw_dir
+    if not (raw / OLD_PDFS_DIR).exists():
+        return []
+    return [d for d in doc_ids if not (raw / d / RERENDER_MARKER).exists()]
+
+
+def _move_once(src: Path, dst: Path) -> bool:
+    """Move ``src`` to ``dst`` unless ``dst`` already holds the earlier copy; True if moved."""
+    if not src.exists() or dst.exists():
+        return False
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(src), str(dst))
+    return True
+
+
+def rerender_corpus(
+    plan_path: Path = Path("configs/corpus.yaml"),
+    limit: int | None = None,
+    redownload: bool = False,
+    client_factory: Any = None,
+    renderer: Any = None,
+) -> list[Document]:
+    """Print every filing in the manifest to PDF again, with the encoding fix (``declare_utf8``).
+
+    The manifest is the corpus: nothing is re-selected from EDGAR, so doc ids, accessions and
+    URLs stay exactly as they are and only ``n_pages`` can change. Per filing, once: the old PDF
+    moves to ``data/raw/_old_pdfs/`` and its page images to ``data/page_images/_old/`` (they
+    belong to the old layout parse, which is never touched). Then the EDGAR HTML (fetched again
+    with ``redownload``; otherwise the stored, byte-exact copy) is localised and printed to PDF.
+    A marker file per filing makes the command resumable. ``client_factory`` and ``renderer``
+    are testing seams for the EDGAR client and the Chromium printer.
+    """
+    settings = get_settings()
+    if redownload:
+        settings.require_edgar_user_agent()  # fail before anything is moved
+    plan = load_plan(plan_path)
+    pdf_opts = plan.get("pdf", {})
+    manifest_path = settings.raw_dir / "manifest.json"
+    manifest = load_manifest(manifest_path)
+    entries = sorted(manifest["documents"], key=lambda d: d["doc_id"])
+    if limit:
+        entries = entries[:limit]
+    old_pdfs = settings.raw_dir / OLD_PDFS_DIR
+    old_images = settings.page_images_dir / OLD_IMAGES_DIR
+    render = renderer or html_to_pdf
+    make_client = client_factory or EdgarClient
+    client: Any = None
+
+    def get_client() -> Any:
+        nonlocal client
+        if client is None:
+            client = make_client()
+        return client
+
+    def fetch(url: str) -> bytes | None:
+        try:
+            return bytes(get_client().get(url).content)
+        except httpx.HTTPStatusError as e:
+            log.warning("asset %s failed: %s", url, e.response.status_code)
+            return None
+
+    done: list[Document] = []
+    t0 = time.time()
+    try:
+        for i, entry in enumerate(entries, start=1):
+            doc_id = entry["doc_id"]
+            doc_dir = settings.raw_dir / doc_id
+            pdf_path = Path(str(entry["pdf_path"]).replace("\\", "/"))
+            pdf_path = pdf_path if pdf_path.is_absolute() else REPO_ROOT / pdf_path
+            marker = doc_dir / RERENDER_MARKER
+            if marker.exists() and pdf_path.exists():
+                log.info("[%d/%d] %s: already re-rendered", i, len(entries), doc_id)
+                done.append(Document.model_validate({**entry, "pdf_path": entry["pdf_path"]}))
+                continue
+            pages_before = int(entry.get("n_pages", 0))
+            _move_once(pdf_path, old_pdfs / pdf_path.name)
+            for dpi_dir in sorted(p for p in settings.page_images_dir.glob("dpi*") if p.is_dir()):
+                _move_once(dpi_dir / doc_id, old_images / dpi_dir.name / doc_id)
+            html_raw = doc_dir / "source.htm"
+            if redownload or not html_raw.exists():
+                data = get_client().get(entry["url"]).content
+                tmp = html_raw.with_suffix(".htm.part")
+                doc_dir.mkdir(parents=True, exist_ok=True)
+                tmp.write_bytes(data)
+                tmp.replace(html_raw)
+            html = html_raw.read_text(encoding="utf-8", errors="replace")
+            localised = localise_html(html, entry["url"], doc_dir / "assets", fetch)
+            if localised.missing:
+                log.warning("%s: %d assets unavailable", doc_id, len(localised.missing))
+            local_html = doc_dir / "local.html"
+            local_html.write_text(localised.html, encoding="utf-8")
+            n_pages = int(render(local_html, pdf_path, pdf_opts))
+            entry["n_pages"] = n_pages
+            save_manifest(manifest_path, manifest)
+            marker.write_text(
+                json.dumps(
+                    {
+                        "rerendered_at": datetime.now(UTC).isoformat(),
+                        "utf8_declared": True,
+                        "redownloaded": bool(redownload),
+                        "n_pages_before": pages_before,
+                        "n_pages": n_pages,
+                    },
+                    indent=1,
+                ),
+                encoding="utf-8",
+            )
+            done.append(Document.model_validate({**entry, "pdf_path": entry["pdf_path"]}))
+            log.info(
+                "[%d/%d] %s: %d pages (was %d), %.0fs elapsed",
+                i,
+                len(entries),
+                doc_id,
+                n_pages,
+                pages_before,
+                time.time() - t0,
+            )
+    finally:
+        if client is not None:
+            client.close()
+    log.info("re-rendered corpus: %d documents, %d pages", len(done), sum(d.n_pages for d in done))
+    return done
 
 
 def _acquire_one(

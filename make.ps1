@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Windows equivalent of the Makefile.  Usage:  .\make.ps1 <target> [-Arm name] [-Limit n] [-Stub] [-Force] [-DryRun]
-  Targets: setup acquire ingest index index-all eval-candidates eval-review ablate report status serve test lint fmt docker-up docker-down env spend
+  Targets: setup acquire reparse ingest index index-all eval-candidates eval-review ablate report status serve test lint fmt docker-up docker-down env spend
+  reparse  overnight, resumable: re-download + re-render all 60 filings with UTF-8 declared, then the key-free layout pass
   -Stub   key-free pass: stub LLM/VLM and offline hash embedder (ingest, index, eval-candidates, ablate)
   -Force  redo work that is already cached (acquire, ingest, index). CAUTION: ingest -Force re-runs the ~10 h layout parse.
   -DryRun print the commands without running them
@@ -56,6 +57,13 @@ switch ($Target) {
     }
     "spend"       { Invoke-Step (@("uv", "run", "docrag", "spend")) }
     "status"      { Invoke-Step (@("uv", "run", "docrag", "status")) }
+    "reparse" {
+        # PROGRESS.md D34. Both steps skip finished filings: rerun the same target after an interruption.
+        # Each command writes its full output to results/logs/<command>_<timestamp>.log.
+        Write-Host "logs: results/logs/acquire_*.log, results/logs/ingest_*.log" -ForegroundColor Cyan
+        Invoke-Step @("uv", "run", "docrag", "acquire", "--rerender", "--redownload")
+        Invoke-Step @("uv", "run", "docrag", "ingest", "--stub")
+    }
     "index-all"   { Invoke-Step (@("uv", "run", "docrag", "index", "--all-arms") + $stubFlag) }
     "docker-up"   { Invoke-Step @("docker", "compose", "up", "--build", "-d") }
     "docker-down" { Invoke-Step @("docker", "compose", "down") }

@@ -26,7 +26,7 @@ ungrounded citations are reported as a metric, never dropped.
 | 1 Corpus | done: 60 filings, 21 companies, 6,521 pages; manifest committed |
 | 2 Naive baseline + harness | code done; real run pending API keys and the goldset |
 | 3 Eval set | candidate generator + review CLI done; generation pending API keys; review pending human |
-| 4 Parse-and-index | **layout parse done** (Docling, 66,352 elements: 38,623 text, 16,367 headings, 5,861 list items, 4,786 tables, 512 figures); key-free stub enrichment done; real enrichment pending API keys (4,929 calls, 4,858 distinct) |
+| 4 Parse-and-index | layout parse of the first PDFs done (Docling, 66,352 elements: 38,623 text, 16,367 headings, 5,861 list items, 4,786 tables, 512 figures), kept as the fallback; **re-parse of the re-rendered, correctly encoded PDFs scheduled** (`.\make.ps1 reparse`, overnight, D34); real enrichment pending API keys |
 | 5 Vision-native | code done; index build pending (ColSmol on CPU, document subset) |
 | 6 Retrieval / fusion / generation | code done; pipeline A smoke-tested on 3 real filings with stub models |
 | 7 Metrics, judge, ablations | code done; report pipeline tested on a synthetic results DB; runs pending keys + goldset |
@@ -112,6 +112,39 @@ expensive part (about 5.5 s/page, roughly 10 h for the 6,521-page corpus on a 4-
 * `-Force` re-does cached work, **including the layout parse**; do not pass it to `ingest`
   unless you intend to spend the CPU hours again.
 
+### Re-parse with the encoding fix
+
+The first PDFs of 54 filings were printed with the wrong character encoding (PROGRESS.md D24),
+which garbles apostrophes, quotes and dashes in the page images and shifts element ids. The
+fix is one overnight, resumable command:
+
+```powershell
+.\make.ps1 reparse    # = uv run docrag acquire --rerender --redownload; uv run docrag ingest --stub
+```
+
+1. `acquire --rerender --redownload` fetches each filing's HTML from EDGAR again (needs
+   `DOCRAG_EDGAR_USER_AGENT`), declares UTF-8 and prints it to PDF. Doc ids, accessions and
+   URLs stay as in the manifest; only page counts can change. Before a filing is re-printed,
+   its old PDF moves to `data/raw/_old_pdfs/` and its page images to
+   `data/page_images/_old/` (once; never overwritten). A `rerender.json` marker per filing
+   makes the step resumable.
+2. `ingest --stub` runs the key-free layout pass on the new PDFs. `ingest.layout_version` is
+   `v3`, so it writes a **new** layout directory; the old parse
+   `data/processed/layout/a1c9e0bb00324b78/` (`v2`) is never modified. `ingest` refuses to
+   start while a started re-render is unfinished, so old PDFs never end up in the new parse.
+
+Expect roughly 15 min for step 1 and 10 h for step 2 on a 4-core laptop (keep it plugged in
+and set it not to sleep). Rerun the same command after any interruption; finished filings
+are skipped. Progress: `docrag status`; full logs: `results/logs/acquire_*.log` and
+`results/logs/ingest_*.log`.
+
+After it finishes, `uv run docrag corpus-stats` should report near-zero repaired elements
+(it was 39,783). Then set `ingest.repair_mojibake: false` in `configs/base.yaml` and
+`configs/base_paid.yaml` and refresh the stub pass with `uv run docrag ingest --stub` (minutes;
+`docrag next` walks you through this). Fallback, if the new parse is unusable: move the PDFs
+back from `data/raw/_old_pdfs/` and the page images from `data/page_images/_old/`, restore the
+manifest page counts from git, and set `ingest.layout_version: v2` in both base configs.
+
 Every `docrag` command also writes a plain-text UTF-8 log to
 `results/logs/<command>_<YYYYmmdd-HHMMSS>.log` (same content as the console, without colour
 codes), so there is no need to pipe output through `Tee-Object`.
@@ -149,6 +182,7 @@ an SSD folder makes index builds ~100x faster (PROGRESS.md D26).
 | `docrag check-models` | verify the configured model ids against each provider's model list and probe one text + one image call per model (at most 10 API calls, no retries); for Mistral it says "usable on free mode", "billing required (402/403)" or "model id not found" and what to change |
 | `docrag clear-stops [--model M]` | forget recorded quota stops, e.g. after enabling billing |
 | `docrag acquire [--limit N]` | download 10-K filings, convert to PDF, write manifest |
+| `docrag acquire --rerender [--redownload]` | print the manifest's filings to PDF again with UTF-8 declared (old PDFs and page images moved aside; resumable) |
 | `docrag ingest [--arm A] [--limit N] [--stub]` | render, layout-parse, enrich (figures via VLM, table summaries); `--stub` = key-free layout pass |
 | `docrag index [--arm A]` | chunk, embed, store (text and/or vision index) |
 | `docrag index --all-arms` | every text and vision index the 25-run sweep needs, each built once (resumable) |
@@ -193,10 +227,10 @@ cost").
   with keys and the limits are checked in the provider consoles; free-tier prompts may be used
   by the providers for training (only public SEC filing content is sent, see the datasheet).
 * Single reviewer for the goldset and the chart labels.
-* 54 of the 60 filings were printed to PDF with a wrong character encoding, so apostrophes, quotes and
-  dashes appear garbled in their page images (pipeline B, question generation, review). The parsed text is
-  repaired on load (`ingest.repair_mojibake`); the images are fixed only by re-acquiring the filings and
-  re-running the ~10 h layout parse (PROGRESS.md D24).
+* 54 of the 60 filings were first printed to PDF with a wrong character encoding, so apostrophes, quotes
+  and dashes appeared garbled in their page images. The parsed text is repaired on load
+  (`ingest.repair_mojibake`); the images are fixed by the re-parse above (PROGRESS.md D24, D34). Until it
+  has run, pipeline B, question generation and review see the garbled images.
 * Cross-document reasoning is out of scope (future work).
 * Docker image not built/tested on the development host (no Docker Desktop).
 

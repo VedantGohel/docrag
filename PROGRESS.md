@@ -279,6 +279,23 @@ Profile name: `cpu_api` (see `results/env.json`).
   refusal the image probe is skipped. The verdicts are saved to `data/cache/check_models.json` for `docrag next`.
   `docrag clear-stops` forgets recorded quota stops: a free-mode 429 records a monthly stop that would otherwise
   keep blocking calls after billing is enabled. `.env.example` sets `DOCRAG_SPEND_CEILING_USD=1`.
+- **D34 (re-parse with the encoding fix, 2026-12-09)** Goldset element ids come from the layout parse, so the
+  page images are fixed now, before any question is reviewed (completes D24). `ingest.layout_version` is `v3`
+  in both base configs and the code default, so the new parse writes a new layout directory; the `v2` parse
+  `a1c9e0bb00324b78` is never modified and stays reachable with `--set ingest.layout_version=v2` (a test pins
+  its signature). `docrag acquire --rerender --redownload` re-prints the manifest's 60 filings: no
+  re-selection from EDGAR, so doc ids, accessions and URLs are stable and only `n_pages` may change; per
+  filing, once, the old PDF moves to `data/raw/_old_pdfs/` and the page images to `data/page_images/_old/`,
+  then the HTML is fetched again (via a `.part` file), localised with `declare_utf8` and printed; a
+  `rerender.json` marker (page counts before/after) makes it resumable. `ingest` refuses to start while a
+  started re-render is unfinished (some filings lack the marker while `_old_pdfs/` exists), so no old PDF can
+  be parsed under the new signature; a freshly acquired corpus is never blocked. `.\make.ps1 reparse` runs both
+  steps (re-render, then `ingest --stub`); each command logs to `results/logs/`. **Not started here**: you run
+  it overnight. **Follow-up for the next session:** `docrag corpus-stats` on the new parse should report
+  near-zero repaired elements (39,783 before); at or below `planning.repair_off_max_elements` (100), set
+  `ingest.repair_mojibake: false` in `configs/base.yaml` and `configs/base_paid.yaml` (now explicit in both),
+  run `docrag ingest --stub` again (stub enrichment only, minutes), regenerate `corpus-stats`, `quota-plan`
+  and `index-plan`, and commit the updated manifest page counts. `docrag next` checks all of this.
 
 ## Phase log
 

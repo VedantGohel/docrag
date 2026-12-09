@@ -1,6 +1,6 @@
 # DocRAG — Multimodal RAG over documents with tables and charts
 
-[![ci](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![ci](https://github.com/VedantGohel/docrag/actions/workflows/ci.yml/badge.svg)](https://github.com/VedantGohel/docrag/actions/workflows/ci.yml)
 
 DocRAG answers questions over SEC 10-K filings whose answers live in prose, tables, or charts,
 and ships with an ablation harness that measures which design choices actually matter.
@@ -81,7 +81,7 @@ stacks.
 ## Quickstart
 
 ```powershell
-git clone <repo> docrag; cd docrag
+git clone https://github.com/VedantGohel/docrag.git; cd docrag
 powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1   # uv, python, deps, chromium, env.json, tests
 Copy-Item .env.example .env           # fill in DOCRAG_EDGAR_USER_AGENT (your contact), MISTRAL_API_KEY, GEMINI_API_KEY
 .\make.ps1 acquire -Limit 3           # smoke: 3 filings from EDGAR

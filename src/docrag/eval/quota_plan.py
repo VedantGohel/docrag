@@ -385,7 +385,7 @@ def _split_over_days(calls: int, lim: RateLimitConfig, days: int) -> list[int]:
     return out
 
 
-def render_plan(plan: QuotaPlan) -> str:
+def render_plan(plan: QuotaPlan, index_plan: dict[str, Any] | None = None) -> str:
     cfg, p, loads = plan.cfg, plan.cfg.planning, plan.loads
     models = by_model(loads)
     d_enrich, d_sweep = phase_days(loads, PHASE_ENRICH), phase_days(loads, PHASE_SWEEP)
@@ -572,13 +572,7 @@ def render_plan(plan: QuotaPlan) -> str:
         "",
         f"* **Goldset review (you).** {p.candidates} candidates to accept, edit or reject in "
         f"`docrag eval-review`; the sweep is planned for {p.goldset_size} verified questions.",
-        "* **Text indexes (CPU).** One BGE-M3 index per distinct index signature (chunking, "
-        "table representation, chart handling and embedder arms each need their own); "
-        "embeddings are content-cached, so chunks shared between arms are embedded once. "
-        "BGE-M3 speed on this CPU has not been measured.",
-        "* **Vision index (CPU).** ColSmol-256M measured at about 30-60 s/page on this CPU "
-        "(PROGRESS.md D12), so pipelines B and C run on a document subset "
-        f"(planned here as {p.vision_subset_share:.0%} of the goldset questions).",
+        *_index_lines(index_plan, p.vision_subset_share),
         f"* **Chart labels and judge validation (you).** {p.chart_label_sample} charts and "
         f"{p.judge_validation_sample} judged answers, labeled by hand; no API calls.",
         "",
@@ -597,6 +591,57 @@ def render_plan(plan: QuotaPlan) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+def _hours(seconds: float | None) -> str:
+    if seconds is None:
+        return "not measured"
+    return f"{seconds / 3600:.1f} h" if seconds >= 3600 else f"{seconds / 60:.0f} min"
+
+
+def _index_lines(ip: dict[str, Any] | None, vision_share: float) -> list[str]:
+    """The CPU side of the calendar, from ``results/tables/index_plan.json`` when present."""
+    if not ip:
+        return [
+            "* **Text indexes (CPU).** One index per distinct index signature (chunking, table "
+            "representation, chart handling and embedder arms each need their own); embeddings "
+            "are content-cached, so chunks shared between arms are embedded once. Run "
+            "`docrag index-plan --measure` for the measured speed and the projected CPU time.",
+            "* **Vision index (CPU).** ColSmol-256M measured at about 30-60 s/page on this CPU "
+            "(PROGRESS.md D12), so pipelines B and C run on a document subset "
+            f"(planned here as {vision_share:.0%} of the goldset questions).",
+        ]
+    pr, speed, disk = ip["projection"], ip.get("speed", {}), ip.get("disk", {})
+    rates = []
+    for name, w in ip["embedders"].items():
+        sp = (speed.get(name) or {}).get("chunks") or {}
+        if sp:
+            rates.append(
+                f"{name} {sp['tokens_per_s']:,.0f} tokens/s ({sp['texts_per_s']:.2f} chunks/s; "
+                f"{_n(w['distinct_chunks'])} distinct chunks and {_n(w['distinct_sentences'])} "
+                f"sentences to embed: {_hours(pr['embedders'][name]['seconds'])})"
+            )
+    measured = (
+        f"Measured on this CPU ({speed.get('measured_at', '?')}, {speed.get('sample', '?')} "
+        "sampled chunks): " + "; ".join(rates) + "."
+        if rates
+        else "Embedding speed not measured yet (`docrag index-plan --measure`)."
+    )
+    per_page = pr["vision_seconds"] / max(1, pr["vision_pages"])
+    return [
+        f"* **Text indexes (CPU).** {len(ip['indexes'])} distinct text indexes serve the "
+        f"{sum(len(i['arms']) for i in ip['indexes'])} pipeline A/C runs ({_n(pr['points'])} "
+        "points). Embeddings are content-cached by (model, text), so chunks shared between "
+        f"arms are embedded once. {measured} **Projected embedding CPU time: "
+        f"{_hours(pr['embedding_seconds'])}**, plus Qdrant writes "
+        f"({_hours(pr['qdrant_write_seconds_index_root'])} at `{disk.get('index_root', '?')}`, "
+        f"{_hours(pr['qdrant_write_seconds_temp'])} on an SSD). Disk: "
+        f"{pr['text_disk_bytes'] / 1e9:.1f} GB. Details: `results/tables/index_plan.md`.",
+        f"* **Vision index (CPU).** {_n(pr['vision_pages'])} pages "
+        f"({ip['vision']['subset_basis']}) at about {per_page:.0f} s/page "
+        f"(ColSmol-256M, PROGRESS.md D12): {_hours(pr['vision_seconds'])}; "
+        f"{pr['vision_disk_bytes'] / 1e9:.1f} GB.",
+    ]
 
 
 def _calendar(plan: QuotaPlan, d_enrich: int, d_sweep: int) -> list[str]:
@@ -653,7 +698,7 @@ def _calendar(plan: QuotaPlan, d_enrich: int, d_sweep: int) -> list[str]:
                     "then",
                     f"Review {p.candidates} candidates into the goldset; build indexes; "
                     f"label {p.chart_label_sample} charts",
-                    "`uv run docrag eval-review`, `uv run docrag index`, "
+                    "`uv run docrag eval-review`, `uv run docrag index --all-arms`, "
                     "`uv run docrag chart-label`",
                     "no API calls (your time and CPU time)",
                 ]
@@ -690,5 +735,8 @@ def write_plan(plan: QuotaPlan, out_dir: Path | None = None) -> Path:
     out_dir = out_dir or (get_settings().results_dir / "tables")
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "quota_plan.md"
-    path.write_text(render_plan(plan), encoding="utf-8", newline="\n")
+    from docrag.index.index_plan import load_index_plan
+
+    text = render_plan(plan, load_index_plan(out_dir / "index_plan.json"))
+    path.write_text(text, encoding="utf-8", newline="\n")
     return path

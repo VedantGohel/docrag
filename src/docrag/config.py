@@ -330,6 +330,8 @@ class PlanningConfig(StrictModel):
     )
     # Daily request limits to show in the "what if the limit is lower" table
     rpd_scenarios: list[int] = Field(default_factory=lambda: [1000, 500, 250, 100, 20])
+    # Duration used by the index plan for the vision index (CPU)
+    colsmol_seconds_per_page: float = Field(45.0, gt=0)  # PROGRESS.md D12: 30-60 s/page
 
 
 class EvalConfig(StrictModel):

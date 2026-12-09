@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Windows equivalent of the Makefile.  Usage:  .\make.ps1 <target> [-Arm name] [-Limit n] [-Stub] [-Force] [-DryRun]
-  Targets: setup acquire ingest index eval-candidates eval-review ablate report status serve test lint fmt docker-up docker-down env spend
+  Targets: setup acquire ingest index index-all eval-candidates eval-review ablate report status serve test lint fmt docker-up docker-down env spend
   -Stub   key-free pass: stub LLM/VLM and offline hash embedder (ingest, index, eval-candidates, ablate)
   -Force  redo work that is already cached (acquire, ingest, index). CAUTION: ingest -Force re-runs the ~10 h layout parse.
   -DryRun print the commands without running them
@@ -56,6 +56,7 @@ switch ($Target) {
     }
     "spend"       { Invoke-Step (@("uv", "run", "docrag", "spend")) }
     "status"      { Invoke-Step (@("uv", "run", "docrag", "status")) }
+    "index-all"   { Invoke-Step (@("uv", "run", "docrag", "index", "--all-arms") + $stubFlag) }
     "docker-up"   { Invoke-Step @("docker", "compose", "up", "--build", "-d") }
     "docker-down" { Invoke-Step @("docker", "compose", "down") }
     default {

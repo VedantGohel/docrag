@@ -33,7 +33,8 @@ ungrounded citations are reported as a metric, never dropped.
 | 8 Deployment | API + frontend done; Docker files written but untested (no Docker on this host) |
 
 Corpus numbers: `results/tables/corpus_stats.md` (`docrag corpus-stats`). API workload and
-calendar: `results/tables/quota_plan.md` (`docrag quota-plan`). Live state of this checkout:
+calendar: `results/tables/quota_plan.md` (`docrag quota-plan`). CPU time and disk for the
+indexes: `results/tables/index_plan.md` (`docrag index-plan`). Live state of this checkout:
 `docrag status`. Decision log: `PROGRESS.md`.
 
 ## Models and API cost
@@ -150,6 +151,8 @@ an SSD folder makes index builds ~100x faster (PROGRESS.md D26).
 | `docrag acquire [--limit N]` | download 10-K filings, convert to PDF, write manifest |
 | `docrag ingest [--arm A] [--limit N] [--stub]` | render, layout-parse, enrich (figures via VLM, table summaries); `--stub` = key-free layout pass |
 | `docrag index [--arm A]` | chunk, embed, store (text and/or vision index) |
+| `docrag index --all-arms` | every text and vision index the 25-run sweep needs, each built once (resumable) |
+| `docrag index-plan [--measure]` | CPU time and disk for all indexes from the parsed corpus; `--measure` times each embedder on this CPU → `results/tables/index_plan.{json,md}` |
 | `docrag corpus-stats` | real corpus statistics from the cached layout parse → `results/tables/corpus_stats.{csv,md}` |
 | `docrag quota-plan` | calls, tokens and quota days per stage under the configured free-tier limits → `results/tables/quota_plan.md` |
 | `docrag eval-candidates` | propose ~260 Q/A candidates with the different-family generator |

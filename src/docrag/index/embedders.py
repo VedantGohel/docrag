@@ -67,7 +67,10 @@ class STEmbedder:
                 device=self.device,
                 cache_folder=str(get_settings().models_dir / "hf"),
             )
-            self._model.max_seq_length = self.selection.max_length
+            # Never past what the model can encode: bge-small and e5-base have 512 positions,
+            # while embedder.max_length (1024) is chosen for BGE-M3 (8192) and shared by the arms.
+            native = int(self._model.max_seq_length or self.selection.max_length)
+            self._model.max_seq_length = min(self.selection.max_length, native)
         return self._model
 
     def _embed(self, texts: Sequence[str], prefix: str) -> np.ndarray:

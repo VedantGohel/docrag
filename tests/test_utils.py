@@ -78,3 +78,30 @@ def test_content_cache_hit_rate(tmp_path: Path) -> None:
     assert c.stats.hits == 1 and c.stats.misses == 1
     assert c.stats.hit_rate == pytest.approx(0.5)
     c.close()
+
+
+def test_st_embedder_never_exceeds_the_models_own_sequence_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """embedder.max_length (1024) is sized for BGE-M3; 512-position models must stay at 512."""
+    import sys
+    import types
+
+    from docrag.config import EmbedderModelConfig, EmbedderSelection
+    from docrag.index.embedders import STEmbedder
+
+    class FakeST:
+        native = 512
+
+        def __init__(self, hf_id: str, **kwargs: object) -> None:
+            self.max_seq_length = self.native
+
+    monkeypatch.setitem(
+        sys.modules, "sentence_transformers", types.SimpleNamespace(SentenceTransformer=FakeST)
+    )
+    sel = EmbedderSelection(name="bge-small", max_length=1024)
+    small = STEmbedder(EmbedderModelConfig(hf_id="BAAI/bge-small-en-v1.5", dim=384), sel, "cpu")
+    assert small._load().max_seq_length == 512
+    FakeST.native = 8192
+    m3 = STEmbedder(EmbedderModelConfig(hf_id="BAAI/bge-m3", dim=1024), sel, "cpu")
+    assert m3._load().max_seq_length == 1024

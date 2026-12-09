@@ -56,8 +56,6 @@ SetOpt = Annotated[
 def _resolve(
     arm: str | None, base: Path, sets: list[str] | None, limit: int | None = None
 ) -> PipelineConfig:
-    import yaml
-
     overrides: list[str | Path] = []
     if arm:
         p = Path(arm)
@@ -66,15 +64,23 @@ def _resolve(
         if not p.exists():
             raise typer.BadParameter(f"arm {arm!r} not found (looked for {p})")
         overrides.append(p)
+    inline = _parse_sets(sets)
+    if limit is not None:
+        inline["corpus.limit"] = limit
+    return load_config(base, overrides, inline)
+
+
+def _parse_sets(sets: list[str] | None) -> dict[str, object]:
+    """``--set key=value`` options as a dotted-key dict (values parsed as YAML)."""
+    import yaml
+
     inline: dict[str, object] = {}
     for kv in sets or []:
         if "=" not in kv:
             raise typer.BadParameter(f"--set expects key=value, got {kv!r}")
         k, v = kv.split("=", 1)
         inline[k.strip()] = yaml.safe_load(v)
-    if limit is not None:
-        inline["corpus.limit"] = limit
-    return load_config(base, overrides, inline)
+    return inline
 
 
 @app.callback()
@@ -211,17 +217,86 @@ def index(
     set_: SetOpt = None,
     stub: Annotated[bool, typer.Option(help="Use the offline hash embedder")] = False,
     force: Annotated[bool, typer.Option(help="Rebuild even if present")] = False,
+    all_arms: Annotated[
+        bool,
+        typer.Option(
+            "--all-arms",
+            help="Build every text and vision index the sweep needs (base + all arm files), "
+            "skipping the ones already built; resumable",
+        ),
+    ] = False,
 ) -> None:
     """Chunk, embed and store the parsed corpus for the given config (text + vision as needed)."""
     from docrag.eval.runner import ensure_indexes
     from docrag.index.store import build_index
     from docrag.ingest.pipeline import load_parsed_corpus
 
+    if all_arms:
+        if arm:
+            raise typer.BadParameter("--all-arms builds every arm's indexes; drop --arm")
+        from docrag.index.index_plan import sweep_configs
+
+        built: dict[str, dict[str, object]] = {}
+        for name, cfg in sweep_configs(base):
+            if limit is not None or set_:
+                cfg = _resolve(None if name == "base" else name, base, set_, limit)
+            keys = []
+            if cfg.pipeline in ("A", "C"):
+                keys.append(f"text {cfg.index_signature()}")
+            if cfg.pipeline in ("B", "C"):
+                keys.append(f"vision {cfg.vision_index_signature()}")
+            if all(k in built for k in keys):
+                continue
+            console.print(f"indexes for {name}: {', '.join(keys)}", markup=False)
+            meta, vmeta = ensure_indexes(cfg, stub=stub)
+            for k in keys:
+                built[k] = (vmeta if k.startswith("vision") else meta) or {}
+        console.print_json(json.dumps(built, default=str))
+        return
     cfg = _resolve(arm, base, set_, limit)
     if force:
         build_index(cfg, load_parsed_corpus(cfg, stub=stub), stub=stub, force=True)
     meta, vmeta = ensure_indexes(cfg, stub=stub)
     console.print_json(json.dumps({"text": meta, "vision": vmeta}, default=str))
+
+
+@app.command("index-plan")
+def index_plan_cmd(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    set_: SetOpt = None,
+    measure: Annotated[
+        bool,
+        typer.Option(
+            help="Time each embedder on this CPU (loads, and on first use downloads, the models); "
+            "without it the last measurement is reused"
+        ),
+    ] = False,
+) -> None:
+    """CPU time and disk for every index the sweep needs -> results/tables/index_plan.{json,md}."""
+    from docrag.index.index_plan import (
+        count_workload,
+        load_index_plan,
+        measure_embedders,
+        plan_to_dict,
+        probe_disk,
+        write_index_plan,
+    )
+
+    inline = _parse_sets(set_)
+    cfg = load_config(base, inline=inline)
+    plan = count_workload(base, inline)
+    previous = load_index_plan() or {}
+    plan.speed = measure_embedders(base, inline=inline) if measure else previous.get("speed", {})
+    plan.disk = probe_disk()
+    d = plan_to_dict(plan, cfg.planning.colsmol_seconds_per_page)
+    for path in write_index_plan(d):
+        console.print(f"wrote {path}")
+    p = d["projection"]
+    secs = p["embedding_seconds"]
+    console.print(
+        f"{len(d['indexes'])} text indexes, {p['points']:,} points; embedding CPU time "
+        + (f"{secs / 3600:.1f} h" if secs else "not measured (run with --measure)")
+    )
 
 
 @app.command("eval-candidates")

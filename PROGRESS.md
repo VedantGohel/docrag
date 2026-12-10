@@ -396,6 +396,29 @@ Profile name: `cpu_api` (see `results/env.json`).
   reading); D38 estimated ~$0.02 per real reading. The ceiling stops the run cleanly in any case. Session E
   measures the real enrichment spend, and the dry-run gate (`docrag ablate --dry-run`) re-projects the sweep
   against what is left. Gemini limits stay unconfirmed placeholders until the owner reads them in AI Studio.
+- **D41 (Session A design; pipeline B on all 60 filings; 2026-12-10, before any run)** Session A (Kaggle T4 x2)
+  computes every embedding the sweep needs straight into the content cache, under the cache keys `embed-export`
+  uses: `docrag embed-all --texts` collects the texts of the 13 text indexes exactly as the indexer chunks them,
+  embeds the missing ones and repeats, because two-pass semantic chunking needs its sentence vectors before its
+  chunk boundaries exist (two rounds). `embed-all --pages <embedder>` embeds every page image of the pipeline B/C
+  documents. Nothing is indexed in A: Session B mounts A's output and `docrag index --all-arms` finds every vector
+  cached, so it only writes the indexes (on Kaggle's SSD). That keeps A's output (cache + inherited page images)
+  well under Kaggle's 20 GB. **GPU in float32 everywhere** (text and pages): a T4 has no bfloat16 (the earlier
+  GPU default) and float16 can overflow. GPU vectors therefore match the CPU's, and
+  `docrag embed-validate` recomputes 200 sampled texts per text model and 5 pages per page model on the CPU
+  (cosine >= 0.9999, `offload.min_cosine`). Non-finite vectors are never cached. Page vectors of another dtype
+  live in their own cache namespace. **Change from D12:** pipeline B/C now index all 60 filings
+  (`planning.vision_subset_share: 1.0`, `vision.doc_ids`/`max_docs` unset; `docrag next` no longer asks for a
+  subset). D12's subset existed only because a CPU needs ~45 s per page; on a T4, ColSmol takes well under a
+  second. B and C are then evaluated on every question, not only on the subset's. **ColSmol vs ColQwen2.5:**
+  `docrag vision-bench` times ColSmol-256M (fp32), ColQwen2.5-v0.2 in fp32 spread over both T4s
+  (`device_map: auto`, ~15 GB of weights) and ColQwen2.5 in fp16 on one T4, on 24 pages. It records seconds
+  per page, the projected full-corpus hours, NaN/inf pages, peak GPU memory and the fp16-vs-fp32 agreement.
+  Session A then embeds all pages with ColSmol (the configured default), validates, and embeds all pages with
+  ColQwen2.5 last. The choice for the sweep (`vision.embedder`) is made from the benchmark before Session B;
+  both caches are kept, so either choice needs no new GPU run. A session time budget (`time_budget_hours: 11`,
+  `DOCRAG_DEADLINE_TS`) stops steps cleanly between blocks (exit 4, "stopped: time budget") before Kaggle's
+  12-hour limit, which would lose the output; a rerun continues from the cache.
 
 ## Phase log
 

@@ -65,3 +65,23 @@ sessions:
       - [quota-plan]
     summary_files: [summary.json, summary.md, ledgers.json, data/cache/check_models.json, results/tables/quota_plan.md, data/review_pack/review_pack.json]
     expected_hours: 4.0
+    time_budget_hours: 11.0
+
+  A:
+    slug: docrag-sa-embed
+    title: DocRAG SA Embed
+    what: Every embedding the sweep needs, on the GPU in float32, into the content cache Session B indexes from (13 text indexes incl. two-pass semantic chunking; page embeddings of all 60 filings), the ColSmol vs ColQwen2.5 benchmark and the GPU-vs-CPU check
+    gpu: true
+    datasets: [raw, state]
+    sources: ["E"]                 # E's output carries Session 0's layout and page images too
+    required_secrets: []
+    steps:
+      - [embed-all, --texts]
+      - [vision-bench]
+      - [embed-all, --pages, colsmol-256m]
+      - [embed-validate]
+      - [embed-all, --pages, colqwen2.5]
+      - [embed-validate, --only, colqwen2.5]
+    summary_files: [summary.json, summary.md, ledgers.json, results/tables/embed_text_report.json, results/tables/vision_bench.md, results/tables/vision_bench.json, results/tables/embed_validation.md, results/tables/embed_validation.json, results/tables/embed_pages_colsmol-256m.json, results/tables/embed_pages_colqwen2.5.json]
+    expected_hours: 9.0
+    time_budget_hours: 11.0

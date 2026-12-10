@@ -86,7 +86,7 @@ planning:
   goldset_size: 150              # verified questions the ablation sweep is planned for
   candidates: 260                # candidates proposed by the question generator
   judged_share: 0.4              # upper bound on the share of questions with a string answer (LLM-judged)
-  vision_subset_share: 0.25      # share of goldset questions inside the pipeline B/C document subset (D12)
+  vision_subset_share: 1.0       # pipeline B/C cover all 60 filings (Kaggle GPU, D41; was a 25% subset, D12)
   judge_validation_sample: 50
   chart_label_sample: 40
   output_tokens:                 # expected output tokens per call (incl. thinking tokens for Gemini)
@@ -307,3 +307,6 @@ models:
       backend: colpali
       arch: qwen2_5
       dim: 128
+      # ~3.8B parameters: float32 needs ~15 GB, more than one T4 holds, so it is spread over
+      # both T4s of a Kaggle "T4 x2" session (float16 fits one but can overflow to NaN)
+      device_map: auto

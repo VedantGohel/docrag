@@ -193,7 +193,7 @@ def collect_pages(
         return None, []
     cfg = vision[0]
     model_id = cfg.vision_embedder_model.hf_id
-    ns = vision_namespace(model_id)
+    ns = vision_namespace(model_id, cfg.vision_embedder_model.cuda_dtype)
     rows: list[PageRow] = []
     missing_images: list[str] = []
     seen: set[str] = set()
@@ -330,7 +330,7 @@ def export_offload(
             "preprocessing": "Image.open(png).convert('RGB') -> the colpali processor's "
             "process_images (it resizes); vision.image_max_side applies to images sent to "
             "the VLM answerer, not to page embeddings",
-            "namespace": vision_namespace(vm.hf_id),
+            "namespace": vision_namespace(vm.hf_id, vm.cuda_dtype),
             "key": "sha256 content_key('page', hf_id, png file bytes)",
             "doc_ids": sorted({p.doc_id for p in pages}),
             "n_pages": len(pages),

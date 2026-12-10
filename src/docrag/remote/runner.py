@@ -34,6 +34,7 @@ MODELS = Path("/tmp/docrag-models")
 # also exits 2 on a usage error, so 2 counts as a ceiling stop only with its "STOPPED:" line
 QUOTA_STOP_CODE = 3
 CEILING_STOP_CODE = 2
+TIME_STOP_CODE = 4  # the session's time budget (DOCRAG_DEADLINE_TS) is used up
 LEDGER_DIRS = {"spend", "usage"}  # under the cache dir; merged via ledgers.json, never copied
 
 
@@ -49,7 +50,12 @@ def find_dir(root: Path, name: str, must_contain: str | None = None) -> Path | N
 
 
 def session_environment(
-    s: SessionConfig, session: str, work: Path, origin: str, state_dir: Path | None
+    s: SessionConfig,
+    session: str,
+    work: Path,
+    origin: str,
+    state_dir: Path | None,
+    started: float | None = None,
 ) -> dict[str, str]:
     env = {
         "DOCRAG_DATA_DIR": str(work / "data"),
@@ -60,6 +66,9 @@ def session_environment(
         "DOCRAG_DEVICE": "cuda" if s.gpu else "cpu",
         "HF_HOME": str(MODELS / "hf-home"),
     }
+    if s.time_budget_hours is not None:
+        start = started if started is not None else time.time()
+        env["DOCRAG_DEADLINE_TS"] = str(round(start + s.time_budget_hours * 3600))
     if state_dir is not None and (state_dir / "session_env.json").exists():
         laptop = json.loads((state_dir / "session_env.json").read_text(encoding="utf-8"))
         env.update({k: str(v) for k, v in laptop.items() if k.startswith("DOCRAG_")})
@@ -109,6 +118,8 @@ def step_status(code: int, ceiling_line: bool) -> str:
         return "ok"
     if code == QUOTA_STOP_CODE:
         return "stopped: quota or billing"
+    if code == TIME_STOP_CODE:
+        return "stopped: time budget"
     if code == CEILING_STOP_CODE and ceiling_line:
         return "stopped: spend ceiling"
     return "failed"
@@ -287,7 +298,7 @@ def main(
     repo = repo or REPO_ROOT
     origin = f"kaggle-{session}-{time.strftime('%Y%m%d-%H%M%S', time.gmtime(started))}"
     state_dir = find_dir(input_root, cfg.datasets["state"].slug, "ledgers.json")
-    env = {**os.environ, **session_environment(s, session, work, origin, state_dir)}
+    env = {**os.environ, **session_environment(s, session, work, origin, state_dir, started)}
     os.environ.update(env)  # this process too (ledger merging below, summary at the end)
     from docrag.config import get_settings
 

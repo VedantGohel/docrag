@@ -239,10 +239,13 @@ def test_human_review_steps_stop_the_checklist(monkeypatch: pytest.MonkeyPatch) 
     cfg = load_config(DEFAULT_BASE_CONFIG, inline=inline)
     labels = {f"chart{i}": {} for i in range(cfg.planning.chart_label_sample)}
     _write(ev / "chart_labels.json", json.dumps(labels))
-    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    # pipeline B on all filings (the default, D41): no subset to choose
+    assert "vision.doc_ids" not in next_step(DEFAULT_BASE_CONFIG, inline).command
+    subset = {**inline, "planning.vision_subset_share": 0.25}  # a CPU-only host (D12)
+    step = next_step(DEFAULT_BASE_CONFIG, subset)
     assert step.human and f"vision.doc_ids: [{ids[0]}]" in step.command
 
-    step = next_step(DEFAULT_BASE_CONFIG, {**inline, "vision.doc_ids": [ids[0]]})
+    step = next_step(DEFAULT_BASE_CONFIG, {**subset, "vision.doc_ids": [ids[0]]})
     assert step.command == "uv run docrag index --all-arms" and step.who == "laptop (CPU)"
 
 

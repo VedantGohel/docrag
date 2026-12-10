@@ -392,6 +392,75 @@ def eval_review(
     run_review(candidates, goldset, reviewer)
 
 
+@app.command("embed-all")
+def embed_all(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    set_: SetOpt = None,
+    texts: Annotated[
+        bool, typer.Option("--texts", help="Every text the 13 text indexes embed")
+    ] = False,
+    pages: Annotated[
+        str | None,
+        typer.Option("--pages", help="Every page of the pipeline B/C documents, this embedder"),
+    ] = None,
+) -> None:
+    """Compute embeddings straight into the content cache (Kaggle GPU; no index is written)."""
+    from docrag.offload.direct import embed_all_pages, embed_all_texts
+
+    inline = _parse_sets(set_)
+    if not texts and not pages:
+        raise typer.BadParameter("give --texts and/or --pages <embedder>")
+    if texts:
+        rep = embed_all_texts(base, inline)
+        for r in rep["rounds"]:
+            jobs = ", ".join(
+                f"{k} {v['texts']:,} in {v['seconds']:.0f} s" for k, v in r["jobs"].items()
+            )
+            console.print(f"round {r['round']}: {jobs or 'nothing missing'}", markup=False)
+        if not rep["complete"]:
+            raise typer.Exit(1)
+    if pages:
+        rep = embed_all_pages(base, inline, embedder=pages)
+        console.print(json.dumps(rep), markup=False)
+
+
+@app.command("embed-validate")
+def embed_validate(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    set_: SetOpt = None,
+    only: Annotated[
+        list[str] | None, typer.Option(help='"text" and/or page-embedder names (default: all)')
+    ] = None,
+) -> None:
+    """Recompute the saved GPU samples on the CPU and compare (results/tables/embed_validation.md)."""
+    from docrag.offload.direct import validate
+
+    res = validate(base, _parse_sets(set_), only=only)
+    for c in res["checks"]:
+        console.print(
+            f"{c['what']}: n={c['n']}, min cosine {c['min']}, passed {c['passed']}", markup=False
+        )
+    if not res["passed"]:
+        raise typer.Exit(1)
+
+
+@app.command("vision-bench")
+def vision_bench_cmd(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    pages: Annotated[int, typer.Option(help="Sample pages per candidate")] = 24,
+) -> None:
+    """Time ColSmol and ColQwen2.5 on sample pages (NaN/inf, memory) -> results/tables/vision_bench.md."""
+    from docrag.offload.direct import vision_bench
+
+    rep = vision_bench(base, n_pages=pages)
+    for r in rep["runs"]:
+        console.print(
+            f"{r['candidate']}: {r['status']}, {r.get('seconds_per_page', '-')} s/page, "
+            f"full corpus {r.get('full_corpus_hours', '-')} h",
+            markup=False,
+        )
+
+
 @app.command("review-pack")
 def review_pack(base: BaseOpt = DEFAULT_BASE_CONFIG, set_: SetOpt = None) -> None:
     """Bundle what eval-review and chart-label need into data/review_pack/: the candidates, a
@@ -864,11 +933,15 @@ def main() -> None:
     resets, "rerun the same command to continue") and exit with a distinct code instead of a
     traceback. Nothing is retried and no other model is tried.
     """
+    from docrag.utils.budget import EXIT_CODE_TIME_BUDGET, TimeBudgetStop
     from docrag.utils.cost import SpendCeilingExceeded
     from docrag.utils.usage import EXIT_CODE_QUOTA_STOP, QuotaStop
 
     try:
         app()
+    except TimeBudgetStop as e:
+        console.print(f"STOPPED (time budget): {e}", markup=False, highlight=False, soft_wrap=True)
+        raise SystemExit(EXIT_CODE_TIME_BUDGET) from None
     except QuotaStop as e:
         console.print(str(e), markup=False, highlight=False, soft_wrap=True)
         raise SystemExit(EXIT_CODE_QUOTA_STOP) from None

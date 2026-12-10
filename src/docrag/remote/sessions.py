@@ -35,6 +35,9 @@ class SessionConfig(StrictModel):
     steps: list[list[str]]  # `docrag` arguments, run in order; the first failure stops
     summary_files: list[str] = Field(default_factory=list)  # fetched by default
     expected_hours: float = Field(..., gt=0)
+    # Steps stop cleanly (exit 4) once this many hours have passed since the session started,
+    # before Kaggle's 12-hour limit ends the session and its output with it
+    time_budget_hours: float | None = Field(None, gt=0, le=11.5)
 
 
 class RemoteConfig(StrictModel):

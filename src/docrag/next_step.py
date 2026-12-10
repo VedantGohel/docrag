@@ -457,7 +457,8 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
             f"{ev['chart_labels']}/{p.chart_label_sample} charts labeled.",
             human=True,
         )
-    if not cfg.vision.doc_ids and not cfg.vision.max_docs:
+    # A subset only when pipeline B cannot cover the corpus (D12 on a CPU; D41: all 60 on Kaggle)
+    if not cfg.vision.doc_ids and not cfg.vision.max_docs and p.vision_subset_share < 1.0:
         docs_for_b = suggest_vision_docs(cfg)
         return Step(
             "Choose the pipeline B/C document subset",

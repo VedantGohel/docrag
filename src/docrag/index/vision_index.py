@@ -36,9 +36,15 @@ from docrag.utils.logging import get_logger
 log = get_logger(__name__)
 
 
-def vision_namespace(hf_id: str) -> str:
-    """Cache namespace of a page embedder's multivectors (shared with the GPU offload)."""
-    return f"vemb:{hf_id}"
+def vision_namespace(hf_id: str, dtype: str = "float32") -> str:
+    """Cache namespace of a page embedder's multivectors (shared with the GPU offload).
+    float32 vectors (CPU, or a GPU in float32) share one namespace; other dtypes are kept apart."""
+    return f"vemb:{hf_id}" if dtype == "float32" else f"vemb:{hf_id}@{dtype}"
+
+
+def embedder_namespace(embedder: Any) -> str:
+    """The namespace of the vectors this embedder produces (its model id and effective dtype)."""
+    return vision_namespace(embedder.model_id, getattr(embedder, "effective_dtype", "float32"))
 
 
 def page_key(hf_id: str, image_bytes: bytes) -> str:
@@ -75,6 +81,9 @@ class ColPaliEmbedder:
         self.dim = model_cfg.dim
         self.batch_size = batch_size
         self.device = device or resolve_device(get_settings().docrag_device)
+        # float32 on the CPU; on a GPU the configured dtype (float32 by default: a T4 has no
+        # bfloat16 and float16 can overflow, so the GPU vectors match the CPU's)
+        self.effective_dtype = model_cfg.cuda_dtype if self.device == "cuda" else "float32"
         self._model: Any = None
         self._proc: Any = None
 
@@ -94,12 +103,22 @@ class ColPaliEmbedder:
         if arch not in classes:
             raise ValueError(f"unknown vision arch {arch}")
         mcls, pcls = (getattr(cm, n) for n in classes[arch])
-        dtype = torch.bfloat16 if self.device == "cuda" else torch.float32
-        log.info("loading vision embedder %s (%s) on %s", self.model_id, arch, self.device)
+        dtype = getattr(torch, self.effective_dtype)
+        device_map = (
+            "auto" if self.device == "cuda" and self.model_cfg.device_map == "auto" else self.device
+        )
+        log.info(
+            "loading vision embedder %s (%s) on %s (%s, device_map %s)",
+            self.model_id,
+            arch,
+            self.device,
+            self.effective_dtype,
+            device_map,
+        )
         self._model = mcls.from_pretrained(
             self.model_id,
             torch_dtype=dtype,
-            device_map=self.device,
+            device_map=device_map,
             cache_dir=str(get_settings().models_dir / "hf"),
         ).eval()
         self._proc = pcls.from_pretrained(
@@ -246,7 +265,7 @@ def build_vision_index(
             path = page_image_path(pd.doc.doc_id, pg.page, cfg.ingest.dpi)
             if cache is not None:
                 key = page_key(embedder.model_id, path.read_bytes())
-                hit = cache.get(vision_namespace(embedder.model_id), key)
+                hit = cache.get(embedder_namespace(embedder), key)
                 if hit is not None:
                     cached.append((cid, pg.page, multivector_from_cache(hit)))
                     continue
@@ -265,7 +284,7 @@ def build_vision_index(
                 for (_cid, page, _), mv in zip(batch, mvs, strict=True):
                     path = page_image_path(pd.doc.doc_id, page, cfg.ingest.dpi)
                     cache.set(
-                        vision_namespace(embedder.model_id),
+                        embedder_namespace(embedder),
                         page_key(embedder.model_id, path.read_bytes()),
                         multivector_to_cache(mv),
                     )

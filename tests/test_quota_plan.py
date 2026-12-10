@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
@@ -65,7 +66,8 @@ def test_sweep_arms_cover_base_and_every_arm_file() -> None:
     assert set(arms) == {"base"} | {f.stem for f in list_ablation_files()}
     p = cfg.planning
     assert arms["base"]["questions"] == p.goldset_size
-    assert arms["pipeline_B"]["questions"] == arms["pipeline_C"]["questions"] == 38  # 25% of 150
+    bc = math.ceil(p.goldset_size * p.vision_subset_share)  # all 150 since D41 (was 25%, D12)
+    assert arms["pipeline_B"]["questions"] == arms["pipeline_C"]["questions"] == bc
     assert arms["qt_hyde"]["query_transform"] == "hyde"
     assert arms["generator_alt"]["answer_role"] == "generator_alt"
     assert arms["base"]["judged"] == 60  # 40% of 150
@@ -92,7 +94,8 @@ def test_plan_workload_matches_the_corpus_and_the_arms(
 
     arms = plan.arms
     n_small = sum(a["questions"] for a in arms if a["answer_role"] == "answerer")
-    assert loads[("ablation: answers", small)].calls == n_small == 23 * 150 + 2 * 38 - 150
+    bc = math.ceil(150 * cfg.planning.vision_subset_share)
+    assert loads[("ablation: answers", small)].calls == n_small == 23 * 150 + 2 * bc - 150
     assert loads[("ablation: answers", large)].calls == 150
     assert loads[("ablation: query transforms", small)].calls == 3 * 150
     assert loads[("ablation: judge", gemini)].calls == sum(a["judged"] for a in arms)

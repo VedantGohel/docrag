@@ -553,6 +553,11 @@ class VisionEmbedderModelConfig(StrictModel):
     backend: Literal["colpali", "stub"] = "colpali"
     arch: Literal["idefics3", "qwen2", "qwen2_5", "paligemma"] = "idefics3"
     dim: int = Field(128, ge=1)
+    # On a GPU: the weights' dtype (the CPU always runs float32) and the placement: "single" =
+    # one GPU, "auto" = spread over every visible GPU (a model too large for one T4 in fp32).
+    # Vectors from another dtype are cached apart (vision_namespace).
+    cuda_dtype: Literal["float32", "float16", "bfloat16"] = "float32"
+    device_map: Literal["single", "auto"] = "single"
 
 
 class ModelsConfig(StrictModel):

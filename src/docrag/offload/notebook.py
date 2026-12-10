@@ -36,9 +36,15 @@ def split_cells(source: str) -> list[tuple[str, str]]:
 
 def build_notebook(source: str) -> dict[str, Any]:
     cells = []
-    for kind, text in split_cells(source):
+    for i, (kind, text) in enumerate(split_cells(source)):
         lines = text.splitlines(keepends=True)
-        cell: dict[str, Any] = {"cell_type": kind, "metadata": {}, "source": lines}
+        # stable ids: nbformat 4.5 requires them (missing ids will become an error)
+        cell: dict[str, Any] = {
+            "cell_type": kind,
+            "id": f"cell-{i}",
+            "metadata": {},
+            "source": lines,
+        }
         if kind == "code":
             cell.update({"execution_count": None, "outputs": []})
         cells.append(cell)

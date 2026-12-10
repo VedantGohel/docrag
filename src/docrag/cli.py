@@ -10,7 +10,7 @@ import json
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.table import Table
@@ -841,6 +841,13 @@ def _mb(n: int) -> str:
     return f"{n / 1e6:,.1f} MB"
 
 
+def _sizes(files: list[dict[str, Any]]) -> str:
+    known = [f["bytes"] for f in files if f["bytes"] is not None]
+    if files and len(known) == len(files):
+        return f"{_mb(sum(known))} in total"
+    return "sizes not reported by the Kaggle CLI"
+
+
 @kaggle_app.command("upload-raw")
 def kaggle_upload_raw() -> None:
     """Create or update the private dataset docrag-raw: the 60 re-rendered PDFs and the manifest
@@ -954,11 +961,10 @@ def kaggle_outputs(session: SessionArg) -> None:
     from docrag.remote.kaggle import list_outputs
 
     files = list_outputs(session)
-    for f in sorted(files, key=lambda f: -f["bytes"])[:40]:
-        console.print(f"{_mb(f['bytes']):>12}  {f['name']}", markup=False)
-    console.print(
-        f"{len(files)} files, {_mb(sum(f['bytes'] for f in files))} in total", markup=False
-    )
+    for f in sorted(files, key=lambda f: -(f["bytes"] or 0))[:40]:
+        size = _mb(f["bytes"]) if f["bytes"] is not None else "?"
+        console.print(f"{size:>12}  {f['name']}", markup=False)
+    console.print(f"{len(files)} files, {_sizes(files)}", markup=False)
 
 
 @kaggle_app.command("fetch")
@@ -980,16 +986,27 @@ def kaggle_fetch(
 ) -> None:
     """Download the session's summaries (sizes shown first) and merge its ledgers into this
     laptop's, so the spend ceilings stay global. ``--review`` fetches the review pack instead."""
-    from docrag.remote.kaggle import REVIEW_PREFIX, fetch, list_outputs
+    from docrag.offload.common import read_json
+    from docrag.remote.kaggle import REVIEW_PREFIX, KaggleError, fetch, list_outputs, staging_root
 
-    files = list_outputs(session)
-    total = sum(f["bytes"] for f in files)
-    console.print(f"session {session} outputs: {len(files)} files, {_mb(total)}", markup=False)
-    if review:
-        pack = [f for f in files if f["name"].startswith(REVIEW_PREFIX)]
-        console.print(
-            f"review pack: {len(pack)} files, {_mb(sum(f['bytes'] for f in pack))}", markup=False
+    if large or review:  # the summaries alone are small; list before a big download
+        try:
+            files = list_outputs(session)
+            console.print(
+                f"session {session} outputs: {len(files)} files, {_sizes(files)}", markup=False
+            )
+        except KaggleError as e:
+            console.print(f"could not list the outputs ({e}); downloading anyway", markup=False)
+    if review:  # its size from the manifest fetched with the summaries
+        manifest = read_json(
+            staging_root() / "outputs" / session / REVIEW_PREFIX / "review_pack.json"
         )
+        if manifest:
+            console.print(
+                f"review pack: {len(manifest.get('files', []))} files, "
+                f"{_mb(manifest.get('bytes', 0))}",
+                markup=False,
+            )
     res = fetch(session, large=large, review=review, overwrite=overwrite)
     n, size = res["files"]
     console.print(f"downloaded {n} files ({_mb(size)}) to {res['dest']}", markup=False)

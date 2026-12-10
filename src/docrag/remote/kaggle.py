@@ -298,14 +298,33 @@ def status(session: str, cfg: RemoteConfig | None = None) -> str:
     return (res.stdout + res.stderr).strip()
 
 
-def list_outputs(session: str, cfg: RemoteConfig | None = None) -> list[dict[str, Any]]:
-    """Output files of the session's latest run, with sizes (bytes)."""
+def list_outputs(
+    session: str, cfg: RemoteConfig | None = None, max_pages: int = 100
+) -> list[dict[str, Any]]:
+    """Output files of the session's latest run, 200 per call (the CLI's maximum). The CLI
+    (2.2.x) reports base names only and no reliable size: ``bytes`` is None unless it does."""
     cfg = cfg or load_remote_config()
     ref = f"{username()}/{cfg.session(session).slug}"
-    res = run(["kernels", "files", ref, "--format", "json", "--page-size", "1000"], timeout=600)
-    if res.returncode != 0:
-        raise KaggleError(f"kernels files: {res.stdout.strip()} {res.stderr.strip()}".strip())
-    return parse_file_listing(res.stdout)
+    files: list[dict[str, Any]] = []
+    token: str | None = None
+    for _ in range(max_pages):
+        args = ["kernels", "files", ref, "--format", "json", "--page-size", "200"]
+        res = run(args + (["--page-token", token] if token else []), timeout=600)
+        if res.returncode != 0:
+            raise KaggleError(f"kernels files: {res.stdout.strip()} {res.stderr.strip()}".strip())
+        token, page = parse_file_page(res.stdout)
+        files += page
+        if not token:
+            break
+    return files
+
+
+def parse_file_page(text: str) -> tuple[str | None, list[dict[str, Any]]]:
+    """One page of ``kernels files``: an optional "Next Page Token = ..." line, then JSON."""
+    m = re.match(r"\s*Next Page Token = (\S+)\s*\n", text)
+    return (
+        (m.group(1), parse_file_listing(text[m.end() :])) if m else (None, parse_file_listing(text))
+    )
 
 
 def parse_file_listing(text: str) -> list[dict[str, Any]]:
@@ -317,11 +336,12 @@ def parse_file_listing(text: str) -> list[dict[str, Any]]:
     out = []
     for it in items if isinstance(items, list) else []:
         name = it.get("name") or it.get("fileName") or it.get("ref") or ""
-        size = it.get("totalBytes") or it.get("size") or it.get("sizeBytes") or 0
+        # "size" is not used: CLI 2.2.x fills it with the same small number for every file
+        raw = it.get("totalBytes") or it.get("sizeBytes")
         try:
-            size = int(size)
+            size: int | None = int(raw) if raw is not None else None
         except (TypeError, ValueError):
-            size = 0
+            size = None
         out.append({"name": str(name), "bytes": size})
     return out
 
@@ -343,7 +363,9 @@ def fetch(
     ref = f"{username()}/{s.slug}"
     dest = staging_root() / "outputs" / session
     dest.mkdir(parents=True, exist_ok=True)
-    args = ["kernels", "output", ref, "-p", str(dest), "-o", "-q"]
+    # 200 per listing call (the CLI's maximum; its default of 20 means ~325 calls for
+    # Session 0's ~6,500 output files even when only the summaries are downloaded)
+    args = ["kernels", "output", ref, "-p", str(dest), "-o", "-q", "--page-size", "200"]
     if review:
         args += ["--file-pattern", "^" + re.escape(REVIEW_PREFIX)]
     elif not large:

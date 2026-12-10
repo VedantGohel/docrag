@@ -220,13 +220,13 @@ class FakeCLI:
             self.existing.add(
                 json.loads((Path(args[3]) / "dataset-metadata.json").read_text())["id"]
             )
-        elif args[:2] == ["kernels", "files"]:
-            out = json.dumps(
-                [
-                    {"name": "summary.json", "totalBytes": 900},
-                    {"name": "data/page_images/a.png", "totalBytes": 350000},
-                ]
-            )
+        elif args[:2] == ["kernels", "files"]:  # two pages, as CLI 2.2.x prints them
+            if "--page-token" not in args:
+                out = "Next Page Token = abc\n" + json.dumps(
+                    [{"name": "summary.json", "totalBytes": 900}]
+                )
+            else:
+                out = json.dumps([{"name": "a.png", "size": 906}])  # no usable size
         return subprocess.CompletedProcess(args, code, out, "")
 
 
@@ -284,10 +284,10 @@ def test_output_listing_and_summary_only_fetch(monkeypatch: pytest.MonkeyPatch) 
     fake = FakeCLI(existing=set())
     monkeypatch.setattr(kg, "run", fake)
     files = kg.list_outputs("0")
-    assert files == [
-        {"name": "summary.json", "bytes": 900},
-        {"name": "data/page_images/a.png", "bytes": 350000},
-    ]
+    assert files == [{"name": "summary.json", "bytes": 900}, {"name": "a.png", "bytes": None}]
+    listing = [c for c in fake.calls if c[:2] == ["kernels", "files"]]
+    assert listing[0][listing[0].index("--page-size") + 1] == "200"  # the CLI's maximum
+    assert listing[1][listing[1].index("--page-token") + 1] == "abc"
     kg.fetch("0")
     call = next(c for c in fake.calls if c[:2] == ["kernels", "output"])
     pattern = call[call.index("--file-pattern") + 1]

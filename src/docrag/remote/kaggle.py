@@ -120,6 +120,57 @@ def stage_state(cfg: RemoteConfig, user: str) -> Path:
     return out
 
 
+def stage_eval(cfg: RemoteConfig, user: str) -> Path:
+    """The verified goldset and the chart labels (read, never changed), for Session B."""
+    d = cfg.datasets["eval"]
+    out = staging_root() / "datasets" / d.slug
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    eval_dir = get_settings().eval_dir
+    for name in ("goldset.jsonl", "chart_labels.json"):
+        if not (eval_dir / name).exists():
+            raise FileNotFoundError(f"{eval_dir / name} is missing: finish the review first")
+        shutil.copy2(eval_dir / name, out / name)
+    write_json(out / "dataset-metadata.json", _dataset_metadata(d.title, f"{user}/{d.slug}"))
+    return out
+
+
+def stage_resume(cfg: RemoteConfig, user: str, session: str = "B") -> Path:
+    """The results of the session's last fetched run (runs.duckdb and the per-run files), so a
+    rerun skips the runs that are done. Needs ``docrag kaggle fetch <session> --large`` first."""
+    d = cfg.datasets["resume"]
+    src = staging_root() / "outputs" / session / "results"
+    if not (src / "runs.duckdb").exists():
+        raise FileNotFoundError(
+            f"{src / 'runs.duckdb'} is missing: run `docrag kaggle fetch {session} --large` first"
+        )
+    out = staging_root() / "datasets" / d.slug
+    if out.exists():
+        shutil.rmtree(out)
+    (out / "results").mkdir(parents=True)
+    shutil.copy2(src / "runs.duckdb", out / "results" / "runs.duckdb")
+    if (src / "runs").is_dir():
+        shutil.copytree(src / "runs", out / "results" / "runs")
+    write_json(out / "dataset-metadata.json", _dataset_metadata(d.title, f"{user}/{d.slug}"))
+    return out
+
+
+def upload(kind: str, cfg: RemoteConfig | None = None) -> dict[str, Any]:
+    """Stage and upload the eval set (``eval``) or Session B's resume results (``resume``)."""
+    cfg = cfg or load_remote_config()
+    user = username()
+    stage = {"eval": stage_eval, "resume": stage_resume}[kind]
+    folder = stage(cfg, user)
+    ref = f"{user}/{cfg.datasets[kind].slug}"
+    action = upload_dataset(folder, ref, f"{kind} {time.strftime('%Y-%m-%d %H:%M')}")
+    wait_dataset_ready(ref)
+    n, size = dir_size(folder)
+    rec = {"dataset": ref, "action": action, "files": n - 1, "bytes": size}
+    write_json(folder.parent / f"{cfg.datasets[kind].slug}.uploaded.json", rec)
+    return rec
+
+
 def dataset_exists(ref: str) -> bool:
     return run(["datasets", "status", ref], timeout=300).returncode == 0
 
@@ -167,7 +218,9 @@ def pushed_commit() -> str:
     return head
 
 
-def render_kernel(cfg: RemoteConfig, session: str, user: str, commit: str) -> Path:
+def render_kernel(
+    cfg: RemoteConfig, session: str, user: str, commit: str, extra_datasets: tuple[str, ...] = ()
+) -> Path:
     s = cfg.session(session)
     out = staging_root() / "sessions" / session
     if out.exists():
@@ -176,7 +229,10 @@ def render_kernel(cfg: RemoteConfig, session: str, user: str, commit: str) -> Pa
     code_file = f"{s.slug}.ipynb"
     nb = render_session_notebook(cfg, session, commit)
     (out / code_file).write_text(json.dumps(nb, indent=1) + "\n", encoding="utf-8")
-    write_json(out / "kernel-metadata.json", kernel_metadata(cfg, session, user, code_file))
+    write_json(
+        out / "kernel-metadata.json",
+        kernel_metadata(cfg, session, user, code_file, extra_datasets),
+    )
     return out
 
 
@@ -185,23 +241,30 @@ def push(
     start: bool = False,
     cfg: RemoteConfig | None = None,
     accelerator: str | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     """Re-version the state dataset (laptop ledgers), then push the session notebook.
     ``start=False`` saves it without running (to attach the Kaggle Secrets first);
-    ``accelerator`` replaces the configured GPU (e.g. a fallback when the T4 queue is long)."""
+    ``accelerator`` replaces the configured GPU (e.g. a fallback when the T4 queue is long);
+    ``resume`` also attaches the resume dataset (``docrag kaggle upload resume``)."""
     cfg = cfg or load_remote_config()
     s = cfg.session(session)
     user = username()
     commit = pushed_commit()
-    raw_ref = f"{user}/{cfg.datasets['raw'].slug}"
-    if "raw" in s.datasets and not dataset_exists(raw_ref):
-        raise KaggleError(f"dataset {raw_ref} does not exist: run `docrag kaggle upload-raw` first")
+    extra = ("resume",) if resume else ()
+    for d in [*s.datasets, *extra]:
+        if d == "state":
+            continue
+        ref = f"{user}/{cfg.datasets[d].slug}"
+        if not dataset_exists(ref):
+            how = "upload-raw" if d == "raw" else f"upload {d}"
+            raise KaggleError(f"dataset {ref} does not exist: run `docrag kaggle {how}` first")
     state_ref = f"{user}/{cfg.datasets['state'].slug}"
     state_action = upload_dataset(
         stage_state(cfg, user), state_ref, f"ledgers before session {session}"
     )
     wait_dataset_ready(state_ref)
-    folder = render_kernel(cfg, session, user, commit)
+    folder = render_kernel(cfg, session, user, commit, extra)
     args = ["kernels", "push", "-p", str(folder)]
     gpu = (accelerator or cfg.accelerator) if s.gpu else None
     if gpu:
@@ -217,6 +280,7 @@ def push(
         "commit": commit,
         "started": start,
         "accelerator": gpu,
+        "resume": resume,
         "pushed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "state_dataset": state_action,
         "cli": res.stdout.strip(),

@@ -54,10 +54,10 @@ kaggle.com, go to **Add-ons -> Secrets** and tick `MISTRAL_API_KEY`, `GEMINI_API
 | 9 | Review candidates; label charts | `uv run docrag eval-review`, `uv run docrag chart-label` | you | ~6.5 h + ~2 h |
 | 10 | **Session A** (GPU, while you review): every embedding of the 13 text indexes (two-pass semantic chunking) in fp32 into the content cache, the ColSmol vs ColQwen2.5 benchmark, ColSmol and then ColQwen2.5 page embeddings for all 60 filings, the GPU-vs-CPU check (200 texts per model, 5 pages per page model); stops cleanly at its 11 h budget | `push A`, attach secrets, `push A --run`, `fetch A` | Kaggle T4 x2 | ~9 h (estimate) |
 | 11 | Gate 2: `docrag gate` (goldset >= 150 verified, 40 chart labels, Session A's check passed, no billing stop, worst-case sweep cost <= 85% of what is left of each provider's real balance and cap; with `--vision-arm`, the ColQwen2.5 arm's extra cost too) and `docrag ablate --dry-run` | `uv run docrag gate`, `uv run docrag ablate --dry-run` | laptop | - |
-| 12 | Upload `data/eval` (dataset `docrag-eval`); **Session B** (GPU): all indexes from Session A's cache, the 25-run sweep, the report, a demo screenshot | `push B` ... `fetch B --large` | Kaggle T4 + APIs | one or more sessions |
+| 12 | Upload the verified goldset and chart labels (dataset `docrag-eval`); **Session B** (GPU, `docrag-sb-sweep`): every index from Session A's cache on the scratch disk, the sweep (25 runs, 26 with the vision arm), the report, a demo screenshot; the output is results/ only. If it stops (time budget 10.5 h, checked between runs): `fetch B --large`, `upload resume`, `push B --run --resume` skips the finished runs | `uv run docrag kaggle upload eval`, `push B`, attach secrets, `push B --run`, `fetch B --large` | Kaggle T4 + APIs | ~6 h (estimate) |
 | 13 | Sanity check, then judge validation, final report, docs, commit results | `uv run docrag judge-validate`, `uv run docrag report` | you / laptop | ~1 h + writing |
 
-Session B is defined when Phase 3 starts; the times above are estimates until the sessions run.
+The times above are estimates until the sessions run.
 
 ## Rules on the laptop
 

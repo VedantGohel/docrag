@@ -268,6 +268,9 @@ def index(
                 keys.append(f"vision {cfg.vision_index_signature()}")
             if all(k in built for k in keys):
                 continue
+            from docrag.utils.budget import check_deadline
+
+            check_deadline(f"index --all-arms (before {name})")
             console.print(f"indexes for {name}: {', '.join(keys)}", markup=False)
             meta, vmeta = ensure_indexes(cfg, stub=stub)
             for k in keys:
@@ -578,6 +581,28 @@ def serve(
     uvicorn.run("docrag.api.main:app", host=host, port=port, reload=reload, log_config=None)
 
 
+@app.command("demo-screenshot")
+def demo_screenshot(
+    question: Annotated[str | None, typer.Option(help="Question to ask in the demo")] = None,
+    arm: ArmOpt = None,
+    port: Annotated[int, typer.Option()] = 8765,
+    install: Annotated[
+        bool, typer.Option(help="Install Chromium for Playwright first (Kaggle sessions)")
+    ] = False,
+) -> None:
+    """Serve the demo, ask one question in headless Chromium and save a screenshot of the
+    answer with its cited region (results/demo/demo.png, for the README). One generator call."""
+    from docrag.demo_shot import DEFAULT_QUESTION, capture, install_browser
+    from docrag.offload.common import write_json
+
+    if install:
+        install_browser()
+    out = get_settings().results_dir / "demo" / "demo.png"
+    info = capture(out, question or DEFAULT_QUESTION, port=port, arm=arm)
+    write_json(out.with_suffix(".json"), info)
+    console.print(f"wrote {out}: {info['meta']}", markup=False)
+
+
 @app.command("judge-validate")
 def judge_validate(
     run_hash: Annotated[
@@ -846,6 +871,28 @@ def kaggle_upload_raw() -> None:
     )
 
 
+@kaggle_app.command("upload")
+def kaggle_upload(
+    kind: Annotated[
+        str,
+        typer.Argument(
+            help="eval: the verified goldset and chart labels (dataset docrag-eval, before "
+            "Session B); resume: Session B's fetched results (docrag-b-resume, for a rerun)"
+        ),
+    ],
+) -> None:
+    """Create or update a private dataset for Session B (reads local files, never changes them)."""
+    from docrag.remote.kaggle import upload
+
+    if kind not in ("eval", "resume"):
+        raise typer.BadParameter("eval or resume")
+    rec = upload(kind)
+    console.print(
+        f"{rec['dataset']}: {rec['action']}, {rec['files']} files, {_mb(rec['bytes'])}; ready",
+        markup=False,
+    )
+
+
 @kaggle_app.command("push")
 def kaggle_push(
     session: SessionArg,
@@ -864,12 +911,19 @@ def kaggle_push(
             "when the T4 queue is long)"
         ),
     ] = None,
+    resume: Annotated[
+        bool,
+        typer.Option(
+            help="Also attach the resume dataset (`docrag kaggle upload resume`): a rerun of "
+            "Session B then skips the runs it finished before"
+        ),
+    ] = False,
 ) -> None:
     """Push a session notebook (pinned to HEAD, which must be on GitHub) and the laptop's
     ledgers (dataset docrag-state)."""
     from docrag.remote.kaggle import push
 
-    rec = push(session, start=run, accelerator=accelerator)
+    rec = push(session, start=run, accelerator=accelerator, resume=resume)
     console.print(
         f"{rec['kernel']} at {rec['commit'][:12]}"
         + (f" on {rec['accelerator']}" if rec.get("accelerator") else "")

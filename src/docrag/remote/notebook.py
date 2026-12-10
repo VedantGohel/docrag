@@ -43,7 +43,13 @@ def render_session_notebook(
     return nb
 
 
-def kernel_metadata(cfg: RemoteConfig, session: str, user: str, code_file: str) -> dict[str, Any]:
+def kernel_metadata(
+    cfg: RemoteConfig,
+    session: str,
+    user: str,
+    code_file: str,
+    extra_datasets: tuple[str, ...] = (),
+) -> dict[str, Any]:
     s = cfg.session(session)
     return {
         "id": f"{user}/{s.slug}",
@@ -55,7 +61,9 @@ def kernel_metadata(cfg: RemoteConfig, session: str, user: str, code_file: str) 
         "enable_gpu": s.gpu,
         "enable_tpu": False,
         "enable_internet": True,
-        "dataset_sources": [f"{user}/{cfg.datasets[d].slug}" for d in s.datasets],
+        "dataset_sources": [
+            f"{user}/{cfg.datasets[d].slug}" for d in [*s.datasets, *extra_datasets]
+        ],
         "competition_sources": [],
         "kernel_sources": [f"{user}/{cfg.sessions[src].slug}" for src in s.sources],
         "model_sources": [],

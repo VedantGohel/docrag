@@ -271,7 +271,19 @@ def test_session_a_starts_before_the_review_and_runs_meanwhile(
     assert step.human and "limits" in step.title  # before the sweep, not before Session E
     confirmed = {**_inline(confirmed=True), **_repair_off()}
     step = next_step(DEFAULT_BASE_CONFIG, confirmed)
-    assert step.human and step.command == "uv run docrag ablate --dry-run" and "Gate" in step.title
+    gate_cmd = "uv run docrag gate; uv run docrag ablate --dry-run"
+    assert not step.human and step.command == gate_cmd and "Gate" in step.title
+    kaggle = get_settings().data_dir / "kaggle"
+    failing = {"sweep_ok": False, "checks": [{"check": "budget", "ok": False}]}
+    _write(kaggle / "gate.json", json.dumps(failing))
+    step = next_step(DEFAULT_BASE_CONFIG, confirmed)
+    assert step.human and step.command == gate_cmd and "budget" in step.why
+    _write(kaggle / "gate.json", json.dumps({"sweep_ok": True, "checks": []}))
+    step = next_step(DEFAULT_BASE_CONFIG, confirmed)
+    assert step.command == "uv run docrag kaggle upload eval"
+    _write(kaggle / "datasets" / "docrag-eval.uploaded.json", "{}")
+    step = next_step(DEFAULT_BASE_CONFIG, confirmed)
+    assert step.command == "uv run docrag kaggle push B"
 
 
 def test_vision_subset_suggestion_covers_the_planned_share() -> None:

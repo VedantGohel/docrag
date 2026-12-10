@@ -38,6 +38,10 @@ class SessionConfig(StrictModel):
     # Steps stop cleanly (exit 4) once this many hours have passed since the session started,
     # before Kaggle's 12-hour limit ends the session and its output with it
     time_budget_hours: float | None = Field(None, gt=0, le=11.5)
+    # Data, indexes and the content cache on the session's scratch disk instead of the output:
+    # only results/, the summary and the ledgers are kept (Session B's indexes would not fit
+    # in Kaggle's 20 GB output)
+    scratch: bool = False
 
 
 class RemoteConfig(StrictModel):

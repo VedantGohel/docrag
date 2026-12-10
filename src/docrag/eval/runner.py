@@ -51,6 +51,7 @@ from docrag.schemas import (
     QuestionScore,
     RunSummary,
 )
+from docrag.utils.budget import check_deadline
 from docrag.utils.cost import SpendCeilingExceeded, get_tracker
 from docrag.utils.logging import get_console, get_logger, new_request_id
 from docrag.utils.usage import QuotaStop
@@ -456,6 +457,8 @@ def run_ablations(
         return []
     out: list[RunSummary] = []
     for cfg, factor in todo:
+        # between runs only: a finished run is saved, a cut-off one would be lost
+        check_deadline(f"the ablation sweep (before {cfg.run.name})")
         try:
             out.append(
                 run_eval(

@@ -432,6 +432,17 @@ Profile name: `cpu_api` (see `results/env.json`).
   `configs/ablations_optional/vision_colqwen.yaml` (pipeline B with ColQwen2.5, reference `pipeline_B`, factor
   `vision_embedder`) joins the sweep only if the owner agrees and its extra cost also passes the rule above
   (`docrag gate --vision-arm`); it then moves to `configs/ablations/` (26 runs).
+- **D43 (Session B design; 2026-12-10, before any run)** Session B (`docrag-sb-sweep`, T4) mounts Session A's
+  output (which carries E's and Session 0's data) and the eval dataset (`docrag-eval`: the verified goldset and
+  the chart labels, `docrag kaggle upload eval`). It is a *scratch* session: data, the content cache and every
+  index live in `/tmp/docrag-work`, because the 13 text indexes and the page-multivector index next to A's
+  ~10 GB of cache would not fit in Kaggle's 20 GB output; the output is results/ (runs.duckdb, per-run files,
+  tables, figures, logs, the demo screenshot), the summary (with disk use) and the ledgers. The copy checks free
+  space first. Steps: `index --all-arms` (vectors come from A's cache), `ablate` (base, baseline and every arm,
+  judge included), `report`, `demo-screenshot --install` (serves the demo, asks one question in headless
+  Chromium, saves results/demo/demo.png; one generator call). The time budget (10.5 h) is checked between index
+  builds and between runs, never inside a run. A rerun restores the earlier runs from the optional resume
+  dataset (`fetch B --large`, `upload resume`, `push B --run --resume`), so `ablate` skips them.
 
 ## Phase log
 

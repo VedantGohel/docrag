@@ -10,7 +10,12 @@
 3. Steps: ``docrag <args>`` in order; the first failure stops (a spend-ceiling or quota stop is
    reported as "stopped", the work done so far is kept).
 4. Output: ``summary.json`` / ``summary.md`` (steps, counts, spend in total and per family,
-   this session's spend) and ``ledgers.json``.
+   this session's spend, disk use) and ``ledgers.json``.
+
+A ``scratch`` session (Session B) keeps data, indexes and the content cache on the scratch disk
+(``/tmp/docrag-work``) and only results/, the summary and the ledgers in the output. It also
+places the eval set (goldset, chart labels) where the config expects it, and restores the
+results of an earlier run from the optional resume dataset, so a rerun skips finished runs.
 """
 
 from __future__ import annotations
@@ -30,12 +35,15 @@ from docrag.remote.sessions import RemoteConfig, SessionConfig, load_remote_conf
 INPUT = Path("/kaggle/input")
 WORK = Path("/kaggle/working")
 MODELS = Path("/tmp/docrag-models")
+SCRATCH = Path("/tmp/docrag-work")  # data of a scratch session; not part of the output
 # Exit codes of `docrag` (cli.main): 3 = quota or billing stop; 2 = spend ceiling, but click
 # also exits 2 on a usage error, so 2 counts as a ceiling stop only with its "STOPPED:" line
 QUOTA_STOP_CODE = 3
 CEILING_STOP_CODE = 2
 TIME_STOP_CODE = 4  # the session's time budget (DOCRAG_DEADLINE_TS) is used up
 LEDGER_DIRS = {"spend", "usage"}  # under the cache dir; merged via ledgers.json, never copied
+EVAL_FILES = ("goldset.jsonl", "chart_labels.json")  # the eval dataset; goldset is required
+RESUME_FILES = ("runs.duckdb", "runs")  # under results/: what a rerun needs to skip done runs
 
 
 def find_dir(root: Path, name: str, must_contain: str | None = None) -> Path | None:
@@ -56,11 +64,13 @@ def session_environment(
     origin: str,
     state_dir: Path | None,
     started: float | None = None,
+    data_root: Path | None = None,
 ) -> dict[str, str]:
+    data = (data_root or work) / "data"
     env = {
-        "DOCRAG_DATA_DIR": str(work / "data"),
+        "DOCRAG_DATA_DIR": str(data),
         "DOCRAG_RESULTS_DIR": str(work / "results"),
-        "DOCRAG_CACHE_DIR": str(work / "data" / "cache"),
+        "DOCRAG_CACHE_DIR": str(data / "cache"),
         "DOCRAG_MODELS_DIR": str(MODELS),
         "DOCRAG_LEDGER_ORIGIN": origin,
         "DOCRAG_DEVICE": "cuda" if s.gpu else "cpu",
@@ -98,8 +108,9 @@ def place_raw(raw: Path, repo: Path) -> int:
     return n
 
 
-def mount_source(src: Path, work: Path) -> list[str]:
-    """Copy an earlier session's data/ and results/ in (not its ledgers)."""
+def mount_source(src: Path, work: Path, data_root: Path | None = None) -> list[str]:
+    """Copy an earlier session's data/ (to ``data_root``, default ``work``) and results/ in
+    (not its ledgers)."""
     copied = []
     for part in ("data", "results"):
         if not (src / part).exists():
@@ -108,9 +119,79 @@ def mount_source(src: Path, work: Path) -> list[str]:
         def ignore(directory: str, names: list[str]) -> set[str]:
             return LEDGER_DIRS & set(names) if Path(directory).name == "cache" else set()
 
-        shutil.copytree(src / part, work / part, dirs_exist_ok=True, ignore=ignore)
+        dest = (data_root or work) if part == "data" else work
+        shutil.copytree(src / part, dest / part, dirs_exist_ok=True, ignore=ignore)
         copied.append(part)
     return copied
+
+
+def tree_bytes(path: Path) -> int:
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file()) if path.exists() else 0
+
+
+def ensure_space(needed: int, root: Path, margin: float = 1.2) -> None:
+    """Fail before copying (not halfway) when the disk under ``root`` is too small."""
+    root.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(root).free
+    if needed * margin > free:
+        raise RuntimeError(
+            f"not enough disk under {root}: need ~{needed * margin / 1e9:.1f} GB, "
+            f"free {free / 1e9:.1f} GB"
+        )
+
+
+def disk_use(paths: dict[str, Path]) -> dict[str, dict[str, float]]:
+    out = {}
+    for name, path in paths.items():
+        if path.exists():
+            u = shutil.disk_usage(path)
+            out[name] = {
+                "path_gb": round(tree_bytes(path) / 1e9, 2),
+                "free_gb": round(u.free / 1e9, 1),
+                "total_gb": round(u.total / 1e9, 1),
+            }
+    return out
+
+
+def place_eval(src: Path, repo: Path, data_dir: Path, goldset: str) -> dict[str, int]:
+    """The eval dataset's files: the goldset where ``eval.goldset`` points (relative to the
+    repo) and both files in the data directory's eval/ (chart labels are read there)."""
+    if not (src / "goldset.jsonl").exists():
+        raise FileNotFoundError(f"goldset.jsonl is missing from the eval dataset ({src})")
+    placed = {}
+    for name in EVAL_FILES:
+        f = src / name
+        if not f.exists():
+            continue
+        targets = [data_dir / "eval" / name]
+        if name == "goldset.jsonl":
+            targets.append(Path(goldset) if Path(goldset).is_absolute() else repo / goldset)
+        for t in targets:
+            t.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, t)
+        placed[name] = (
+            sum(1 for line in f.read_text(encoding="utf-8").splitlines() if line.strip())
+            if name.endswith(".jsonl")
+            else len(json.loads(f.read_text(encoding="utf-8")))
+        )
+    return placed
+
+
+def restore_results(src: Path, work: Path) -> list[str]:
+    """An earlier run's runs.duckdb and per-run files (the resume dataset), so the sweep
+    skips the runs that are already done."""
+    restored = []
+    for name in RESUME_FILES:
+        f = src / "results" / name
+        if f.is_dir():
+            shutil.copytree(f, work / "results" / name, dirs_exist_ok=True)
+        elif f.exists():
+            (work / "results").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, work / "results" / name)
+        else:
+            continue
+        restored.append(name)
+    return restored
 
 
 def step_status(code: int, ceiling_line: bool) -> str:
@@ -193,6 +274,8 @@ def collect_summary(
     started: float,
     work: Path,
     repo: Path,
+    data_root: Path | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from docrag.config import load_config
     from docrag.ingest.pipeline import layout_dir, parsed_dir
@@ -233,7 +316,7 @@ def collect_summary(
             "layout_files": _docs_in(layout_dir(cfg)),
             "parsed_real": _docs_in(parsed_dir(cfg)),
             "parsed_stub": _docs_in(parsed_dir(cfg, stub=True)),
-            "page_images": len(list((work / "data" / "page_images").rglob("*.png"))),
+            "page_images": len(list(((data_root or work) / "data" / "page_images").rglob("*.png"))),
         },
         "corpus": _corpus_stats(work / "results"),
         "spend": {
@@ -246,6 +329,8 @@ def collect_summary(
             ),
         },
         "layout_signature": cfg.layout_signature(),
+        "disk": disk_use({"output": work, **({"scratch": data_root} if data_root else {})}),
+        **(extra or {}),
     }
     return summary
 
@@ -293,6 +378,7 @@ def main(
     input_root: Path = INPUT,
     work: Path = WORK,
     repo: Path | None = None,
+    scratch: Path = SCRATCH,
 ) -> dict[str, Any]:
     from docrag.config import REPO_ROOT
 
@@ -300,9 +386,13 @@ def main(
     cfg = cfg or load_remote_config()
     s = cfg.session(session)
     repo = repo or REPO_ROOT
+    data_root = scratch if s.scratch else None
     origin = f"kaggle-{session}-{time.strftime('%Y%m%d-%H%M%S', time.gmtime(started))}"
     state_dir = find_dir(input_root, cfg.datasets["state"].slug, "ledgers.json")
-    env = {**os.environ, **session_environment(s, session, work, origin, state_dir, started)}
+    env = {
+        **os.environ,
+        **session_environment(s, session, work, origin, state_dir, started, data_root),
+    }
     os.environ.update(env)  # this process too (ledger merging below, summary at the end)
     from docrag.config import get_settings
 
@@ -320,7 +410,25 @@ def main(
                 f"session {src}'s output ({cfg.sessions[src].slug}) is not mounted"
             )
         sources[src] = out
-        print(f"session {src}: copied {mount_source(out, work)}", flush=True)
+        if data_root is not None:
+            ensure_space(tree_bytes(out / "data"), data_root)
+        print(f"session {src}: copied {mount_source(out, work, data_root)}", flush=True)
+    extra: dict[str, Any] = {}
+    if "eval" in s.datasets:
+        ev = find_dir(input_root, cfg.datasets["eval"].slug, "goldset.jsonl")
+        if ev is None:
+            raise FileNotFoundError("the docrag-eval dataset is not attached to this notebook")
+        from docrag.config import load_config
+
+        goldset = load_config().eval.goldset
+        extra["eval"] = place_eval(ev, repo, Path(env["DOCRAG_DATA_DIR"]), goldset)
+        print(f"eval set placed: {extra['eval']}", flush=True)
+    if "resume" in cfg.datasets:
+        res = find_dir(input_root, cfg.datasets["resume"].slug, "results")
+        if res is not None:
+            extra["resumed"] = restore_results(res, work)
+            print(f"earlier results restored: {extra['resumed']}", flush=True)
+    print(f"disk: {disk_use({'output': work, 'scratch': data_root or work})}", flush=True)
     from docrag.ledgers import import_ledgers
 
     if state_dir is not None:
@@ -329,7 +437,7 @@ def main(
         if (out / "ledgers.json").exists():
             print(f"session {src} ledgers: {import_ledgers(out / 'ledgers.json')}", flush=True)
     steps = run_steps(s, env, work / "results" / "logs" / f"session-{session}")
-    summary = collect_summary(session, s, steps, origin, started, work, repo)
+    summary = collect_summary(session, s, steps, origin, started, work, repo, data_root, extra)
     (work / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     (work / "summary.md").write_text(render_summary_md(summary), encoding="utf-8")
     print(render_summary_md(summary), flush=True)

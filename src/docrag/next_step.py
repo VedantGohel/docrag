@@ -462,19 +462,40 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
     configs = sweep_configs(base, inline)
     from docrag.remote.sessions import load_remote_config
 
-    if "B" not in load_remote_config().sessions:
-        return Step(
-            "Gate: dry-run the sweep, then approve it",
-            "uv run docrag ablate --dry-run",
-            "Validates every arm and projects the sweep's cost in total and per provider against "
-            "the spend so far. After your approval, Session B (indexes from Session A's cache, "
-            "the 25 runs, the report) is defined and pushed.",
-            YOU,
-            "about 10 min",
-            "Session A is complete; the sweep needs your approval.",
-            human=True,
-        )
     sb = _remote_session("B")
+    if not sb["pushed"]:
+        root = settings.data_dir / "kaggle"
+        try:
+            gate = json.loads((root / "gate.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            gate = None
+        if not (gate and gate.get("sweep_ok")):
+            failed = [c["check"] for c in (gate or {}).get("checks", []) if not c.get("ok")]
+            return Step(
+                "Gate 2: check the conditions, dry-run the sweep",
+                "uv run docrag gate; uv run docrag ablate --dry-run",
+                "Session B starts only if the goldset has enough verified questions, the chart "
+                "labels are done, Session A's GPU-vs-CPU check passed, no billing stop is "
+                "recorded and the sweep's worst case fits every provider's remaining balance "
+                "with 15% headroom; otherwise top up or fix, then run it again.",
+                YOU if failed else LAPTOP,
+                "about 10 min",
+                f"The gate did not pass: {', '.join(failed)}."
+                if failed
+                else "Session A is complete; the gate has not been run.",
+                human=bool(failed),
+            )
+        name = load_remote_config().datasets["eval"].slug
+        if not (root / "datasets" / f"{name}.uploaded.json").exists():
+            return Step(
+                "Upload the eval set",
+                "uv run docrag kaggle upload eval",
+                "Creates the private dataset docrag-eval (the verified goldset and the chart "
+                "labels), which Session B mounts.",
+                f"{LAPTOP} -> Kaggle",
+                "about 5 min",
+                "The gate passed; docrag-eval has not been uploaded from this laptop.",
+            )
     if not sb["complete"]:
         return _remote_step("B", sb, cfg)
     from docrag.eval.runner import run_key

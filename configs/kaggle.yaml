@@ -35,7 +35,12 @@ datasets:
   eval:
     slug: docrag-eval
     title: DocRAG eval set
-    # goldset and chart labels (Phase 3)
+    # the verified goldset and the chart labels (`docrag kaggle upload eval`, before Session B)
+  resume:
+    slug: docrag-b-resume
+    title: DocRAG B resume
+    # Session B's fetched runs.duckdb and per-run files (`docrag kaggle upload resume`); attached
+    # only with `docrag kaggle push B --run --resume`, so a rerun skips the finished runs
 
 sessions:
   "0":
@@ -89,3 +94,21 @@ sessions:
     summary_files: [summary.json, summary.md, ledgers.json, results/tables/embed_text_report.json, results/tables/vision_bench.md, results/tables/vision_bench.json, results/tables/embed_validation.md, results/tables/embed_validation.json, results/tables/embed_pages_colsmol-256m.json, results/tables/embed_pages_colqwen2.5.json]
     expected_hours: 9.0
     time_budget_hours: 11.0
+
+  B:
+    slug: docrag-sb-sweep
+    title: DocRAG SB Sweep
+    what: Every index of the sweep from Session A's cache, the ablation sweep (base, baseline and every arm on the verified goldset, LLM judge included), the report and a demo screenshot
+    gpu: true
+    datasets: [raw, state, eval]
+    sources: ["A"]                 # A's output carries E's and Session 0's data too
+    required_secrets: [MISTRAL_API_KEY, GEMINI_API_KEY]
+    scratch: true                  # data, cache and indexes on /tmp; the output is results/ only
+    steps:
+      - [index, --all-arms]
+      - [ablate]
+      - [report]
+      - [demo-screenshot, --install]
+    summary_files: [summary.json, summary.md, ledgers.json, results/runs.duckdb, results/tables/runs_overview.md, results/tables/runs_overview.csv, results/tables/ablations_by_factor.md, results/tables/systems.md, results/tables/chart_hallucination.md, results/demo/demo.png, results/demo/demo.json]
+    expected_hours: 6.0
+    time_budget_hours: 10.5       # checked between index builds and between runs (a run is ~10-30 min)

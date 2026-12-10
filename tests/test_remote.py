@@ -156,6 +156,53 @@ def test_sources_are_copied_without_their_ledgers(tmp_path: Path) -> None:
     assert not (work / "data/cache/spend").exists() and not (work / "data/cache/usage").exists()
 
 
+def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path) -> None:
+    """Session B: data and cache on scratch, results in the output, the eval set where the
+    config reads it, the resume dataset's runs restored."""
+    repo, inputs = tmp_path / "repo", tmp_path / "input"
+    work, scratch = tmp_path / "working", tmp_path / "scratch"
+    files = {
+        "docrag-sa-embed/summary.json": "{}",
+        "docrag-sa-embed/data/cache/content/cache.db": "vectors",
+        "docrag-sa-embed/data/cache/spend/cache.db": "ledger",
+        "docrag-sa-embed/results/tables/embed_validation.md": "ok",
+        "docrag-eval/goldset.jsonl": '{"qid": "q1"}\n{"qid": "q2"}\n',
+        "docrag-eval/chart_labels.json": '{"c1": {}}',
+        "docrag-b-resume/results/runs.duckdb": "db",
+        "docrag-b-resume/results/runs/base.json": "{}",
+    }
+    for rel, text in files.items():
+        (inputs / rel).parent.mkdir(parents=True, exist_ok=True)
+        (inputs / rel).write_text(text, encoding="utf-8")
+    cfg = load_remote_config()
+    s = cfg.sessions["B"]
+    s.steps, s.gpu, s.datasets = [["config", "show"]], False, ["state", "eval"]
+    summary = runner.main("B", cfg=cfg, input_root=inputs, work=work, repo=repo, scratch=scratch)
+    get_settings.cache_clear()
+
+    assert summary["complete"]
+    assert (scratch / "data/cache/content/cache.db").exists()
+    spend = scratch / "data/cache/spend/cache.db"  # ledgers are merged, never copied
+    assert not spend.exists() or spend.read_bytes() != b"ledger"
+    assert not (work / "data").exists()  # nothing big in the output
+    assert (work / "results/tables/embed_validation.md").exists()
+    assert (repo / "data/eval/goldset.jsonl").exists()  # eval.goldset is relative to the repo
+    assert (scratch / "data/eval/chart_labels.json").exists()
+    assert summary["eval"] == {"goldset.jsonl": 2, "chart_labels.json": 1}
+    assert summary["resumed"] == ["runs.duckdb", "runs"]
+    assert (work / "results/runs/base.json").exists()
+    assert set(summary["disk"]) == {"output", "scratch"}
+
+
+def test_scratch_refuses_to_start_a_copy_that_cannot_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(runner.shutil, "disk_usage", lambda p: usage._replace(free=10))
+    with pytest.raises(RuntimeError, match="not enough disk"):
+        runner.ensure_space(100, tmp_path / "scratch")
+
+
 class FakeCLI:
     """Records Kaggle CLI calls; answers like the CLI would."""
 
@@ -284,3 +331,56 @@ def test_push_records_the_gpu_and_accepts_a_fallback(monkeypatch: pytest.MonkeyP
     assert pushed[pushed.index("--accelerator") + 1] == other
     assert kg.push("E")["accelerator"] is None  # a CPU session asks for no GPU
     assert "--accelerator" not in [c for c in fake.calls if c[:2] == ["kernels", "push"]][-1]
+
+
+def test_session_b_needs_the_eval_set_and_attaches_resume_only_when_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DOCRAG_KAGGLE_USERNAME", "someone")
+    get_settings.cache_clear()
+    fake = FakeCLI(existing={"someone/docrag-raw"})
+    monkeypatch.setattr(kg, "run", fake)
+    monkeypatch.setattr(kg, "pushed_commit", lambda: "b" * 40)
+    with pytest.raises(kg.KaggleError, match="upload eval"):
+        kg.push("B")
+    fake.existing.add("someone/docrag-eval")
+    kg.push("B")
+    meta_path = kg.staging_root() / "sessions" / "B" / "kernel-metadata.json"
+    meta = json.loads(meta_path.read_text())
+    assert "someone/docrag-eval" in meta["dataset_sources"]
+    assert "someone/docrag-b-resume" not in meta["dataset_sources"]
+    assert meta["kernel_sources"] == ["someone/docrag-sa-embed"]
+    with pytest.raises(kg.KaggleError, match="upload resume"):
+        kg.push("B", resume=True)
+    fake.existing.add("someone/docrag-b-resume")
+    assert kg.push("B", start=True, resume=True)["resume"] is True
+    meta = json.loads(meta_path.read_text())
+    assert "someone/docrag-b-resume" in meta["dataset_sources"]
+
+
+def test_upload_eval_stages_only_the_goldset_and_the_labels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DOCRAG_KAGGLE_USERNAME", "someone")
+    get_settings.cache_clear()
+    ev = get_settings().eval_dir
+    ev.mkdir(parents=True, exist_ok=True)
+    for name, text in {
+        "goldset.jsonl": '{"qid": "q1"}\n',
+        "chart_labels.json": "{}",
+        "candidates.jsonl": "{}\n",
+    }.items():
+        (ev / name).write_text(text, encoding="utf-8")
+    monkeypatch.setattr(kg, "run", FakeCLI(existing=set()))
+    rec = kg.upload("eval")
+    assert rec["dataset"] == "someone/docrag-eval" and rec["files"] == 2
+    staged = kg.staging_root() / "datasets" / "docrag-eval"
+    assert sorted(p.name for p in staged.iterdir()) == [
+        "chart_labels.json",
+        "dataset-metadata.json",
+        "goldset.jsonl",
+    ]
+    assert (kg.staging_root() / "datasets" / "docrag-eval.uploaded.json").exists()
+    assert (ev / "candidates.jsonl").exists()  # local files are read, never moved
+    with pytest.raises(FileNotFoundError, match="fetch B --large"):
+        kg.upload("resume")

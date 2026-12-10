@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image
 
 from docrag.config import PipelineConfig, VisionEmbedderModelConfig, get_settings
-from docrag.index.embedders import HashEmbedder, resolve_device
+from docrag.index.embedders import EMBED_STATS, HashEmbedder, resolve_device
 from docrag.index.store import (
     MultiVectorStore,
     dir_size_bytes,
@@ -30,9 +30,29 @@ from docrag.ingest.layout import clean_text, page_texts
 from docrag.ingest.render import page_image_path, render_document
 from docrag.ingest.textrepair import repair_mojibake
 from docrag.schemas import Chunk, ParsedDocument, RetrievedItem
+from docrag.utils.cache import content_key, get_cache
 from docrag.utils.logging import get_logger
 
 log = get_logger(__name__)
+
+
+def vision_namespace(hf_id: str) -> str:
+    """Cache namespace of a page embedder's multivectors (shared with the GPU offload)."""
+    return f"vemb:{hf_id}"
+
+
+def page_key(hf_id: str, image_bytes: bytes) -> str:
+    """Cache key of a page's multivector: the page image file's bytes and the model id."""
+    return content_key("page", hf_id, image_bytes)
+
+
+def multivector_to_cache(mv: np.ndarray) -> dict[str, Any]:
+    a = np.ascontiguousarray(mv, dtype=np.float32)
+    return {"shape": list(a.shape), "vec": a.tobytes()}
+
+
+def multivector_from_cache(value: dict[str, Any]) -> np.ndarray:
+    return np.frombuffer(value["vec"], dtype=np.float32).reshape(value["shape"])
 
 
 class VisionEmbedder(Protocol):
@@ -197,12 +217,16 @@ def build_vision_index(
     t0 = time.time()
     page_chunks: list[Chunk] = []
     n_new = 0
+    # Page multivectors are content-cached by image bytes (filled locally or by the GPU offload)
+    cache = None if stub else get_cache()
+    stats = EMBED_STATS.setdefault(f"vision:{embedder.model_id}", {"cached": 0, "embedded": 0})
     for pd in docs:
         texts = page_texts(pd.doc, cfg.corpus.max_pages_per_doc)
         if cfg.ingest.repair_mojibake:
             texts = {page: clean_text(repair_mojibake(t)) for page, t in texts.items()}
         render_document(pd.doc, cfg.ingest.dpi, cfg.corpus.max_pages_per_doc)
         pending: list[tuple[str, int, Image.Image]] = []
+        cached: list[tuple[str, int, np.ndarray]] = []
         for pg in pd.pages:
             cid = page_chunk_id(pd.doc.doc_id, pg.page)
             page_chunks.append(
@@ -219,17 +243,37 @@ def build_vision_index(
             )
             if cid in have:
                 continue
-            img = Image.open(page_image_path(pd.doc.doc_id, pg.page, cfg.ingest.dpi)).convert("RGB")
+            path = page_image_path(pd.doc.doc_id, pg.page, cfg.ingest.dpi)
+            if cache is not None:
+                key = page_key(embedder.model_id, path.read_bytes())
+                hit = cache.get(vision_namespace(embedder.model_id), key)
+                if hit is not None:
+                    cached.append((cid, pg.page, multivector_from_cache(hit)))
+                    continue
+            img = Image.open(path).convert("RGB")
             if isinstance(embedder, HashVisionEmbedder):
                 embedder.attach_text(img, texts.get(pg.page, ""))
             pending.append((cid, pg.page, img))
+        stats["cached"] += len(cached)
+        if cached:
+            store.upsert_pages((cid, pd.doc.doc_id, page, mv) for cid, page, mv in cached)
+            n_new += len(cached)
         for i in range(0, len(pending), 8):
             batch = pending[i : i + 8]
             mvs = embedder.embed_images([b[2] for b in batch])
+            if cache is not None:
+                for (_cid, page, _), mv in zip(batch, mvs, strict=True):
+                    path = page_image_path(pd.doc.doc_id, page, cfg.ingest.dpi)
+                    cache.set(
+                        vision_namespace(embedder.model_id),
+                        page_key(embedder.model_id, path.read_bytes()),
+                        multivector_to_cache(mv),
+                    )
             store.upsert_pages(
                 (cid, pd.doc.doc_id, page, mv)
                 for (cid, page, _), mv in zip(batch, mvs, strict=True)
             )
+            stats["embedded"] += len(batch)
             n_new += len(batch)
         log.info(
             "vision index: %s done (%d pages, %d new)", pd.doc.doc_id, len(pd.pages), len(pending)

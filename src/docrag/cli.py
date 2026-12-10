@@ -318,6 +318,49 @@ def index_plan_cmd(
     )
 
 
+@app.command("embed-export")
+def embed_export(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    set_: SetOpt = None,
+    stub: Annotated[
+        bool, typer.Option(help="Export from the stub-enriched parse (tests and dry runs only)")
+    ] = False,
+    vision: Annotated[
+        bool | None,
+        typer.Option(
+            "--vision/--no-vision",
+            help="Include the pipeline B/C page images (default: when vision.doc_ids is set)",
+        ),
+    ] = None,
+) -> None:
+    """Texts and pages the indexes need that are not in the embedding cache -> parquet + manifest
+    for the Kaggle GPU notebook (data/gpu_offload/<run-id>/input)."""
+    from docrag.offload.common import read_json
+    from docrag.offload.export import export_offload
+
+    run_dir = export_offload(base, _parse_sets(set_), stub=stub, vision=vision)
+    if run_dir is None:
+        console.print("nothing to export: every text and page is already in the embedding cache")
+        return
+    m = read_json(run_dir / "input" / "manifest.json") or {}
+    for e in m.get("text", []):
+        console.print(
+            f"{e['job']}: {e['n_texts']:,} texts to embed ({e['n_distinct']:,} distinct in the "
+            f"indexes), {len(e['shards'])} shards",
+            markup=False,
+        )
+    if m.get("vision"):
+        console.print(f"pages: {m['vision']['n_pages']:,}", markup=False)
+    waiting = sum((m.get("pending_semantic") or {}).values())
+    if waiting:
+        console.print(
+            f"semantic chunking: {waiting} filings export their chunks next time (after the "
+            "import, once their sentence vectors are cached)",
+            markup=False,
+        )
+    console.print(f"wrote {run_dir}; next: uv run docrag gpu-push {run_dir}", markup=False)
+
+
 @app.command("eval-candidates")
 def eval_candidates(
     base: BaseOpt = DEFAULT_BASE_CONFIG,

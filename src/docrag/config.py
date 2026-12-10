@@ -97,6 +97,10 @@ class Settings(BaseSettings):
     docrag_api_concurrency: int = 4
     # Time zone used when telling the user when a quota resets (IANA name)
     docrag_display_tz: str = "Asia/Kolkata"
+    # GPU offload: how to call the Kaggle CLI (its token lives in ~/.kaggle, never read here)
+    # and the Kaggle user; empty = read from `kaggle config view`.
+    docrag_kaggle_cli: str = "uvx --with six kaggle@latest"
+    docrag_kaggle_username: str | None = None
 
     @field_validator(
         "qdrant_url",
@@ -108,6 +112,7 @@ class Settings(BaseSettings):
         "hf_token",
         "docrag_index_dir",
         "docrag_edgar_user_agent",
+        "docrag_kaggle_username",
         mode="before",
     )
     @classmethod
@@ -340,6 +345,41 @@ class PlanningConfig(StrictModel):
     # After the re-parse: switch ingest.repair_mojibake off when corpus-stats reports at most
     # this many repaired elements (it was 39,783 before the encoding fix)
     repair_off_max_elements: int = Field(100, ge=0)
+    # GPU offload (Kaggle T4, fp32) throughput used by the index plan until a Kaggle run has
+    # reported measured numbers (`docrag embed-import` stores them). Assumptions, not measured.
+    gpu_tokens_per_s: dict[str, float] = Field(
+        default_factory=lambda: {"bge-m3": 2000.0, "bge-small": 20000.0, "e5-base": 8000.0}
+    )
+    gpu_seconds_per_page: float = Field(1.0, gt=0)
+    reranker_seconds_per_pair: float | None = Field(None, gt=0)  # set by a measurement
+
+
+class OffloadConfig(StrictModel):
+    """Computing the embeddings on a GPU elsewhere (``docrag embed-export`` -> Kaggle notebook ->
+    ``docrag embed-import``). Excluded from the run hash: the same models, revisions, texts and
+    settings give the same vectors wherever they are computed, which the import checks by
+    recomputing a sample on this machine."""
+
+    dir: str = "data/gpu_offload"
+    shard_texts: int = Field(4000, ge=1)  # texts per parquet shard
+    shard_pages: int = Field(100, ge=1)  # page images per vision shard
+    gpu_batch_size: int = Field(32, ge=1)
+    gpu_vision_batch_size: int = Field(4, ge=1)
+    # Kaggle GPU sessions end at 12 h: stop starting new shards after this many hours
+    time_budget_hours: float = Field(11.0, gt=0)
+    validate_texts: int = Field(200, ge=0)  # per text model, recomputed on CPU at import
+    validate_pages: int = Field(5, ge=0)
+    min_cosine: float = Field(0.9999, gt=0.0, le=1.0)
+    kaggle_dataset: str = "docrag-embed-input"
+    kaggle_kernel: str = "docrag-embed"
+    kaggle_accelerator: str = "NvidiaTeslaT4"
+    # Tried in order when the default PyPI torch wheel sees no GPU on the Kaggle machine
+    torch_index_urls: list[str] = Field(
+        default_factory=lambda: [
+            "https://download.pytorch.org/whl/cu126",
+            "https://download.pytorch.org/whl/cu128",
+        ]
+    )
 
 
 class EvalConfig(StrictModel):
@@ -531,6 +571,7 @@ class PipelineConfig(StrictModel):
     generation: GenerationConfig = Field(default_factory=GenerationConfig)
     eval: EvalConfig = Field(default_factory=EvalConfig)
     planning: PlanningConfig = Field(default_factory=PlanningConfig)
+    offload: OffloadConfig = Field(default_factory=OffloadConfig)
     models: ModelsConfig
 
     # -- cross references -------------------------------------------------------------
@@ -630,6 +671,7 @@ class PipelineConfig(StrictModel):
         for role in self.models.llm_keys():  # rate limits pace calls; they never change results
             d["models"][role].pop("limits", None)
         d.pop("planning", None)  # quota-plan assumptions; the pipeline never reads them
+        d.pop("offload", None)  # where embeddings are computed, not what they are
         return d
 
     def canonical_json(self) -> str:

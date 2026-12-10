@@ -97,6 +97,25 @@ planning:
     query_transform: 120
     judge: 300
   rpd_scenarios: [1000, 500, 250, 100, 20]   # "what if the daily request limit is lower" table
+  # Kaggle T4 fp32 throughput for the index plan until a Kaggle run reports measured numbers
+  gpu_tokens_per_s: {bge-m3: 2000, bge-small: 20000, e5-base: 8000}   # assumptions
+  gpu_seconds_per_page: 1.0      # ColSmol on a T4 (assumption)
+
+# GPU offload of the embeddings (docrag embed-export -> Kaggle notebook -> docrag embed-import).
+# Not part of the run hash: same models, revisions, texts and settings, validated on import.
+offload:
+  dir: data/gpu_offload
+  shard_texts: 4000
+  shard_pages: 100
+  gpu_batch_size: 32
+  gpu_vision_batch_size: 4
+  time_budget_hours: 11.0        # Kaggle GPU sessions end at 12 h; stop starting new shards here
+  validate_texts: 200            # per text model, recomputed on this CPU at import
+  validate_pages: 5
+  min_cosine: 0.9999
+  kaggle_dataset: docrag-embed-input
+  kaggle_kernel: docrag-embed
+  kaggle_accelerator: NvidiaTeslaT4   # GPU T4 x2
 
 # ---------------------------------------------------------------------------------------------
 # Models. All LLM/VLM roles go through the `openai_compatible` provider.

@@ -18,6 +18,23 @@ from docrag.utils.logging import get_logger
 
 log = get_logger(__name__)
 
+# Texts encoded per block before their vectors are written to the cache
+ENCODE_BLOCK = 256
+# Per model id: texts served from the cache vs. embedded on this machine, this process.
+# `docrag index --all-arms` prints it (zero embedded after a GPU offload import).
+EMBED_STATS: dict[str, dict[str, int]] = {}
+
+
+def embedding_namespace(hf_id: str) -> str:
+    """Cache namespace of a text embedder's vectors (shared with the GPU offload)."""
+    return f"emb:{hf_id}"
+
+
+def embedding_key(encode_input: str, max_length: int) -> str:
+    """Cache key of one vector: the exact string given to the model (prefix included) and
+    ``embedder.max_length``. The GPU offload exports and imports by this key."""
+    return content_key(encode_input, max_length)
+
 
 class BaseEmbedder(Protocol):
     model_id: str
@@ -74,30 +91,43 @@ class STEmbedder:
         return self._model
 
     def _embed(self, texts: Sequence[str], prefix: str) -> np.ndarray:
-        ns = f"emb:{self.model_id}"
+        ns = embedding_namespace(self.model_id)
         out = np.zeros((len(texts), self.dim), dtype=np.float32)
         todo: list[int] = []
         for i, t in enumerate(texts):
-            hit = self.cache.get(ns, content_key(prefix + t, self.selection.max_length))
+            hit = self.cache.get(ns, embedding_key(prefix + t, self.selection.max_length))
             if hit is not None:
                 out[i] = np.frombuffer(hit, dtype=np.float32)
             else:
                 todo.append(i)
+        stats = EMBED_STATS.setdefault(self.model_id, {"cached": 0, "embedded": 0})
+        stats["cached"] += len(texts) - len(todo)
         if todo:
             model = self._load()
-            batch = [prefix + texts[i] for i in todo]
-            vecs = model.encode(
-                batch,
-                batch_size=self.selection.batch_size,
-                normalize_embeddings=self.model_cfg.normalize,
-                convert_to_numpy=True,
-                show_progress_bar=len(batch) > 64,
-            ).astype(np.float32)
-            for j, i in enumerate(todo):
-                out[i] = vecs[j]
-                self.cache.set(
-                    ns, content_key(prefix + texts[i], self.selection.max_length), vecs[j].tobytes()
-                )
+            # Encode and cache block by block, so an interrupted run keeps what it computed.
+            for start in range(0, len(todo), ENCODE_BLOCK):
+                block = todo[start : start + ENCODE_BLOCK]
+                batch = [prefix + texts[i] for i in block]
+                vecs = model.encode(
+                    batch,
+                    batch_size=self.selection.batch_size,
+                    normalize_embeddings=self.model_cfg.normalize,
+                    convert_to_numpy=True,
+                    show_progress_bar=len(batch) > 64,
+                ).astype(np.float32)
+                for j, i in enumerate(block):
+                    out[i] = vecs[j]
+                    self.cache.set(
+                        ns, embedding_key(batch[j], self.selection.max_length), vecs[j].tobytes()
+                    )
+                stats["embedded"] += len(block)
+                if len(todo) > ENCODE_BLOCK:
+                    log.info(
+                        "%s: embedded %d/%d texts on this machine",
+                        self.model_id,
+                        min(start + ENCODE_BLOCK, len(todo)),
+                        len(todo),
+                    )
         return out
 
     def embed_docs(self, texts: Sequence[str]) -> np.ndarray:

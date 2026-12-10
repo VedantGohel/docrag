@@ -96,15 +96,11 @@ def build_review_pack(
             _copy(crop, out, crop_rel)
             charts += 1
 
-    files = sorted(
-        (
-            {"path": p.relative_to(out).as_posix(), "bytes": p.stat().st_size}
-            for p in out.rglob("*")
-            if p.is_file()
-        ),
-        key=lambda f: str(f["path"]),
+    sizes = sorted(
+        (p.relative_to(out).as_posix(), p.stat().st_size) for p in out.rglob("*") if p.is_file()
     )
-    manifest = {
+    files: list[dict[str, Any]] = [{"path": rel, "bytes": size} for rel, size in sizes]
+    manifest: dict[str, Any] = {
         "format": FORMAT,
         "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "parse_signature": cfg.parse_signature(),
@@ -116,7 +112,7 @@ def build_review_pack(
         "chart_crops": charts,
         "charts_without_crop": missing_crops,
         "files": files,
-        "bytes": sum(f["bytes"] for f in files),
+        "bytes": sum(size for _, size in sizes),
     }
     (out / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     return manifest

@@ -1,0 +1,7 @@
+# Optional arm (PROGRESS.md D42): the vision retriever, ColQwen2.5 instead of ColSmol, compared
+# with pipeline_B (one factor: vision.embedder; everything else as in pipeline_B). Session A
+# computes both page embeddings for all 60 filings. It joins the sweep (moved to
+# configs/ablations/) only when `docrag gate --vision-arm` passes, including its extra cost.
+run: {name: vision_colqwen, reference: pipeline_B}
+pipeline: B
+vision: {embedder: colqwen2.5}

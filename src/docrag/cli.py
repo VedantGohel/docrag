@@ -19,7 +19,7 @@ from docrag.config import (
     ABLATIONS_DIR,
     DEFAULT_BASE_CONFIG,
     PipelineConfig,
-    ablation_factor,
+    arm_factor,
     diff_factors,
     get_settings,
     list_ablation_files,
@@ -170,8 +170,10 @@ def config_arms(base: BaseOpt = DEFAULT_BASE_CONFIG) -> None:
             )
             continue
         try:
-            factor = ablation_factor(base_cfg, cfg)
-            t.add_row(cfg.run.name, factor, ", ".join(diff_factors(base_cfg, cfg)), cfg.run_hash())
+            factor = arm_factor(base, base_cfg, cfg)
+            ref = cfg.run.reference
+            changed = ", ".join(diff_factors(base_cfg, cfg)) + (f" (vs {ref})" if ref else "")
+            t.add_row(cfg.run.name, factor, changed, cfg.run_hash())
         except ValueError as e:
             bad += 1
             t.add_row(cfg.run.name, "[red]INVALID[/red]", str(e), "")
@@ -459,6 +461,40 @@ def vision_bench_cmd(
             f"full corpus {r.get('full_corpus_hours', '-')} h",
             markup=False,
         )
+
+
+@app.command("gate")
+def gate_cmd(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    vision_arm: Annotated[
+        bool,
+        typer.Option(
+            "--vision-arm/--no-vision-arm",
+            help="Also check the optional ColQwen2.5 vision arm (its extra cost and validation)",
+        ),
+    ] = True,
+) -> None:
+    """Check every condition for starting the sweep (Session B) -> data/kaggle/gate.json."""
+    from docrag.gate import run_gate
+
+    res = run_gate(base, vision_arm=vision_arm)
+    t = Table(title="Gate before the sweep")
+    for col in ("check", "ok", "detail"):
+        t.add_column(col, overflow="fold")
+    for c in res["checks"]:
+        t.add_row(c["check"], "yes" if c["ok"] else "NO", c["detail"])
+    console.print(t)
+    arm = res["vision_arm"]
+    if arm.get("extra_usd") is not None:
+        extra = ", ".join(f"{f} ${v:.2f}" for f, v in sorted(arm["extra_usd"].items()))
+        console.print(
+            f"vision arm (ColQwen2.5 vs ColSmol): extra {extra}; validation {arm['validation']}; "
+            + ("fits" if arm["ok"] else "does NOT fit / not ready"),
+            markup=False,
+        )
+    console.print("gate: " + ("PASSED" if res["sweep_ok"] else "NOT passed"), markup=False)
+    if not res["sweep_ok"]:
+        raise typer.Exit(1)
 
 
 @app.command("review-pack")

@@ -1,0 +1,121 @@
+"""`docrag gate`: the owner's conditions for starting the sweep without asking."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from docrag.config import DEFAULT_BASE_CONFIG, arm_factor, get_settings, load_config
+from docrag.gate import VISION_ARM, run_gate
+from tests.test_next_step import DONE, _inline, _session
+from tests.test_status import _write
+
+SPEND = {
+    "ceiling_usd": 19.0,
+    "spent_usd": 3.0,
+    "by_family": {
+        "google": {"spent_usd": 2.5, "ceiling_usd": 11.0},
+        "mistral": {"spent_usd": 0.5, "ceiling_usd": 8.0},
+    },
+}
+SWEEP = {"google": 5.0, "mistral": 5.0}
+
+
+def _ready(n_gold: int = 150, labels: int = 40, passed: bool = True) -> dict[str, Any]:
+    settings = get_settings()
+    _write(
+        settings.eval_dir / "goldset.jsonl",
+        "".join(json.dumps({"qid": f"q{i}", "verified_by": "me"}) + "\n" for i in range(n_gold)),
+    )
+    _write(
+        settings.eval_dir / "chart_labels.json", json.dumps({f"c{i}": {} for i in range(labels)})
+    )
+    for s in ("0", "E", "A"):
+        _session(s, pushed=True, started=True, summary=DONE)
+    out = settings.data_dir / "kaggle" / "outputs"
+    checks = {
+        f"text {e} (max_length 1024)": {"passed": passed, "min": 0.99999 if passed else 0.98}
+        for e in ("bge-m3", "bge-small", "e5-base")
+    }
+    for v in ("colsmol-256m", "colqwen2.5"):
+        checks[f"pages {v}"] = {"passed": True, "min": 0.99995}
+    _write(
+        out / "A" / "results" / "tables" / "embed_validation.json", json.dumps({"checks": checks})
+    )
+    bench = [
+        {"embedder": "colsmol-256m", "cuda_dtype": "float32", "status": "ok", "nonfinite_pages": 0},
+        {"embedder": "colqwen2.5", "cuda_dtype": "float32", "status": "ok", "nonfinite_pages": 0},
+        {"embedder": "colqwen2.5", "cuda_dtype": "float16", "status": "NaN/inf"},  # not used
+    ]
+    _write(out / "A" / "results" / "tables" / "vision_bench.json", json.dumps({"runs": bench}))
+    models = [{"model": "m", "verdict": "usable (paid plan)"}]
+    _write(out / "E" / "data" / "cache" / "check_models.json", json.dumps({"models": models}))
+    return _inline()
+
+
+def _by_name(res: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {c["check"]: c for c in res["checks"]}
+
+
+def test_everything_ready_passes_with_the_vision_arm() -> None:
+    inline = _ready()
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
+    assert res["sweep_ok"], res["checks"]
+    google = next(r for r in res["budget"] if r["family"] == "google")
+    # remaining = min(credit 10.0, ceiling 11) - 2.5 spent; 15% headroom
+    assert google["limit_usd"] == 10.0 and google["allowed_usd"] == pytest.approx(0.85 * 7.5)
+    arm = res["vision_arm"]
+    assert arm["ok"] and arm["extra_usd"]["mistral"] > 0 and arm["extra_usd"]["google"] > 0
+    saved = json.loads((get_settings().data_dir / "kaggle" / "gate.json").read_text("utf-8"))
+    assert saved["sweep_ok"] is True
+
+
+@pytest.mark.parametrize(
+    ("change", "failing"),
+    [
+        ({"n_gold": 149}, "goldset"),
+        ({"labels": 39}, "chart labels"),
+        ({"passed": False}, "Session A validation"),
+    ],
+)
+def test_each_missing_condition_stops_the_gate(change: dict[str, Any], failing: str) -> None:
+    inline = _ready(**change)
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
+    assert not res["sweep_ok"]
+    assert [c["check"] for c in res["checks"] if not c["ok"]] == [failing]
+
+
+def test_budget_needs_headroom_on_every_provider() -> None:
+    inline = _ready()
+    # Mistral: min(credit 8.47, ceiling 8) - 0.5 = 7.5 remaining -> at most 6.375 allowed
+    res = run_gate(
+        DEFAULT_BASE_CONFIG, spend=SPEND, sweep={"google": 1.0, "mistral": 6.5}, inline=inline
+    )
+    assert not res["sweep_ok"]
+    failing = [c for c in res["checks"] if not c["ok"]]
+    assert len(failing) == 1 and failing[0]["check"].startswith("budget")
+    mistral = next(r for r in res["budget"] if r["family"] == "mistral")
+    assert not mistral["fits"] and mistral["allowed_usd"] == pytest.approx(6.375)
+    # the vision arm cannot pass when the sweep alone does not
+    assert res["vision_arm"]["ok"] is False
+
+
+def test_the_vision_arm_needs_its_own_budget_room() -> None:
+    inline = _ready()
+    tight = {"google": 0.85 * 7.5 - 0.001, "mistral": 1.0}  # the sweep fits, sweep + arm not
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=tight, inline=inline)
+    assert res["sweep_ok"] and res["vision_arm"]["ok"] is False
+
+
+def test_vision_arm_is_one_factor_against_pipeline_b() -> None:
+    base = load_config(DEFAULT_BASE_CONFIG)
+    arm = load_config(DEFAULT_BASE_CONFIG, [VISION_ARM])
+    assert arm_factor(DEFAULT_BASE_CONFIG, base, arm) == "vision_embedder"
+    assert arm.run.reference == "pipeline_B" and arm.vision.embedder == "colqwen2.5"
+    ref = load_config(
+        DEFAULT_BASE_CONFIG, [VISION_ARM.parent.parent / "ablations" / "pipeline_B.yaml"]
+    )
+    assert arm.vision_index_signature() != ref.vision_index_signature()
+    assert arm.run_hash() != ref.run_hash()

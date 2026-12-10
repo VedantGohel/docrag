@@ -38,7 +38,7 @@ EDGAR_USER_AGENT_PLACEHOLDER = "DocRAG research Your Name your.email@example.com
 ABLATIONS_DIR = REPO_ROOT / "configs" / "ablations"
 
 # Fields that never influence results and are excluded from the run hash.
-NON_FUNCTIONAL_RUN_FIELDS = {"name", "notes", "arm_kind"}
+NON_FUNCTIONAL_RUN_FIELDS = {"name", "notes", "arm_kind", "reference"}
 
 
 class StrictModel(BaseModel):
@@ -246,6 +246,9 @@ class RunConfig(StrictModel):
     seed: int = 42
     notes: str = ""
     arm_kind: Literal["ablation", "baseline", "base"] = "ablation"
+    # Another arm file (stem) this arm is compared with instead of base: it must differ from
+    # that arm in exactly one factor (e.g. the vision retriever, compared with pipeline_B)
+    reference: str | None = None
 
 
 class CorpusConfig(StrictModel):
@@ -362,6 +365,10 @@ class PlanningConfig(StrictModel):
     # After the re-parse: switch ingest.repair_mojibake off when corpus-stats reports at most
     # this many repaired elements (it was 39,783 before the encoding fix)
     repair_off_max_elements: int = Field(100, ge=0)
+    # The gate before the sweep (`docrag gate`): usable credit per model family at the
+    # provider (after tax), and the share of the remaining balance the projection must leave
+    provider_credit_usd: dict[str, float] = Field(default_factory=dict)
+    gate_headroom: float = Field(0.15, ge=0.0, lt=1.0)
     # GPU offload (Kaggle T4, fp32) throughput used by the index plan until a Kaggle run has
     # reported measured numbers (`docrag embed-import` stores them). Assumptions, not measured.
     gpu_tokens_per_s: dict[str, float] = Field(
@@ -848,6 +855,7 @@ FACTOR_GROUPS: dict[str, tuple[str, ...]] = {
     "pipeline": ("pipeline",),
     "top_k": ("retrieval.top_k",),
     "generator": ("generation.model",),
+    "vision_embedder": ("vision.embedder",),
 }
 
 
@@ -865,6 +873,23 @@ def ablation_factor(base: PipelineConfig, arm: PipelineConfig) -> str:
             f"arm {arm.run.name!r} varies {len(groups)} factors {sorted(groups)}; must be exactly 1"
         )
     return groups.pop()
+
+
+def arm_factor(
+    base: Path,
+    base_cfg: PipelineConfig,
+    arm: PipelineConfig,
+    inline: dict[str, Any] | None = None,
+) -> str:
+    """The factor an arm varies: against base, or against its ``run.reference`` arm."""
+    if arm.run.arm_kind == "baseline":
+        return "baseline"
+    if arm.run.reference:
+        ref_file = ABLATIONS_DIR / f"{arm.run.reference}.yaml"
+        if not ref_file.exists():
+            raise ValueError(f"arm {arm.run.name!r}: reference arm file {ref_file} not found")
+        return ablation_factor(load_config(base, [ref_file], inline), arm)
+    return ablation_factor(base_cfg, arm)
 
 
 def list_ablation_files(directory: str | Path = ABLATIONS_DIR) -> list[Path]:

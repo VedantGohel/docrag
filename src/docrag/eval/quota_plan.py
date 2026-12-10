@@ -168,27 +168,94 @@ def _prompt_tokens(tok: Tokenizer, version: str, *keys: str) -> int:
     return sum(tok.count(get_prompt(version, k)) for k in keys)
 
 
+def arm_workload(name: str, arm: PipelineConfig, p: Any) -> dict[str, Any]:
+    """What one run needs from the APIs (``p``: the planning assumptions)."""
+    vision = arm.pipeline in ("B", "C")
+    questions = math.ceil(p.goldset_size * p.vision_subset_share) if vision else p.goldset_size
+    return {
+        "arm": name,
+        "pipeline": arm.pipeline,
+        "questions": questions,
+        "answer_role": arm.generation.model,
+        "query_transform": arm.retrieval.query_transform,
+        "judged": math.ceil(questions * p.judged_share),
+        "cfg": arm,
+    }
+
+
 def sweep_arms(base: Path, cfg: PipelineConfig) -> list[dict[str, Any]]:
     """Base plus every arm file, with what each needs from the APIs."""
-    p = cfg.planning
-    arms = []
-    for name, arm in [("base", cfg)] + [
-        (f.stem, load_config(base, [f])) for f in list_ablation_files()
-    ]:
-        vision = arm.pipeline in ("B", "C")
-        questions = math.ceil(p.goldset_size * p.vision_subset_share) if vision else p.goldset_size
-        arms.append(
-            {
-                "arm": name,
-                "pipeline": arm.pipeline,
-                "questions": questions,
-                "answer_role": arm.generation.model,
-                "query_transform": arm.retrieval.query_transform,
-                "judged": math.ceil(questions * p.judged_share),
-                "cfg": arm,
-            }
+    return [
+        arm_workload(name, arm, cfg.planning)
+        for name, arm in [("base", cfg)]
+        + [(f.stem, load_config(base, [f])) for f in list_ablation_files()]
+    ]
+
+
+def _sweep_prompts(cfg: PipelineConfig) -> tuple[int, int, int]:
+    """Prompt tokens of an answer, the longest query transform and a judge call."""
+    tok = Tokenizer(cfg.chunking.tokenizer)
+    v_gen = cfg.generation.prompt_version
+    answer = _prompt_tokens(tok, v_gen, "answer_system", "answer_user")
+    transform = _prompt_tokens(tok, v_gen, "rewrite_system") + max(
+        _prompt_tokens(tok, v_gen, k) for k in ("rewrite_user", "hyde_user", "multi_query_user")
+    )
+    judge = _prompt_tokens(tok, v_gen, "judge_system", "judge_user")
+    return answer, transform, judge
+
+
+def arm_loads(
+    a: dict[str, Any], prompts: tuple[int, int, int], out_tok: dict[str, int]
+) -> list[tuple[str, str, LLMModelConfig, int, int, int]]:
+    """(stage, role, model, calls, input tokens, output tokens) of one run, upper bounds."""
+    answer_prompt, transform_prompt, judge_prompt = prompts
+    arm: PipelineConfig = a["cfg"]
+    q = a["questions"]
+    out = [
+        (
+            "ablation: answers",
+            a["answer_role"],
+            arm.answerer_model,
+            q,
+            q * _answer_input_tokens(arm, answer_prompt),
+            _out(arm.answerer_model, q, out_tok["answer"]),
         )
-    return arms
+    ]
+    if a["query_transform"] != "none":
+        tm = arm.models.llm(arm.retrieval.transform_model)
+        out.append(
+            (
+                "ablation: query transforms",
+                arm.retrieval.transform_model,
+                tm,
+                q,
+                q * (transform_prompt + QUESTION_TOKENS),
+                _out(tm, q, out_tok["query_transform"]),
+            )
+        )
+    jm = arm.models.llm(arm.eval.judge)
+    out.append(
+        (
+            "ablation: judge",
+            arm.eval.judge,
+            jm,
+            a["judged"],
+            a["judged"] * (judge_prompt + 3 * QUESTION_TOKENS),
+            _out(jm, a["judged"], out_tok["judge"]),
+        )
+    )
+    return out
+
+
+def arm_cost_by_family(cfg: PipelineConfig, name: str, arm: PipelineConfig) -> dict[str, float]:
+    """Upper-bound cost of one more run, per model family, at the configured prices."""
+    out: dict[str, float] = {}
+    a = arm_workload(name, arm, cfg.planning)
+    for _stage, _role, model, _calls, t_in, t_out in arm_loads(
+        a, _sweep_prompts(cfg), cfg.planning.output_tokens
+    ):
+        out[model.family] = out.get(model.family, 0.0) + cost_at_config_prices(model, t_in, t_out)
+    return out
 
 
 def _answer_input_tokens(arm: PipelineConfig, prompt_tokens: int) -> int:
@@ -279,11 +346,7 @@ def build_plan(cfg: PipelineConfig, stats: CorpusStats, base: Path) -> QuotaPlan
 
     # -- ablation sweep --------------------------------------------------------------------
     arms = sweep_arms(base, cfg)
-    answer_prompt = _prompt_tokens(tok, v_gen, "answer_system", "answer_user")
-    transform_prompt = _prompt_tokens(tok, v_gen, "rewrite_system") + max(
-        _prompt_tokens(tok, v_gen, k) for k in ("rewrite_user", "hyde_user", "multi_query_user")
-    )
-    judge_prompt = _prompt_tokens(tok, v_gen, "judge_system", "judge_user")
+    prompts = _sweep_prompts(cfg)
     sweep: dict[tuple[str, str], Load] = {}
 
     def add(
@@ -297,33 +360,8 @@ def build_plan(cfg: PipelineConfig, stats: CorpusStats, base: Path) -> QuotaPlan
         sweep[key].output_tokens += t_out
 
     for a in arms:
-        arm: PipelineConfig = a["cfg"]
-        q = a["questions"]
-        add(
-            "ablation: answers",
-            a["answer_role"],
-            arm.answerer_model,
-            q,
-            q * _answer_input_tokens(arm, answer_prompt),
-            _out(arm.answerer_model, q, out_tok["answer"]),
-        )
-        if a["query_transform"] != "none":
-            add(
-                "ablation: query transforms",
-                arm.retrieval.transform_model,
-                arm.models.llm(arm.retrieval.transform_model),
-                q,
-                q * (transform_prompt + QUESTION_TOKENS),
-                _out(arm.models.llm(arm.retrieval.transform_model), q, out_tok["query_transform"]),
-            )
-        add(
-            "ablation: judge",
-            arm.eval.judge,
-            arm.models.llm(arm.eval.judge),
-            a["judged"],
-            a["judged"] * (judge_prompt + 3 * QUESTION_TOKENS),
-            _out(arm.models.llm(arm.eval.judge), a["judged"], out_tok["judge"]),
-        )
+        for load in arm_loads(a, prompts, out_tok):
+            add(*load)
     n_arms = len(arms)
     n_vision = sum(1 for a in arms if a["pipeline"] in ("B", "C"))
     n_qt = sum(1 for a in arms if a["query_transform"] != "none")

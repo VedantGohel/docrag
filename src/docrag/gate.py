@@ -1,0 +1,263 @@
+"""The gate before the sweep (``docrag gate``): every condition the owner set for starting
+Session B without asking, checked from files on this laptop (read-only).
+
+* the goldset has at least ``planning.goldset_size`` verified questions, and the chart labels
+  are done;
+* Sessions 0, E and A completed, and Session A's GPU-vs-CPU check passed (cosine >=
+  ``offload.min_cosine``) with no NaN/inf vectors;
+* no unresolved error: no recorded quota or billing stop, every model check usable;
+* the sweep's worst-case projection (``docrag quota-plan``, with the real goldset size) fits the
+  remaining balance of every provider with ``planning.gate_headroom`` to spare. Remaining =
+  min(usable credit ``planning.provider_credit_usd``, family spend ceiling) - spend so far;
+  the total ceiling is checked the same way.
+
+The optional ColQwen2.5 vision arm (``configs/ablations_optional/vision_colqwen.yaml``) passes
+only if the sweep plus its extra cost passes the same budget rule and its page embeddings were
+validated too.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from docrag.config import REPO_ROOT, PipelineConfig, get_settings, load_config
+
+OPTIONAL_ARMS = REPO_ROOT / "configs" / "ablations_optional"
+VISION_ARM = OPTIONAL_ARMS / "vision_colqwen.yaml"
+TEXT_EMBEDDERS = ("bge-m3", "bge-small", "e5-base")
+USABLE = (None, "usable on free mode", "usable (paid plan)")
+
+
+def _read(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _outputs(session: str) -> Path:
+    return get_settings().data_dir / "kaggle" / "outputs" / session
+
+
+def _check(name: str, ok: bool, detail: str) -> dict[str, Any]:
+    return {"check": name, "ok": bool(ok), "detail": detail}
+
+
+def _verified(cfg: PipelineConfig) -> int:
+    path = Path(cfg.eval.goldset)
+    path = path if path.is_absolute() else REPO_ROOT / path
+    n = 0
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip() and json.loads(line).get("verified_by"):
+                n += 1
+    except (OSError, json.JSONDecodeError):
+        return 0
+    return n
+
+
+def _validation(names: list[str]) -> tuple[bool, str]:
+    """Session A's GPU-vs-CPU checks for these (text embedders or page embedders)."""
+    tables = _outputs("A") / "results" / "tables"
+    val = _read(tables / "embed_validation.json") or {}
+    checks = val.get("checks") or {}
+    bench = (_read(tables / "vision_bench.json") or {}).get("runs") or []
+    missing, failed = [], []
+    for name in names:
+        prefix = f"text {name} " if name in TEXT_EMBEDDERS else f"pages {name}"
+        found = [c for what, c in checks.items() if what.startswith(prefix)]
+        if not found:
+            missing.append(name)
+        elif not all(c.get("passed") is True for c in found):
+            worst = min((c.get("min") or 0.0) for c in found)
+            failed.append(f"{name} (min cosine {worst:.6f})")
+        for r in bench:
+            fp32 = r.get("embedder") == name and r.get("cuda_dtype") == "float32"
+            if fp32 and (r.get("nonfinite_pages") or r.get("status") not in ("ok", None)):
+                failed.append(f"{name} benchmark: {r.get('status')}")
+    ok = not missing and not failed
+    detail = (
+        "passed"
+        if ok
+        else "; ".join(([f"not checked: {', '.join(missing)}"] if missing else []) + failed)
+    )
+    return ok, detail
+
+
+def _budget(
+    sweep: dict[str, float], spend: dict[str, Any], cfg: PipelineConfig
+) -> tuple[bool, list[dict[str, Any]]]:
+    p = cfg.planning
+    keep = 1.0 - p.gate_headroom
+    rows = []
+    ok = True
+    by_family = spend.get("by_family") or {}
+    for fam in sorted(set(sweep) | set(p.provider_credit_usd)):
+        spent = float((by_family.get(fam) or {}).get("spent_usd") or 0.0)
+        cap = (by_family.get(fam) or {}).get("ceiling_usd")
+        credit = p.provider_credit_usd.get(fam)
+        limits = [v for v in (cap, credit) if v is not None]
+        limit = min(limits) if limits else None
+        remaining = None if limit is None else limit - spent
+        need = sweep.get(fam, 0.0)
+        fits = remaining is not None and need <= keep * remaining
+        if need > 0 and limit is None:
+            fits = False  # a family with no known balance is never assumed to fit
+        ok = ok and (fits or need == 0)
+        rows.append(
+            {
+                "family": fam,
+                "sweep_usd": round(need, 4),
+                "spent_usd": round(spent, 4),
+                "limit_usd": limit,
+                "remaining_usd": None if remaining is None else round(remaining, 4),
+                "allowed_usd": None if remaining is None else round(keep * remaining, 4),
+                "fits": fits or need == 0,
+            }
+        )
+    total_need = sum(sweep.values())
+    total_spent = float(spend.get("spent_usd") or 0.0)
+    total_left = float(spend.get("ceiling_usd") or 0.0) - total_spent
+    total_fits = total_need <= keep * total_left
+    rows.append(
+        {
+            "family": "total",
+            "sweep_usd": round(total_need, 4),
+            "spent_usd": round(total_spent, 4),
+            "limit_usd": spend.get("ceiling_usd"),
+            "remaining_usd": round(total_left, 4),
+            "allowed_usd": round(keep * total_left, 4),
+            "fits": total_fits,
+        }
+    )
+    return ok and total_fits, rows
+
+
+def sweep_cost_by_family(base: Path, cfg: PipelineConfig) -> dict[str, float]:
+    """Worst-case cost of the sweep's runs per family, from the quota plan's sweep loads."""
+    from docrag.eval.quota_plan import PHASE_SWEEP, build_plan, family_costs
+    from docrag.ingest.corpus_stats import collect_corpus_stats
+
+    plan = build_plan(cfg, collect_corpus_stats(cfg), base)
+    return {f: v[PHASE_SWEEP] for f, v in family_costs(plan.loads).items() if v[PHASE_SWEEP]}
+
+
+def run_gate(
+    base: Path,
+    vision_arm: bool = True,
+    spend: dict[str, Any] | None = None,
+    sweep: dict[str, float] | None = None,
+    inline: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from docrag.eval.quota_plan import arm_cost_by_family
+    from docrag.next_step import _remote_session
+    from docrag.status import spend_status
+    from docrag.utils.usage import get_usage_store
+
+    settings = get_settings()
+    inline = dict(inline or {})
+    base_cfg = load_config(base, inline=inline)
+    n_gold = _verified(base_cfg)
+    # the sweep is costed for the real goldset, never for fewer questions than planned
+    n_plan = max(n_gold, base_cfg.planning.goldset_size)
+    cfg = load_config(base, inline={**inline, "planning.goldset_size": n_plan})
+    p = cfg.planning
+    checks = []
+
+    checks.append(
+        _check(
+            "goldset",
+            n_gold >= base_cfg.planning.goldset_size,
+            f"{n_gold} verified questions (need {base_cfg.planning.goldset_size})",
+        )
+    )
+    labels = _read(settings.eval_dir / "chart_labels.json") or {}
+    checks.append(
+        _check(
+            "chart labels",
+            len(labels) >= p.chart_label_sample,
+            f"{len(labels)} labeled (need {p.chart_label_sample})",
+        )
+    )
+    for s in ("0", "E", "A"):
+        st = _remote_session(s)
+        checks.append(
+            _check(
+                f"session {s}",
+                st["complete"],
+                "complete" if st["complete"] else "not complete (or not fetched)",
+            )
+        )
+    val_ok, val_detail = _validation([*TEXT_EMBEDDERS, cfg.vision.embedder])
+    checks.append(_check("Session A validation", val_ok, val_detail))
+
+    stops = get_usage_store().stops()
+    checks.append(
+        _check(
+            "no quota or billing stop",
+            not stops,
+            "none recorded" if not stops else ", ".join(f"{m} ({per})" for m, per, _ in stops),
+        )
+    )
+    verdicts = (
+        _read(_outputs("E") / "data" / "cache" / "check_models.json")
+        or _read(settings.cache_dir / "check_models.json")
+        or {}
+    ).get("models", [])
+    bad = [m["model"] for m in verdicts if m.get("verdict") not in USABLE]
+    checks.append(
+        _check(
+            "model check",
+            bool(verdicts) and not bad,
+            "all usable"
+            if verdicts and not bad
+            else (f"not usable: {bad}" if bad else "no result"),
+        )
+    )
+
+    spend = spend if spend is not None else spend_status()
+    sweep = sweep if sweep is not None else sweep_cost_by_family(base, cfg)
+    budget_ok, budget = _budget(sweep, spend, cfg)
+    checks.append(
+        _check(
+            f"budget ({p.gate_headroom:.0%} headroom)",
+            budget_ok,
+            "; ".join(
+                f"{r['family']}: ${r['sweep_usd']:.2f} vs ${r['allowed_usd']:.2f} allowed"
+                if r["allowed_usd"] is not None
+                else f"{r['family']}: ${r['sweep_usd']:.2f}, balance unknown"
+                for r in budget
+            ),
+        )
+    )
+    sweep_ok = all(c["ok"] for c in checks)
+
+    arm: dict[str, Any] = {"considered": vision_arm}
+    if vision_arm and VISION_ARM.exists():
+        arm_cfg = load_config(base, [VISION_ARM], {**inline, "planning.goldset_size": n_plan})
+        extra = arm_cost_by_family(cfg, VISION_ARM.stem, arm_cfg)
+        with_arm = {f: sweep.get(f, 0.0) + extra.get(f, 0.0) for f in set(sweep) | set(extra)}
+        arm_budget_ok, arm_budget = _budget(with_arm, spend, cfg)
+        q_ok, q_detail = _validation([arm_cfg.vision.embedder])
+        arm.update(
+            {
+                "extra_usd": {f: round(v, 4) for f, v in extra.items()},
+                "budget": arm_budget,
+                "validation": q_detail,
+                "ok": sweep_ok and arm_budget_ok and q_ok,
+            }
+        )
+    result = {
+        "checks": checks,
+        "sweep_usd": {f: round(v, 4) for f, v in sweep.items()},
+        "budget": budget,
+        "goldset_verified": n_gold,
+        "sweep_ok": sweep_ok,
+        "vision_arm": arm,
+    }
+    out = settings.data_dir / "kaggle" / "gate.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    return result

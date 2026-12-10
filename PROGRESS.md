@@ -419,6 +419,19 @@ Profile name: `cpu_api` (see `results/env.json`).
   both caches are kept, so either choice needs no new GPU run. A session time budget (`time_budget_hours: 11`,
   `DOCRAG_DEADLINE_TS`) stops steps cleanly between blocks (exit 4, "stopped: time budget") before Kaggle's
   12-hour limit, which would lose the output; a rerun continues from the cache.
+- **D42 (Gate 2 rule, reference arms, optional vision arm; 2026-12-10, before any sweep)** `docrag gate`
+  decides whether Session B may start without asking the owner again. It passes only if all hold: goldset
+  >= 150 verified questions, 40 chart labels, Sessions 0/E/A complete, Session A's GPU-vs-CPU check passed for
+  every model the sweep uses (cosine >= 0.9999, no NaN/inf), no quota or billing stop recorded, the model check
+  usable, and the sweep's worst-case cost fits each provider with 15% headroom
+  (`planning.gate_headroom`): for each family, cost <= 0.85 x (min(real balance, family ceiling) - spent), and
+  in total <= 0.85 x (global ceiling - spent). The real balances are `planning.provider_credit_usd` (Gemini
+  ~$10 prepaid after GST, Mistral $8.47 credit); the owner tops up rather than the scope shrinking. The result
+  is written to `data/kaggle/gate.json`. **Reference arms:** an arm may name `run.reference`; its factor is then
+  computed against that arm and the report compares it with that arm instead of base. The optional vision arm
+  `configs/ablations_optional/vision_colqwen.yaml` (pipeline B with ColQwen2.5, reference `pipeline_B`, factor
+  `vision_embedder`) joins the sweep only if the owner agrees and its extra cost also passes the rule above
+  (`docrag gate --vision-arm`); it then moves to `configs/ablations/` (26 runs).
 
 ## Phase log
 

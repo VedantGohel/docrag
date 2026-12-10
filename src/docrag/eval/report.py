@@ -44,6 +44,7 @@ FACTOR_ORDER = [
     "reranker",
     "query_transform",
     "pipeline",
+    "vision_embedder",
     "top_k",
     "generator",
 ]
@@ -116,7 +117,10 @@ def factor_tables(runs: list[dict[str, Any]]) -> dict[str, tuple[list[str], list
         arms = [r for r in runs if r["arm_factor"] == factor]
         if not arms:
             continue
-        group = ([base] if base else []) + arms
+        # an arm with run.reference is compared with that arm, not with base
+        ref_name = ((arms[0].get("config") or {}).get("run") or {}).get("reference")
+        ref = next((r for r in runs if r["run_name"] == ref_name), None) if ref_name else base
+        group = ([ref] if ref else []) + arms
         headers = (
             ["arm", "accuracy"]
             + [f"acc:{c}" for c in CATEGORIES]

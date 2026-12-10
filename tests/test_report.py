@@ -22,7 +22,7 @@ from docrag.config import (
     DEFAULT_BASE_CONFIG,
     FACTOR_GROUPS,
     REPO_ROOT,
-    ablation_factor,
+    arm_factor,
     get_settings,
     list_ablation_files,
     load_config,
@@ -31,6 +31,7 @@ from docrag.eval import results_db
 from docrag.eval.chart_labels import CHART_TYPES
 from docrag.eval.judge_validation import compute_kappa
 from docrag.eval.report import KEY_METRICS, SYSTEMS_COLUMNS, build_report
+from docrag.gate import OPTIONAL_ARMS
 from docrag.schemas import CATEGORIES, QuestionScore, RunSummary
 
 FINDINGS = REPO_ROOT / "docs" / "FINDINGS.md"
@@ -57,16 +58,20 @@ def _metrics(rng: random.Random, n: int) -> dict[str, float]:
     return m
 
 
+def all_arm_files() -> list[Path]:
+    """The sweep's arms plus the optional ones (the vision arm), so the report covers both."""
+    return list_ablation_files() + sorted(OPTIONAL_ARMS.glob("*.yaml"))
+
+
 def build_synthetic_db(db: Path) -> dict[str, Any]:
     """Runs for base + every arm file, per-question rows for the base run, a chart-hallucination
     table over several chart types, and judge-validation labels. Returns what was written."""
     rng = random.Random(7)
     base_cfg = load_config(DEFAULT_BASE_CONFIG, inline={"run.arm_kind": "base"})
     arms = [("base", "base", base_cfg)]
-    for f in list_ablation_files():
+    for f in all_arm_files():
         cfg = load_config(DEFAULT_BASE_CONFIG, [f])
-        factor = "baseline" if cfg.run.arm_kind == "baseline" else ablation_factor(base_cfg, cfg)
-        arms.append((cfg.run.name, factor, cfg))
+        arms.append((cfg.run.name, arm_factor(DEFAULT_BASE_CONFIG, base_cfg, cfg), cfg))
     per_cat_n = {c: 5 for c in CATEGORIES}
     n = sum(per_cat_n.values())
     base_scores: list[QuestionScore] = []
@@ -224,7 +229,7 @@ def test_report_file_inventory(synthetic: dict[str, Any]) -> None:
 def test_every_arm_and_category_appears(synthetic: dict[str, Any]) -> None:
     out: Path = synthetic["out"]
     arm_names = {name for name, _, _ in synthetic["arms"]}
-    assert len(arm_names) == 1 + len(list_ablation_files())
+    assert len(arm_names) == 1 + len(all_arm_files())
     with open(out / "tables" / "runs_overview.csv", encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
     assert {r["arm"] for r in rows} == arm_names
@@ -242,7 +247,8 @@ def test_every_arm_and_category_appears(synthetic: dict[str, Any]) -> None:
         assert f"## {factor}" in by_factor
         with open(out / "tables" / f"factor_{factor}.csv", encoding="utf-8", newline="") as f:
             frows = list(csv.DictReader(f))
-        assert frows[0]["arm"] == "base"  # base config first in each block
+        ref = next(c.run.reference for _, f, c in synthetic["arms"] if f == factor)
+        assert frows[0]["arm"] == (ref or "base")  # base (or the reference arm) first
         assert len(frows) >= 2 and all(f"acc:{c}" in frows[0] for c in CATEGORIES)
         del keys
 
@@ -326,3 +332,25 @@ def test_judge_validate_with_too_few_labels_does_not_crash(tmp_path: Path) -> No
         if labels:
             assert "not enough labels" in text and "**None**" in text
     assert results_db.fetch_judge_labels(db) == {"abc": one}
+
+
+def test_an_arm_with_a_reference_is_compared_with_that_arm() -> None:
+    from docrag.eval.report import factor_tables
+
+    def run(name: str, factor: str, reference: str | None = None) -> dict[str, Any]:
+        return {
+            "run_name": name,
+            "arm_factor": factor,
+            "metrics": {"accuracy": 0.5},
+            "per_category": {},
+            "config": {"run": {"reference": reference}},
+        }
+
+    runs = [
+        run("base", "base"),
+        run("pipeline_B", "pipeline"),
+        run("vision_colqwen", "vision_embedder", reference="pipeline_B"),
+    ]
+    tables = factor_tables(runs)
+    assert [r[0] for r in tables["pipeline"][1]] == ["base", "pipeline_B"]
+    assert [r[0] for r in tables["vision_embedder"][1]] == ["pipeline_B", "vision_colqwen"]

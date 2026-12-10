@@ -21,7 +21,7 @@ from rich.table import Table
 from docrag.config import (
     REPO_ROOT,
     PipelineConfig,
-    ablation_factor,
+    arm_factor,
     get_settings,
     list_ablation_files,
     load_config,
@@ -423,7 +423,7 @@ def run_ablations(
         cfg = load_config(base, [f], inline)
         if only and cfg.run.name not in only and f.stem not in only:
             continue
-        factor = "baseline" if cfg.run.arm_kind == "baseline" else ablation_factor(base_cfg, cfg)
+        factor = arm_factor(base, base_cfg, cfg, inline)
         arms.append((cfg, factor))
     if only and "base" not in only:
         arms = [a for a in arms if a[1] != "base"]

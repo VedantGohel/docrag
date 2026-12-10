@@ -86,6 +86,12 @@ planning:
   goldset_size: 150              # verified questions the ablation sweep is planned for
   candidates: 260                # candidates proposed by the question generator
   judged_share: 0.4              # upper bound on the share of questions with a string answer (LLM-judged)
+  # Usable credit at each provider for the gate before the sweep (`docrag gate`): the remaining
+  # balance is min(this, the family spend ceiling) minus the spend so far, and the sweep's
+  # worst-case projection must leave gate_headroom of it. Estimates (18% GST deducted from the
+  # prepaid amounts: Gemini ~INR 1,000, Mistral $10); correct them from the consoles.
+  provider_credit_usd: {google: 10.0, mistral: 8.47}
+  gate_headroom: 0.15
   vision_subset_share: 1.0       # pipeline B/C cover all 60 filings (Kaggle GPU, D41; was a 25% subset, D12)
   judge_validation_sample: 50
   chart_label_sample: 40

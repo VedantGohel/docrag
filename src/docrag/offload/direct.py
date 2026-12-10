@@ -473,12 +473,12 @@ def vision_bench(
     fp16 = next((k for k in outputs if k.startswith("colqwen2.5 float16")), None)
     agreement: float | None = None
     if fp32 and fp16:
-        per_page = [
+        page_cos = [
             float(_cos_rows(a[: min(len(a), len(b))], b[: min(len(a), len(b))]).mean())
             for a, b in zip(outputs[fp32], outputs[fp16], strict=True)
             if np.isfinite(b).all()
         ]
-        agreement = float(np.mean(per_page)) if per_page else None
+        agreement = float(np.mean(page_cos)) if page_cos else None
     report = {
         "pages": [f"{d} p{p}" for d, p, _ in pages],
         "total_pages": total_pages,

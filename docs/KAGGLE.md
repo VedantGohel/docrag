@@ -28,7 +28,13 @@ on every push.
   Run All (Commit) -> Save. That starts a batch run (a new version). Then stop only the editor's own
   session: in Active Events it is the entry with the notebook's title marked as an editor/draft
   session, not the version that is running. `docrag kaggle push E --run` refuses with these steps.
-  Sessions without keys (0, A) are started with `push <s> --run`.
+  Sessions without keys (0, A) are started with `push <s> --run`. `push B --prepare` creates
+  Session B's notebook early (never run; the eval dataset is left out until it exists), so its
+  secrets and settings can be checked ahead of time; the real `push B` follows the gate.
+* **Saved versions.** A version saved without running (`push` without `--run`) shows a "run" that
+  ends COMPLETE at once without executing anything, and its output is empty. A session mounts the
+  *latest* version of its source notebook, so a source session is never pushed again after its
+  run until the sessions that mount it have started (E before A starts, A before B starts).
 * **Run.** `python -m docrag.remote.runner <session>` places the raw PDFs (and refuses a
   dataset that doesn't match the manifest at that commit). It copies earlier sessions' outputs
   in, merges every ledger, and runs the steps; the first failure stops it. It then writes

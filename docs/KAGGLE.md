@@ -1,0 +1,67 @@
+# Running DocRAG on Kaggle
+
+The development laptop (4 cores, 7.8 GB RAM, a 5400 rpm hard disk) cannot run the heavy steps:
+the layout pass paged itself to a standstill there (PROGRESS.md D37). It is now a thin client.
+It edits code, runs narrow tests, commits, and drives Kaggle with `docrag kaggle ...`. Every
+heavy step runs in a private Kaggle session; GitHub Actions runs the full test suite and mypy
+on every push.
+
+`uv run docrag next` always prints the single next step.
+
+## How a session works
+
+* **Definition.** `configs/kaggle.yaml` defines each session: GPU or not, the datasets and
+  earlier sessions it mounts, the secrets it needs, and its `docrag` steps.
+* **Push.** `docrag kaggle push <session>` pins the notebook to `HEAD`, which must already be
+  on GitHub. It re-versions the private dataset `docrag-state` (this laptop's spend and usage
+  ledgers plus its spend ceilings; no keys) and pushes the notebook **without running it**.
+* **Setup inside Kaggle.** The notebook clones the repo at that commit and installs exactly
+  what `uv.lock` pins. On a GPU session it swaps in CUDA builds of the same torch and
+  torchvision versions.
+* **Secrets.** The API keys come only from Kaggle Secrets, via `kaggle_secrets.UserSecretsClient`.
+  Their values are never printed, logged or written to any file.
+* **Run.** `python -m docrag.remote.runner <session>` places the raw PDFs (and refuses a
+  dataset that doesn't match the manifest at that commit). It copies earlier sessions' outputs
+  in, merges every ledger, and runs the steps; the first failure stops it. It then writes
+  `summary.json`, `summary.md` and `ledgers.json` to `/kaggle/working`. The next session mounts
+  that output (`kernel_sources`), so large data never passes through the laptop.
+* **Fetch.** `docrag kaggle fetch <session>` lists the outputs with sizes and downloads only the
+  summary files (`--large` downloads everything). It merges the session's ledgers into the
+  laptop's.
+
+**One budget.** Every machine and session run writes its own spend and usage counters (its
+*origin*), and merging keeps the larger value per counter. Both spend ceilings are therefore
+global: `DOCRAG_SPEND_CEILING_USD=15`, and inside it `{"google": 11}` for the Gemini prepaid
+credit. `docrag status` and every session summary show the spend in total and per family.
+
+**Secrets, once per notebook.** After the first `push` of a session, open the notebook on
+kaggle.com, go to **Add-ons -> Secrets** and tick `MISTRAL_API_KEY`, `GEMINI_API_KEY` and
+`DOCRAG_EDGAR_USER_AGENT`. Then start it with `docrag kaggle push <session> --run`.
+
+## The order, end to end
+
+| # | Step | Command | Who / where | Time |
+|---|---|---|---|---|
+| 1 | Upload the 60 re-rendered PDFs and the manifest (dataset `docrag-raw`, 86 MB) | `uv run docrag kaggle upload-raw` | laptop -> Kaggle | ~10 min |
+| 2 | Push Session 0 (not started) | `uv run docrag kaggle push 0` | laptop | ~5 min |
+| 3 | Attach the three secrets to `docrag-s0-layout` | kaggle.com | you | 2 min |
+| 4 | **Session 0** (GPU): layout v3 parse of all 60 filings (Docling), stub enrichment, corpus statistics and the mojibake check | `uv run docrag kaggle push 0 --run`, then `status 0`, then `fetch 0` | Kaggle T4 | ~2.5 h (estimate) |
+| 5 | If the remaining mojibake is near zero: set `ingest.repair_mojibake: false` in both base configs; commit and push | edit, git | you / laptop | 10 min |
+| 6 | Model check (already run on the laptop; it is light) | `uv run docrag check-models` | laptop + APIs | 2 min |
+| 7 | **Session E** (CPU, no GPU hours): check-models, real enrichment, naive-baseline parse, candidate questions | `push E`, attach secrets, `push E --run`, `fetch E` | Kaggle CPU + APIs | ~4 h (estimate) |
+| 8 | Review pack to the laptop: candidates plus the page images and chart crops eval-review and chart-label need (sizes first) | `docrag kaggle fetch E` (review files) | laptop | ~10 min |
+| 9 | Review candidates; label charts | `uv run docrag eval-review`, `uv run docrag chart-label` | you | ~6.5 h + ~2 h |
+| 10 | **Session A** (GPU): every embedding of the 13 text indexes (incl. two-pass semantic chunking) in fp32, ColSmol or ColQwen2.5 page embeddings for all 60 filings, GPU-vs-CPU check on 200 texts per model | `push A` ... `fetch A` | Kaggle T4 | ~4-6 h (estimate) |
+| 11 | Gate: `docrag ablate --dry-run` (goldset size, vision model, projected cost in total and for Gemini, spend so far), then your approval | laptop | you | - |
+| 12 | Upload `data/eval` (dataset `docrag-eval`); **Session B** (GPU): all indexes from Session A's cache, the 25-run sweep, the report, a demo screenshot | `push B` ... `fetch B --large` | Kaggle T4 + APIs | one or more sessions |
+| 13 | Sanity check, then judge validation, final report, docs, commit results | `uv run docrag judge-validate`, `uv run docrag report` | you / laptop | ~1 h + writing |
+
+Sessions A and B are defined when Phase 2 starts; their numbers above are estimates until
+they run.
+
+## Rules on the laptop
+
+Run only ruff, narrow tests, git, gh and the Kaggle CLI (`uvx --with six kaggle@latest`). No
+model loading, no parsing or indexing, no full test suite, no mypy (CI does those). The laptop
+never runs the layout pass again (`.\make.ps1 reparse` refuses). The re-rendered PDFs,
+`data/raw/_old_pdfs/` and the v2 layout parse `a1c9e0bb00324b78` stay as they are.

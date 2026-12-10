@@ -702,6 +702,12 @@ def kaggle_upload_raw() -> None:
     action = upload_dataset(folder, ref, "re-rendered PDFs (UTF-8) and manifest")
     console.print(f"{ref}: {action}; waiting until Kaggle has processed it", markup=False)
     console.print(wait_dataset_ready(ref), markup=False)
+    from docrag.offload.common import write_json
+
+    write_json(
+        folder.parent / f"{cfg.datasets['raw'].slug}.uploaded.json",
+        {"ref": ref, "files": n, "bytes": size, "action": action},
+    )
 
 
 @kaggle_app.command("push")

@@ -357,6 +357,23 @@ Profile name: `cpu_api` (see `results/env.json`).
   `DOCRAG_SPEND_CEILING_USD=15` plus `DOCRAG_SPEND_CEILING_BY_FAMILY_USD={"google": 11}` inside it. The ledger now
   keeps per-origin, per-family counters (each machine or Kaggle session run increments only its own), so
   ledgers merge by maximum and both ceilings are global; `docrag status` shows the spend per family.
+- **D39 (Kaggle sessions, 2026-12-10)** Every heavy step runs in private Kaggle sessions defined in
+  `configs/kaggle.yaml` (docs/KAGGLE.md). The pushed notebook (`kaggle/session.py`) clones the repo at the pinned
+  commit (HEAD, which must be on GitHub), runs `uv sync --frozen` (CUDA builds of the same torch/torchvision on GPU
+  sessions), reads the API keys only through `kaggle_secrets.UserSecretsClient` into the process environment
+  (names printed, values never), and runs `docrag.remote.runner`. Inputs: dataset `docrag-raw` (the 60 re-rendered
+  PDFs and the manifest, 86 MB; a dataset that does not match the manifest at the commit is refused), dataset
+  `docrag-state` (the laptop's ledgers and spend ceilings, re-versioned on every push), and earlier sessions'
+  outputs via `kernel_sources` (copied in, except their ledgers). Output: `summary.json` / `summary.md` (steps,
+  counts, corpus statistics, spend in total, per family and for this session) and `ledgers.json`. Ledgers: both
+  the spend and the usage ledger keep counters per origin (`DOCRAG_LEDGER_ORIGIN`: `local` here, one per session
+  run) and merge by maximum (`usage_imported` table for other origins' usage), so imports are idempotent, nothing
+  is counted twice and both ceilings are global. `docrag kaggle push` saves without running unless `--run` (the
+  secrets are attached once per notebook first); `fetch` lists sizes and downloads the summary files only
+  unless `--large`, then merges the ledgers. `docrag next` now routes the layout parse to Session 0; the laptop's
+  `.\make.ps1 reparse` refuses. The runner reports a spend-ceiling stop only when docrag printed it, since click
+  also exits 2 on a usage error. Also fixed on the way (CI on Linux): the HTML parser there keeps
+  `<?xml ... encoding='ASCII'?>` as a bogus comment, which `declare_utf8` now removes too.
 
 ## Phase log
 

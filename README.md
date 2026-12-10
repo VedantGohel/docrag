@@ -26,7 +26,7 @@ ungrounded citations are reported as a metric, never dropped.
 | 1 Corpus | done: 60 filings, 21 companies, 6,521 pages; manifest committed |
 | 2 Naive baseline + harness | code done; real run pending API keys and the goldset |
 | 3 Eval set | candidate generator + review CLI done; generation pending API keys; review pending human |
-| 4 Parse-and-index | layout parse of the first PDFs done (Docling, 66,352 elements: 38,623 text, 16,367 headings, 5,861 list items, 4,786 tables, 512 figures), kept as the fallback; **re-parse of the re-rendered, correctly encoded PDFs scheduled** (`.\make.ps1 reparse`, overnight, D34); real enrichment pending API keys |
+| 4 Parse-and-index | layout parse of the first PDFs done (Docling, 66,352 elements), kept as the fallback; the 60 filings are re-rendered with UTF-8 (6,447 pages) and their layout v3 parse runs on a Kaggle GPU (Session 0, docs/KAGGLE.md); real enrichment next (Session E) |
 | 5 Vision-native | code done; index build pending (ColSmol on CPU, document subset) |
 | 6 Retrieval / fusion / generation | code done; pipeline A smoke-tested on 3 real filings with stub models |
 | 7 Metrics, judge, ablations | code done; report pipeline tested on a synthetic results DB; runs pending keys + goldset |
@@ -114,38 +114,16 @@ expensive part (about 5.5 s/page, roughly 10 h for the 6,521-page corpus on a 4-
 * `-Force` re-does cached work, **including the layout parse**; do not pass it to `ingest`
   unless you intend to spend the CPU hours again.
 
-### Re-parse with the encoding fix
+### Re-parse with the encoding fix (on Kaggle)
 
-The first PDFs of 54 filings were printed with the wrong character encoding (PROGRESS.md D24),
-which garbles apostrophes, quotes and dashes in the page images and shifts element ids. The
-fix is one overnight, resumable command:
-
-```powershell
-.\make.ps1 reparse    # = uv run docrag acquire --rerender --redownload; uv run docrag ingest --stub
-```
-
-1. `acquire --rerender --redownload` fetches each filing's HTML from EDGAR again (needs
-   `DOCRAG_EDGAR_USER_AGENT`), declares UTF-8 and prints it to PDF. Doc ids, accessions and
-   URLs stay as in the manifest; only page counts can change. Before a filing is re-printed,
-   its old PDF moves to `data/raw/_old_pdfs/` and its page images to
-   `data/page_images/_old/` (once; never overwritten). A `rerender.json` marker per filing
-   makes the step resumable.
-2. `ingest --stub` runs the key-free layout pass on the new PDFs. `ingest.layout_version` is
-   `v3`, so it writes a **new** layout directory; the old parse
-   `data/processed/layout/a1c9e0bb00324b78/` (`v2`) is never modified. `ingest` refuses to
-   start while a started re-render is unfinished, so old PDFs never end up in the new parse.
-
-Expect roughly 15 min for step 1 and 10 h for step 2 on a 4-core laptop (keep it plugged in
-and set it not to sleep). Rerun the same command after any interruption; finished filings
-are skipped. Progress: `docrag status`; full logs: `results/logs/acquire_*.log` and
-`results/logs/ingest_*.log`.
-
-After it finishes, `uv run docrag corpus-stats` should report near-zero repaired elements
-(it was 39,783). Then set `ingest.repair_mojibake: false` in `configs/base.yaml` and
-`configs/base_paid.yaml` and refresh the stub pass with `uv run docrag ingest --stub` (minutes;
-`docrag next` walks you through this). Fallback, if the new parse is unusable: move the PDFs
-back from `data/raw/_old_pdfs/` and the page images from `data/page_images/_old/`, restore the
-manifest page counts from git, and set `ingest.layout_version: v2` in both base configs.
+The first PDFs of 54 filings were printed with the wrong character encoding (PROGRESS.md D24).
+All 60 have been printed again with UTF-8 declared (`docrag acquire --rerender --redownload`;
+the old PDFs are in `data/raw/_old_pdfs/`, page counts in the manifest). The layout parse of
+the new PDFs (`ingest.layout_version: v3`, a new layout directory; the v2 parse
+`a1c9e0bb00324b78` stays as the fallback) runs on a Kaggle GPU as **Session 0**, not on this
+laptop: see [docs/KAGGLE.md](docs/KAGGLE.md). After it, `corpus-stats` should report
+near-zero repaired elements (39,783 before); then `ingest.repair_mojibake` is switched off in
+both base configs.
 
 Every `docrag` command also writes a plain-text UTF-8 log to
 `results/logs/<command>_<YYYYmmdd-HHMMSS>.log` (same content as the console, without colour

@@ -61,8 +61,14 @@ def _manifest(cfg: PipelineConfig) -> list[dict[str, Any]]:
 
 
 def _corpus_stats_repair(cfg: PipelineConfig) -> tuple[str | None, int | None]:
-    """(layout signature, repaired elements) from results/tables/corpus_stats.md, if present."""
-    path = get_settings().results_dir / "tables" / "corpus_stats.md"
+    """(layout signature, repaired elements) from corpus_stats.md: Session 0's fetched copy,
+    else results/tables/corpus_stats.md."""
+    fetched = get_settings().data_dir / "kaggle" / "outputs" / "0" / "results" / "tables"
+    local = get_settings().results_dir / "tables"
+    path = next(
+        (d / "corpus_stats.md" for d in (fetched, local) if (d / "corpus_stats.md").exists()),
+        local / "corpus_stats.md",
+    )
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
@@ -70,6 +76,89 @@ def _corpus_stats_repair(cfg: PipelineConfig) -> tuple[str | None, int | None]:
     sig = re.search(r"layout signature `([0-9a-f]+)`", text)
     rep = re.search(r"mojibake was undone in ([\d,]+) elements", text)
     return (sig.group(1) if sig else None), (int(rep.group(1).replace(",", "")) if rep else 0)
+
+
+def _remote_session(name: str) -> dict[str, Any]:
+    """What the laptop knows about a Kaggle session: uploads, pushes, the fetched summary."""
+    root = get_settings().data_dir / "kaggle"
+
+    def load(path: Path) -> Any:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    pushes = (load(root / "sessions" / f"{name}.pushes.json") or {}).get("pushes", [])
+    summary = load(root / "outputs" / name / "summary.json")
+    return {
+        "raw_uploaded": (root / "datasets" / "docrag-raw.uploaded.json").exists(),
+        "pushed": bool(pushes),
+        "started": any(p.get("started") for p in pushes),
+        "summary": summary,
+        "complete": bool(summary and summary.get("complete")),
+    }
+
+
+def _remote_step(name: str, st: dict[str, Any], cfg: PipelineConfig) -> Step:
+    from docrag.remote.sessions import load_remote_config
+
+    s = load_remote_config().session(name)
+    where = "Kaggle " + ("GPU" if s.gpu else "CPU")
+    if not st["raw_uploaded"]:
+        return Step(
+            "Upload the filings to Kaggle",
+            "uv run docrag kaggle upload-raw",
+            "Creates the private dataset docrag-raw: the 60 re-rendered PDFs and the manifest "
+            "(about 86 MB; the size is printed first).",
+            f"{LAPTOP} -> Kaggle",
+            "about 10 min",
+            "docrag-raw has not been uploaded from this laptop.",
+        )
+    if not st["pushed"]:
+        return Step(
+            f"Push Kaggle session {name}",
+            f"uv run docrag kaggle push {name}",
+            f"Saves the session notebook ({s.what}) pinned to the current commit, without "
+            "running it, and uploads this laptop's ledgers.",
+            f"{LAPTOP} -> Kaggle",
+            "about 5 min",
+            f"Session {name} has not been pushed.",
+        )
+    if not st["started"]:
+        return Step(
+            f"Attach the Kaggle Secrets to session {name}, then start it",
+            f"(kaggle.com: notebook {s.slug} -> Add-ons -> Secrets -> tick all three), then "
+            f"uv run docrag kaggle push {name} --run",
+            "The notebook reads MISTRAL_API_KEY, GEMINI_API_KEY and DOCRAG_EDGAR_USER_AGENT from "
+            "Kaggle Secrets only; attach them once per notebook.",
+            YOU,
+            "about 5 min",
+            f"Session {name} is saved but has not been started.",
+            human=True,
+        )
+    if st["summary"] is None:
+        return Step(
+            f"Wait for Kaggle session {name}, then fetch its summary",
+            f"uv run docrag kaggle status {name}; when complete: uv run docrag kaggle fetch {name}",
+            f"{s.what}. Fetch downloads the summary files (sizes first) and merges the "
+            "session's ledgers into this laptop's.",
+            where,
+            f"about {s.expected_hours:.1f} h on Kaggle",
+            f"Session {name} was started; no summary fetched yet.",
+        )
+    failed = [r for r in st["summary"].get("steps", []) if r.get("status") != "ok"]
+    return Step(
+        f"Session {name} did not complete",
+        f"read data/kaggle/outputs/{name}/summary.md; fix the cause; "
+        f"uv run docrag kaggle push {name} --run",
+        "The session stopped at: "
+        + ("; ".join(f"{r['step']} ({r['status']})" for r in failed) or "an unfinished step")
+        + ". Finished work is kept in its output.",
+        YOU,
+        "depends on the cause",
+        f"summary.json of session {name} says it is not complete.",
+        human=True,
+    )
 
 
 def _check_models() -> dict[str, Any] | None:
@@ -174,7 +263,6 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
     p = cfg.planning
     status = collect_status(cfg)
     docs = _manifest(cfg)
-    pages = sum(int(d.get("n_pages", 0)) for d in docs)
 
     # 1. corpus
     if not docs:
@@ -187,42 +275,21 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
             "No manifest yet.",
         )
 
-    # 2. re-render with the encoding fix, then the key-free layout pass (overnight)
+    # 2. the layout v3 parse runs on Kaggle (Session 0); the laptop never parses again (D37)
     marked = sum((settings.raw_dir / d["doc_id"] / RERENDER_MARKER).exists() for d in docs)
-    layout = status["layout"]
-    if marked < len(docs) or layout["state"] != "complete":
-        try:
-            settings.require_edgar_user_agent()
-            ua_ok = True
-        except ValueError:
-            ua_ok = False
-        if marked < len(docs) and not ua_ok:
-            return Step(
-                "Create .env with your EDGAR contact",
-                "Copy-Item .env.example .env   # then edit DOCRAG_EDGAR_USER_AGENT",
-                "The re-parse re-downloads the filings' HTML from EDGAR, which requires a "
-                "User-Agent with your contact email. API keys can be added later.",
-                YOU,
-                "about 2 min",
-                "DOCRAG_EDGAR_USER_AGENT is not set.",
-                human=True,
-            )
-        left_pages = pages - (layout["pages_done"] if layout["state"] != "not started" else 0)
-        seconds = (len(docs) - marked) * p.rerender_seconds_per_filing + max(0, left_pages) * (
-            layout["s_per_page"] or p.layout_seconds_per_page
-        )
+    if marked < len(docs):
         return Step(
-            "Re-parse the corpus with the encoding fix (overnight)",
-            ".\\make.ps1 reparse",
-            "Re-downloads the 60 filings' HTML, prints them to PDF with UTF-8 declared (old PDFs and "
-            "page images move to _old folders), then runs the key-free Docling layout pass into a "
-            "new layout directory. Resumable: rerun the same command after an interruption.",
-            LAPTOP,
-            _dur(seconds),
-            f"{marked}/{len(docs)} filings re-rendered; layout parse "
-            f"{layout['docs_done']}/{layout['docs_total']} filings for signature "
-            f"{layout['signature']}.",
+            "Re-render the remaining filings with UTF-8 declared",
+            "uv run docrag acquire --rerender --redownload",
+            "Prints the manifest's filings to PDF again (old PDFs move to data/raw/_old_pdfs/). "
+            "Light: no layout parse.",
+            f"{LAPTOP} + EDGAR",
+            "about 25 min",
+            f"{marked}/{len(docs)} filings re-rendered.",
         )
+    s0 = _remote_session("0")
+    if not s0["complete"]:
+        return _remote_step("0", s0, cfg)
 
     # 3. mojibake follow-up
     if cfg.ingest.repair_mojibake:

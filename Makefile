@@ -67,9 +67,8 @@ status:           ## Read-only overview: parse, enrichment, indexes, eval set, r
 next:             ## Read-only: print the single next step (command, who, expected time)
 	$(RUN) docrag next
 
-reparse:          ## Overnight, resumable: re-download + re-render all filings (UTF-8), then the key-free layout pass
-	$(RUN) docrag acquire --rerender --redownload
-	$(RUN) docrag ingest --stub
+reparse:          ## Retired: the layout parse runs on Kaggle (docrag kaggle push 0, docs/KAGGLE.md)
+	@echo "the layout parse runs on Kaggle: uv run docrag kaggle push 0 (docs/KAGGLE.md)"; exit 1
 
 index-all:        ## Every text and vision index the 25-run sweep needs (CPU; resumable)
 	$(RUN) docrag index --all-arms

@@ -2,7 +2,7 @@
 .SYNOPSIS
   Windows equivalent of the Makefile.  Usage:  .\make.ps1 <target> [-Arm name] [-Limit n] [-Stub] [-Force] [-DryRun]
   Targets: setup acquire reparse ingest index index-all eval-candidates eval-review ablate report status next serve test lint fmt docker-up docker-down env spend
-  reparse  overnight, resumable: re-download + re-render all 60 filings with UTF-8 declared, then the key-free layout pass
+  reparse  retired: the layout parse runs on Kaggle (docrag kaggle push 0, docs/KAGGLE.md)
   -Stub   key-free pass: stub LLM/VLM and offline hash embedder (ingest, index, eval-candidates, ablate)
   -Force  redo work that is already cached (acquire, ingest, index). CAUTION: ingest -Force re-runs the ~10 h layout parse.
   -DryRun print the commands without running them
@@ -59,11 +59,8 @@ switch ($Target) {
     "status"      { Invoke-Step (@("uv", "run", "docrag", "status")) }
     "next"        { Invoke-Step (@("uv", "run", "docrag", "next")) }
     "reparse" {
-        # PROGRESS.md D34. Both steps skip finished filings: rerun the same target after an interruption.
-        # Each command writes its full output to results/logs/<command>_<timestamp>.log.
-        Write-Host "logs: results/logs/acquire_*.log, results/logs/ingest_*.log" -ForegroundColor Cyan
-        Invoke-Step @("uv", "run", "docrag", "acquire", "--rerender", "--redownload")
-        Invoke-Step @("uv", "run", "docrag", "ingest", "--stub")
+        # The layout parse no longer runs on this laptop (PROGRESS.md D37): Kaggle session 0 does it.
+        throw "the layout parse runs on Kaggle: uv run docrag kaggle push 0 (docs/KAGGLE.md); uv run docrag next shows the step"
     }
     "index-all"   { Invoke-Step (@("uv", "run", "docrag", "index", "--all-arms") + $stubFlag) }
     "docker-up"   { Invoke-Step @("docker", "compose", "up", "--build", "-d") }

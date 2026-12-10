@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 from docrag.cli import app
 from docrag.config import DEFAULT_BASE_CONFIG, get_settings, load_config
 from docrag.ingest.acquire import RERENDER_MARKER
-from docrag.ingest.pipeline import layout_dir, parsed_dir
+from docrag.ingest.pipeline import parsed_dir
 from docrag.next_step import next_step, render_step, suggest_vision_docs
 from docrag.utils.logging import get_console
 from tests.test_status import _tree, _write
@@ -34,17 +34,32 @@ def _inline(confirmed: bool = False) -> dict[str, Any]:
 
 
 def _corpus(n: int = 3, rerendered: bool = True, layout: bool = True) -> list[str]:
+    """``layout``: Session 0 ran on Kaggle and its complete summary was fetched."""
     settings = get_settings()
     ids = [f"CO{i}_2024" for i in range(n)]
     docs = [{"doc_id": d, "n_pages": 10} for d in ids]
     _write(settings.raw_dir / "manifest.json", json.dumps({"documents": docs}))
-    cfg = load_config(DEFAULT_BASE_CONFIG, inline=_inline())
     for d in ids:
         if rerendered:
             _write(settings.raw_dir / d / RERENDER_MARKER)
-        if layout:
-            _write(layout_dir(cfg) / f"{d}.json")
+    if layout:
+        _session0(uploaded=True, pushed=True, started=True, summary={"complete": True, "steps": []})
     return ids
+
+
+def _session0(
+    uploaded: bool = False,
+    pushed: bool = False,
+    started: bool = False,
+    summary: dict[str, Any] | None = None,
+) -> None:
+    root = get_settings().data_dir / "kaggle"
+    if uploaded:
+        _write(root / "datasets" / "docrag-raw.uploaded.json", "{}")
+    if pushed:
+        _write(root / "sessions" / "0.pushes.json", json.dumps({"pushes": [{"started": started}]}))
+    if summary is not None:
+        _write(root / "outputs" / "0" / "summary.json", json.dumps(summary))
 
 
 def _corpus_stats(signature: str, repaired: int) -> None:
@@ -82,29 +97,30 @@ def test_empty_checkout_starts_with_the_download_and_writes_nothing(tmp_path: Pa
     assert _tree(tmp_path) == before
 
 
-def test_reparse_needs_the_edgar_contact_first(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unrendered_filings_are_re_rendered_first() -> None:
     _corpus(rerendered=False, layout=False)
-    monkeypatch.setenv("DOCRAG_EDGAR_USER_AGENT", "")
-    get_settings.cache_clear()
     step = next_step(DEFAULT_BASE_CONFIG, _inline())
-    assert step.human and "DOCRAG_EDGAR_USER_AGENT" in step.why
-
-    monkeypatch.setenv("DOCRAG_EDGAR_USER_AGENT", UA)
-    get_settings.cache_clear()
-    step = next_step(DEFAULT_BASE_CONFIG, _inline())
-    assert step.command == ".\\make.ps1 reparse" and step.who == "laptop (CPU)"
+    assert step.command == "uv run docrag acquire --rerender --redownload"
     assert "0/3 filings re-rendered" in step.why
-    assert step.expected == "about 4 min"  # 3 x 15 s re-render + 30 pages x 5.5 s layout
 
 
-def test_reparse_is_next_until_the_new_layout_parse_is_complete(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _corpus(layout=False)  # all re-rendered, no layout parse for the current signature yet
-    monkeypatch.setenv("DOCRAG_EDGAR_USER_AGENT", UA)
-    get_settings.cache_clear()
+def test_the_layout_parse_is_kaggle_session_0_never_the_laptop() -> None:
+    _corpus(layout=False)  # re-rendered; Session 0 not run yet
     step = next_step(DEFAULT_BASE_CONFIG, _inline())
-    assert step.command == ".\\make.ps1 reparse" and "3/3 filings re-rendered" in step.why
+    assert step.command == "uv run docrag kaggle upload-raw" and "Kaggle" in step.who
+    _session0(uploaded=True)
+    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    assert step.command == "uv run docrag kaggle push 0" and not step.human
+    _session0(uploaded=True, pushed=True)
+    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    assert step.human and "Secrets" in step.command and "push 0 --run" in step.command
+    _session0(uploaded=True, pushed=True, started=True)
+    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    assert "kaggle fetch 0" in step.command and step.who == "Kaggle GPU"
+    bad = {"complete": False, "steps": [{"step": "docrag ingest --stub", "status": "failed"}]}
+    _session0(uploaded=True, pushed=True, started=True, summary=bad)
+    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    assert step.human and "docrag ingest --stub (failed)" in step.what
 
 
 def test_mojibake_follow_up_after_the_reparse() -> None:

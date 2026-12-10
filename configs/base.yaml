@@ -104,7 +104,7 @@ planning:
 # GPU offload of the embeddings (docrag embed-export -> Kaggle notebook -> docrag embed-import).
 # Not part of the run hash: same models, revisions, texts and settings, validated on import.
 offload:
-  dir: data/gpu_offload
+  dir: gpu_offload                # under DOCRAG_DATA_DIR
   shard_texts: 4000
   shard_pages: 100
   gpu_batch_size: 32

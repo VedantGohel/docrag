@@ -42,3 +42,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+# GPU offload exports and Kaggle session downloads (large; regenerated)
+data/gpu_offload/
+data/kaggle/

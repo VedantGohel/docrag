@@ -360,7 +360,7 @@ class OffloadConfig(StrictModel):
     settings give the same vectors wherever they are computed, which the import checks by
     recomputing a sample on this machine."""
 
-    dir: str = "data/gpu_offload"
+    dir: str = "gpu_offload"  # relative: under DOCRAG_DATA_DIR
     shard_texts: int = Field(4000, ge=1)  # texts per parquet shard
     shard_pages: int = Field(100, ge=1)  # page images per vision shard
     gpu_batch_size: int = Field(32, ge=1)

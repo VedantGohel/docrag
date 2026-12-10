@@ -10,7 +10,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-from docrag.config import REPO_ROOT, PipelineConfig, get_settings
+from docrag.config import PipelineConfig, get_settings
 
 FORMAT = "docrag-embed-offload/1"
 MANIFEST = "manifest.json"
@@ -32,8 +32,9 @@ VISION_LIBRARIES = ("colpali-engine", "peft", "accelerate", "pillow")
 
 
 def offload_root(cfg: PipelineConfig) -> Path:
+    """Run directories; a relative ``offload.dir`` is under DOCRAG_DATA_DIR."""
     p = Path(cfg.offload.dir)
-    return p if p.is_absolute() else REPO_ROOT / p
+    return p if p.is_absolute() else get_settings().data_dir / p
 
 
 def new_run_id() -> str:

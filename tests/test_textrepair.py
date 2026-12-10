@@ -130,8 +130,15 @@ def test_repair_parsed_fixes_every_text_field_and_keeps_ids(parsed_doc: ParsedDo
 def test_ingest_repairs_in_memory_and_never_rewrites_the_layout_cache(
     parsed_doc: ParsedDocument, tmp_path: Path
 ) -> None:
-    cfg = _layout_corpus(parsed_doc, tmp_path)
-    assert cfg.ingest.repair_mojibake
+    layout_cfg = _layout_corpus(parsed_doc, tmp_path)
+    cfg = load_config(  # the repair on, as before the v3 re-parse (off by default since then)
+        DEFAULT_BASE_CONFIG,
+        inline={
+            "corpus.manifest": layout_cfg.corpus.manifest,
+            "ingest.dpi": 72,
+            "ingest.repair_mojibake": True,
+        },
+    )
     path = layout_path(cfg, "DOCA_2024")
     damaged = _damage(ParsedDocument.model_validate_json(path.read_text(encoding="utf-8")))
     path.write_text(json.dumps(damaged.model_dump(mode="json")), encoding="utf-8")

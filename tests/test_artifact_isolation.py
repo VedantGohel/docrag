@@ -37,8 +37,8 @@ def test_index_signature_follows_the_enrichment_models() -> None:
     )
     assert other_vlm.parse_signature() != base.parse_signature()
     assert other_vlm.index_signature() != base.index_signature()  # chunks embed VLM readings
-    no_repair = load_config(DEFAULT_BASE_CONFIG, inline={"ingest.repair_mojibake": False})
-    assert no_repair.vision_index_signature() != base.vision_index_signature()  # page texts
+    repair = load_config(DEFAULT_BASE_CONFIG, inline={"ingest.repair_mojibake": True})
+    assert repair.vision_index_signature() != base.vision_index_signature()  # page texts
     # retrieval-only settings still share one index
     top_k = load_config(DEFAULT_BASE_CONFIG, inline={"retrieval.top_k": 3})
     assert top_k.index_signature() == base.index_signature()

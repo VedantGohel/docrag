@@ -141,18 +141,19 @@ def test_the_layout_parse_is_kaggle_session_0_never_the_laptop() -> None:
 
 def test_mojibake_follow_up_after_the_reparse() -> None:
     _corpus()
-    cfg = load_config(DEFAULT_BASE_CONFIG, inline=_inline())
+    on = {**_inline(), "ingest.repair_mojibake": True}  # as before Session 0 (D34)
+    cfg = load_config(DEFAULT_BASE_CONFIG, inline=on)
     _corpus_stats("0000000000000000", 39783)  # from the old parse
-    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    step = next_step(DEFAULT_BASE_CONFIG, on)
     assert step.command == "uv run docrag corpus-stats"
 
     _corpus_stats(cfg.layout_signature(), 12)
-    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    step = next_step(DEFAULT_BASE_CONFIG, on)
     assert step.human and "repair_mojibake: false" in step.command and "12 elements" in step.what
 
     # still many repairs: the repair stays on and the checklist moves on (to the API keys)
     _corpus_stats(cfg.layout_signature(), 5000)
-    step = next_step(DEFAULT_BASE_CONFIG, _inline())
+    step = next_step(DEFAULT_BASE_CONFIG, on)
     assert "API keys" in step.title
 
 

@@ -28,7 +28,7 @@ ingest:
   docling_table_mode: fast       # fast | accurate (TableFormer); fast = ~3 s/page on this CPU, accurate ~2x slower
   layout_version: v3             # v3 = PDFs re-rendered with UTF-8 declared (D34); v2 parse a1c9e0bb00324b78 kept as fallback
   min_table_rows_for_summary: 2
-  repair_mojibake: true          # undo UTF-8-as-Windows-1252 damage in 54 filings when the cached layout is loaded
+  repair_mojibake: false         # off since the v3 re-parse: Session 0 found 0 elements to repair (39,783 before the encoding fix)
 
 chunking:
   strategy: layout        # fixed | layout | parent | semantic

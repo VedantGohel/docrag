@@ -512,5 +512,16 @@ Profile name: `cpu_api` (see `results/env.json`).
     `min_figure_area_px` (logos, signatures) are not read by the VLM but are still indexed.
   - 2,627 duplicate chunk texts in `layout` (repeated company-name headers, repeated table titles).
 
+### Kaggle Session 0 — layout v3 parse (done 2026-12-10)
+- Kernel `docrag-s0-layout`, commit 8fcc81e, Tesla T4, 0.94 h (layout parse 55.9 min, corpus statistics 0.1 min).
+  The first `--run` (17:46 UTC) was cancelled while still queued; the re-push ran at once (18:45 UTC).
+- Layout signature `29c5c8b1ecc18fe4`: 60/60 filings, 6,447 pages (page images at 200 dpi), 64,883 elements
+  (text 36,838, headings 16,151, tables 4,751, figures 407).
+- Mojibake: 0 elements repaired (39,783 before the encoding fix), so `ingest.repair_mojibake` is now `false` in
+  both base configs (D34's switch). The layout signature does not include it; the parse signature does, so the
+  enrichment of Session E runs with the repair off.
+- Spend: $0 in the session (stub enrichment); total so far $0.0086 (Gemini $0.0055, Mistral $0.0031), all from
+  the laptop's model checks.
+
 ## Open questions
 - API keys are required from Phase 3 onward (and for the non-stub Phase 2 run). See the stop notice.

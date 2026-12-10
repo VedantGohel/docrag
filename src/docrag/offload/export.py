@@ -337,15 +337,15 @@ def export_offload(
             "shards": [],
         }
         for i in range(0, len(pages), o.shard_pages):
-            part = pages[i : i + o.shard_pages]
+            page_part = pages[i : i + o.shard_pages]
             ventry["shards"].append(
                 _write_parquet(
                     inp / f"vision__{i // o.shard_pages:05d}.parquet",
                     {
-                        "key": [p.key for p in part],
-                        "doc_id": [p.doc_id for p in part],
-                        "page": [p.page for p in part],
-                        "png": [p.path.read_bytes() for p in part],
+                        "key": [p.key for p in page_part],
+                        "doc_id": [p.doc_id for p in page_part],
+                        "page": [p.page for p in page_part],
+                        "png": [p.path.read_bytes() for p in page_part],
                     },
                 )
             )

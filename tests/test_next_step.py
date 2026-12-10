@@ -12,7 +12,6 @@ from typer.testing import CliRunner
 from docrag.cli import app
 from docrag.config import DEFAULT_BASE_CONFIG, get_settings, load_config
 from docrag.ingest.acquire import RERENDER_MARKER
-from docrag.ingest.pipeline import parsed_dir
 from docrag.next_step import next_step, render_step, suggest_vision_docs
 from docrag.utils.logging import get_console
 from tests.test_status import _tree, _write
@@ -53,13 +52,30 @@ def _session0(
     started: bool = False,
     summary: dict[str, Any] | None = None,
 ) -> None:
+    _session("0", uploaded, pushed, started, summary)
+
+
+def _session(
+    name: str,
+    uploaded: bool = True,
+    pushed: bool = False,
+    started: bool = False,
+    summary: dict[str, Any] | None = None,
+) -> None:
+    """What the laptop knows about Kaggle session ``name`` (pushes, the fetched summary)."""
     root = get_settings().data_dir / "kaggle"
     if uploaded:
         _write(root / "datasets" / "docrag-raw.uploaded.json", "{}")
     if pushed:
-        _write(root / "sessions" / "0.pushes.json", json.dumps({"pushes": [{"started": started}]}))
+        _write(
+            root / "sessions" / f"{name}.pushes.json",
+            json.dumps({"pushes": [{"started": started}]}),
+        )
     if summary is not None:
-        _write(root / "outputs" / "0" / "summary.json", json.dumps(summary))
+        _write(root / "outputs" / name / "summary.json", json.dumps(summary))
+
+
+DONE = {"complete": True, "steps": []}
 
 
 def _corpus_stats(signature: str, repaired: int) -> None:
@@ -184,41 +200,45 @@ def test_model_check_verdicts_drive_the_next_step(monkeypatch: pytest.MonkeyPatc
     assert step.human and "gemini-x" in step.title
 
 
-def test_unconfirmed_limits_then_enrichment(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_session_e_follows_the_model_check_and_limits_do_not_block_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _corpus()
     _keys(monkeypatch)
     _checked([])
     _corpus_stats("x", 0)
-    step = next_step(DEFAULT_BASE_CONFIG, {**_inline(), **_repair_off()})
-    assert step.human and "limits" in step.title
+    inline = {**_inline(), **_repair_off()}  # limits still unconfirmed (placeholders)
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert step.command == "uv run docrag kaggle push E" and "Kaggle" in step.who
+    _session("E", pushed=True)
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert step.human and "push E --run" in step.command
+    _session("E", pushed=True, started=True)
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert "kaggle fetch E" in step.command and step.who == "Kaggle CPU"
+    _session("E", pushed=True, started=True, summary=DONE)
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert step.command == "uv run docrag kaggle fetch E --review"
 
-    step = next_step(DEFAULT_BASE_CONFIG, {**_inline(confirmed=True), **_repair_off()})
-    assert step.command == "uv run docrag ingest" and "API" in step.who
-    assert "46 calls" in step.expected  # 40 tables + 6 figures from corpus_stats.csv
 
-
-def _through_enrichment(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], list[str]]:
+def _through_session_e(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], list[str]]:
     ids = _corpus()
     _keys(monkeypatch)
     _checked([])
-    inline = {**_inline(confirmed=True), **_repair_off()}
-    cfg = load_config(DEFAULT_BASE_CONFIG, inline=inline)
-    naive = load_config(
-        DEFAULT_BASE_CONFIG, [Path("configs/ablations/naive_baseline.yaml")], inline
-    )
-    for d in ids:
-        _write(parsed_dir(cfg) / f"{d}.json")
-        _write(parsed_dir(naive) / f"{d}.json")
-    return inline, ids
+    _session("E", pushed=True, started=True, summary=DONE)
+    return {**_inline(), **_repair_off()}, ids
 
 
-def test_human_review_steps_stop_the_checklist(monkeypatch: pytest.MonkeyPatch) -> None:
-    inline, ids = _through_enrichment(monkeypatch)
+def test_session_a_starts_before_the_review_and_runs_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    inline, ids = _through_session_e(monkeypatch)
     ev = get_settings().eval_dir
+    _write(ev / "candidates.jsonl", "\n".join(["{}"] * 4) + "\n")  # the review pack
     step = next_step(DEFAULT_BASE_CONFIG, inline)
-    assert step.command == "uv run docrag eval-candidates"
+    assert step.command == "uv run docrag kaggle push A"
+    _session("A", pushed=True, started=True)  # running: the review does not wait for it
 
-    _write(ev / "candidates.jsonl", "\n".join(["{}"] * 4) + "\n")
     _write(
         ev / "review_progress.json",
         json.dumps({"c1": {"status": "accepted"}, "c2": {"status": "skipped"}}),
@@ -239,14 +259,19 @@ def test_human_review_steps_stop_the_checklist(monkeypatch: pytest.MonkeyPatch) 
     cfg = load_config(DEFAULT_BASE_CONFIG, inline=inline)
     labels = {f"chart{i}": {} for i in range(cfg.planning.chart_label_sample)}
     _write(ev / "chart_labels.json", json.dumps(labels))
-    # pipeline B on all filings (the default, D41): no subset to choose
-    assert "vision.doc_ids" not in next_step(DEFAULT_BASE_CONFIG, inline).command
+    # pipeline B on all filings (the default, D41): no subset to choose; wait for Session A
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert "kaggle fetch A" in step.command and "vision.doc_ids" not in step.command
     subset = {**inline, "planning.vision_subset_share": 0.25}  # a CPU-only host (D12)
     step = next_step(DEFAULT_BASE_CONFIG, subset)
     assert step.human and f"vision.doc_ids: [{ids[0]}]" in step.command
 
-    step = next_step(DEFAULT_BASE_CONFIG, {**subset, "vision.doc_ids": [ids[0]]})
-    assert step.command == "uv run docrag index --all-arms" and step.who == "laptop (CPU)"
+    _session("A", pushed=True, started=True, summary=DONE)
+    step = next_step(DEFAULT_BASE_CONFIG, inline)
+    assert step.human and "limits" in step.title  # before the sweep, not before Session E
+    confirmed = {**_inline(confirmed=True), **_repair_off()}
+    step = next_step(DEFAULT_BASE_CONFIG, confirmed)
+    assert step.human and step.command == "uv run docrag ablate --dry-run" and "Gate" in step.title
 
 
 def test_vision_subset_suggestion_covers_the_planned_share() -> None:

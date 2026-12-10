@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 from docrag.config import (
-    ABLATIONS_DIR,
     REPO_ROOT,
     PipelineConfig,
     get_settings,
@@ -24,7 +23,6 @@ from docrag.config import (
 )
 from docrag.index.index_plan import sweep_configs
 from docrag.ingest.acquire import RERENDER_MARKER
-from docrag.ingest.pipeline import parsed_dir
 from docrag.status import collect_status
 
 YOU, LAPTOP, API = "you", "laptop (CPU)", "API"
@@ -308,10 +306,10 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
             return Step(
                 "Switch the mojibake repair off",
                 "edit configs/base.yaml and configs/base_paid.yaml: ingest.repair_mojibake: false; "
-                "then uv run docrag ingest --stub",
+                "commit and push",
                 f"The new parse needed the repair in only {repaired} elements (limit "
                 f"{p.repair_off_max_elements}), so the PDFs are fixed; repairing on load is no "
-                "longer needed. The stub pass refreshes the key-free enrichment (minutes).",
+                "longer needed. Session E then enriches under the new parse signature.",
                 YOU,
                 "about 5 min",
                 "corpus_stats.md on the new parse reports near-zero mojibake.",
@@ -375,61 +373,29 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
             "The last check-models run asks for a change.",
             human=True,
         )
-    unconfirmed = sorted(
-        {
-            cfg.models.llm(r).model
-            for r in cfg.models.llm_keys()
-            if not cfg.models.llm(r).limits.confirmed
-        }
-    )
-    if unconfirmed:
-        return Step(
-            "Confirm the free-tier limits",
-            "edit configs/base.yaml models.<role>.limits (+ confirmed: true); uv run docrag quota-plan",
-            "Copy each model's real limits from the consoles (Mistral: admin.mistral.ai -> Limits; "
-            "Gemini: AI Studio -> Rate limits), mark them confirmed and regenerate the quota plan.",
-            YOU,
-            "about 15 min",
-            f"Limits not confirmed for {', '.join(unconfirmed)}.",
-            human=True,
-        )
-
-    # 5. enrichment, naive baseline, candidates
-    if not status["enrichment"]["real"]["complete"]:
-        e = status["enrichment"]["real"]
-        return Step(
-            "Real enrichment (figure readings + table summaries)",
-            "uv run docrag ingest",
-            "Reads every qualifying figure with the chart VLM and summarises every table, on the "
-            "cached layout. On a quota stop, rerun the same command after the printed reset time.",
-            f"{API} + {LAPTOP}",
-            _enrichment_expected(cfg),
-            f"{e['docs_done']}/{e['docs_total']} filings enriched.",
-        )
-    naive = load_config(base, [ABLATIONS_DIR / "naive_baseline.yaml"], inline)
-    naive_done = all((parsed_dir(naive) / f"{d['doc_id']}.json").exists() for d in docs)
-    if not naive_done:
-        return Step(
-            "Parse the corpus for the naive baseline",
-            "uv run docrag ingest --arm naive_baseline",
-            "PyMuPDF text dump of every page, the input of the naive-baseline arm.",
-            LAPTOP,
-            "about 10 min",
-            "The naive baseline's parse is missing.",
-        )
+    # 5. Session E (Kaggle CPU + APIs): real enrichment, naive baseline, candidates, review pack
+    se = _remote_session("E")
+    if not se["complete"]:
+        return _remote_step("E", se, cfg)
     ev = status["eval"]
     if not ev["candidates"]:
         return Step(
-            "Generate the candidate questions",
-            "uv run docrag eval-candidates",
-            f"Proposes {p.candidates} question/answer candidates from sampled pages with the "
-            "question generator (a different model family from the answerer).",
-            API,
-            "about 15 min",
-            "No candidates yet.",
+            "Download the review pack",
+            "uv run docrag kaggle fetch E --review",
+            "Downloads the candidates with a review crop each, the enriched parse and the chart "
+            "crops (sizes first) and installs them into data/, never replacing a different local "
+            "file without --overwrite.",
+            f"Kaggle -> {LAPTOP}",
+            "about 10 min",
+            "Session E is complete; its candidates are not on this laptop yet.",
         )
 
-    # 6. human review steps
+    # 6. Session A (Kaggle GPU) is started now and runs while you review
+    sa = _remote_session("A")
+    if not sa["started"]:
+        return _remote_step("A", sa, cfg)
+
+    # 7. human review steps
     decided = sum(
         n for s, n in ev["review_decisions"].items() if s in ("accepted", "edited", "rejected")
     )
@@ -471,64 +437,59 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
             human=True,
         )
 
-    # 7. indexes, sweep, judge validation, report
-    configs = sweep_configs(base, inline)
-    from docrag.index.store import index_dir
-    from docrag.index.vision_index import vision_dir
-
-    missing_idx = {c.index_signature() for _, c in configs if c.pipeline in ("A", "C")} - {
-        c.index_signature() for _, c in configs if _index_built(index_dir(c))
-    }
-    missing_vis = any(
-        c.pipeline in ("B", "C") and not _index_built(vision_dir(c)) for _, c in configs
+    # 8. Session A's embeddings, the limits, the dry-run gate, Session B (the sweep on Kaggle)
+    if not sa["complete"]:
+        return _remote_step("A", sa, cfg)
+    unconfirmed = sorted(
+        {
+            cfg.models.llm(r).model
+            for r in cfg.models.llm_keys()
+            if not cfg.models.llm(r).limits.confirmed
+        }
     )
-    if missing_idx or missing_vis:
-        from docrag.index.index_plan import load_index_plan
-
-        plan = load_index_plan() or {}
-        proj = plan.get("projection", {})
-        cpu = (proj.get("embedding_seconds") or 0) + (proj.get("vision_seconds") or 0)
-        probed_at = (plan.get("disk") or {}).get("index_root")
-        on_hdd, on_ssd = (
-            proj.get("qdrant_write_seconds_index_root"),
-            proj.get("qdrant_write_seconds_temp"),
-        )
-        writes = (
-            f" + Qdrant writes ({_dur(on_hdd)} at {probed_at}, {_dur(on_ssd)} on an SSD)"
-            if on_hdd and on_ssd
-            else ""
-        )
-        expected = (
-            f"{_dur(cpu)} of CPU{writes}; results/tables/index_plan.md"
-            if cpu
-            else "run uv run docrag index-plan --measure first"
-        )
+    if unconfirmed:
         return Step(
-            "Build every index the sweep needs",
-            "uv run docrag index --all-arms",
-            "Embeds and stores all text indexes and the vision index (CPU only; resumable; "
-            "embeddings shared between arms are computed once). Set DOCRAG_INDEX_DIR to an SSD "
-            "folder first (see .env.example).",
-            LAPTOP,
-            expected,
-            f"{len(missing_idx)} text index(es) missing"
-            + ("; vision index missing" if missing_vis else "")
-            + ".",
+            "Confirm the rate limits",
+            "edit configs/base.yaml models.<role>.limits (+ confirmed: true); uv run docrag quota-plan",
+            "Copy each model's real limits from the consoles (Mistral: admin.mistral.ai -> Limits; "
+            "Gemini: AI Studio -> Rate limits), mark them confirmed and regenerate the quota plan.",
+            YOU,
+            "about 15 min",
+            f"Limits not confirmed for {', '.join(unconfirmed)}.",
+            human=True,
         )
+
+    configs = sweep_configs(base, inline)
+    from docrag.remote.sessions import load_remote_config
+
+    if "B" not in load_remote_config().sessions:
+        return Step(
+            "Gate: dry-run the sweep, then approve it",
+            "uv run docrag ablate --dry-run",
+            "Validates every arm and projects the sweep's cost in total and per provider against "
+            "the spend so far. After your approval, Session B (indexes from Session A's cache, "
+            "the 25 runs, the report) is defined and pushed.",
+            YOU,
+            "about 10 min",
+            "Session A is complete; the sweep needs your approval.",
+            human=True,
+        )
+    sb = _remote_session("B")
+    if not sb["complete"]:
+        return _remote_step("B", sb, cfg)
     from docrag.eval.runner import run_key
 
     done = _real_runs()
     pending = [n for n, c in configs if run_key(c) not in done]
     if pending:
         return Step(
-            "Run the ablation sweep",
-            "uv run docrag ablate",
-            f"All {len(configs)} runs (base, naive baseline and every arm), then the report. "
-            "On a quota stop, rerun the same command after the printed reset time; finished arms "
-            "and calls are never repeated.",
-            f"{API} + {LAPTOP}",
-            "see results/tables/quota_plan.md (quota days)",
-            f"{len(configs) - len(pending)}/{len(configs)} runs done; next: {pending[0]}.",
+            "Download the sweep's results",
+            "uv run docrag kaggle fetch B --large",
+            f"Brings results/runs.duckdb and the tables of all {len(configs)} runs to this laptop "
+            "(sizes first).",
+            f"Kaggle -> {LAPTOP}",
+            "about 10 min",
+            f"{len(configs) - len(pending)}/{len(configs)} runs on this laptop; next: {pending[0]}.",
         )
     labels = _judge_labels(run_key(configs[0][1]))
     if labels < p.judge_validation_sample:

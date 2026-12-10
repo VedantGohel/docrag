@@ -219,7 +219,12 @@ def pushed_commit() -> str:
 
 
 def render_kernel(
-    cfg: RemoteConfig, session: str, user: str, commit: str, extra_datasets: tuple[str, ...] = ()
+    cfg: RemoteConfig,
+    session: str,
+    user: str,
+    commit: str,
+    extra_datasets: tuple[str, ...] = (),
+    skip_datasets: tuple[str, ...] = (),
 ) -> Path:
     s = cfg.session(session)
     out = staging_root() / "sessions" / session
@@ -231,20 +236,27 @@ def render_kernel(
     (out / code_file).write_text(json.dumps(nb, indent=1) + "\n", encoding="utf-8")
     write_json(
         out / "kernel-metadata.json",
-        kernel_metadata(cfg, session, user, code_file, extra_datasets),
+        kernel_metadata(cfg, session, user, code_file, extra_datasets, skip_datasets),
     )
     return out
 
 
-def editor_steps(cfg: RemoteConfig, session: str) -> str:
+ACCELERATOR_LABELS = {"NvidiaTeslaT4": "GPU T4 x2"}  # as the editor's Accelerator menu names it
+
+
+def editor_steps(cfg: RemoteConfig, session: str, accelerator: str | None = None) -> str:
     """How to start a session that needs API keys: from the notebook editor, as a batch run."""
     s = cfg.session(session)
+    gpu = accelerator or cfg.accelerator
+    acc = ACCELERATOR_LABELS.get(gpu, gpu) if s.gpu else "None"
+    hurry = " (the editor holds a GPU while it is open: do this in one go)" if s.gpu else ""
     return (
-        f"on kaggle.com open the notebook {s.slug!r} ({s.title}) -> Edit; in the editor "
-        f"Add-ons -> Secrets -> tick {', '.join(cfg.secrets)}; do not run any cell; Save Version "
-        "-> Save & Run All (Commit) -> Save. That starts the batch run (a new version). Then stop "
-        f"only the editor's own session: in Active Events the entry {s.title!r} marked as an "
-        "editor/draft session (not the version that is running)"
+        f"on kaggle.com open the notebook {s.slug!r} ({s.title}) -> Edit{hurry}; in the editor "
+        f"Add-ons -> Secrets -> make sure {', '.join(cfg.secrets)} are ticked; Settings -> "
+        f"Accelerator {acc}, Internet On; run no cell; Save Version -> Save & Run All (Commit) "
+        "-> Save. That starts the batch run (a new version). Then in Active Events stop only "
+        f"the {s.title!r} entry that is the editor/draft session (it appeared when you clicked "
+        f"Edit), never the {s.title!r} version that is queued or running"
     )
 
 
@@ -254,13 +266,19 @@ def push(
     cfg: RemoteConfig | None = None,
     accelerator: str | None = None,
     resume: bool = False,
+    prepare: bool = False,
 ) -> dict[str, Any]:
     """Re-version the state dataset (laptop ledgers), then push the session notebook.
     ``start=False`` saves it without running (to attach the Kaggle Secrets first);
     ``accelerator`` replaces the configured GPU (e.g. a fallback when the T4 queue is long);
-    ``resume`` also attaches the resume dataset (``docrag kaggle upload resume``)."""
+    ``resume`` also attaches the resume dataset (``docrag kaggle upload resume``);
+    ``prepare`` creates the notebook early (never run) so its secrets and settings can be set
+    in the editor ahead of time: datasets that do not exist yet (the eval set) are left out,
+    and ``docrag next`` does not count it as the session's push."""
     cfg = cfg or load_remote_config()
     s = cfg.session(session)
+    if prepare and start:
+        raise KaggleError("--prepare never runs the session: drop --run")
     if start and s.required_secrets:
         raise KaggleError(
             f"session {session} needs the Kaggle Secrets {s.required_secrets}, and Kaggle gives "
@@ -271,11 +289,15 @@ def push(
     user = username()
     commit = pushed_commit()
     extra = ("resume",) if resume else ()
+    skipped: list[str] = []
     for d in [*s.datasets, *extra]:
         if d == "state":
             continue
         ref = f"{user}/{cfg.datasets[d].slug}"
         if not dataset_exists(ref):
+            if prepare and d != "raw":
+                skipped.append(d)
+                continue
             how = "upload-raw" if d == "raw" else f"upload {d}"
             raise KaggleError(f"dataset {ref} does not exist: run `docrag kaggle {how}` first")
     state_ref = f"{user}/{cfg.datasets['state'].slug}"
@@ -283,7 +305,7 @@ def push(
         stage_state(cfg, user), state_ref, f"ledgers before session {session}"
     )
     wait_dataset_ready(state_ref)
-    folder = render_kernel(cfg, session, user, commit, extra)
+    folder = render_kernel(cfg, session, user, commit, extra, tuple(skipped))
     args = ["kernels", "push", "-p", str(folder)]
     gpu = (accelerator or cfg.accelerator) if s.gpu else None
     if gpu:
@@ -300,6 +322,8 @@ def push(
         "started": start,
         "accelerator": gpu,
         "resume": resume,
+        "prepared": prepare,
+        "datasets_left_out": skipped,
         "pushed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "state_dataset": state_action,
         "cli": res.stdout.strip(),

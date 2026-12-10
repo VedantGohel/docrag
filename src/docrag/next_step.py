@@ -86,7 +86,11 @@ def _remote_session(name: str) -> dict[str, Any]:
         except (OSError, json.JSONDecodeError):
             return None
 
-    pushes = (load(root / "sessions" / f"{name}.pushes.json") or {}).get("pushes", [])
+    pushes = [  # a --prepare push only creates the notebook early; it is not the session's push
+        p
+        for p in (load(root / "sessions" / f"{name}.pushes.json") or {}).get("pushes", [])
+        if not p.get("prepared")
+    ]
     summary = load(root / "outputs" / name / "summary.json")
     return {
         "raw_uploaded": (root / "datasets" / "docrag-raw.uploaded.json").exists(),

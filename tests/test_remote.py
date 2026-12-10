@@ -400,3 +400,25 @@ def test_a_session_that_needs_keys_is_never_started_from_the_cli(
     assert not any(c[:2] == ["kernels", "push"] for c in fake.calls)  # nothing was pushed
     assert kg.push("E")["started"] is False  # saving it is fine
     assert kg.push("A", start=True)["started"] is True  # A needs no keys
+
+
+def test_a_prepared_notebook_leaves_out_missing_datasets_and_is_not_the_push(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from docrag.next_step import _remote_session
+
+    monkeypatch.setenv("DOCRAG_KAGGLE_USERNAME", "someone")
+    get_settings.cache_clear()
+    fake = FakeCLI(existing={"someone/docrag-raw"})
+    monkeypatch.setattr(kg, "run", fake)
+    monkeypatch.setattr(kg, "pushed_commit", lambda: "b" * 40)
+    with pytest.raises(kg.KaggleError, match="never runs"):
+        kg.push("B", start=True, prepare=True)
+    rec = kg.push("B", prepare=True)  # no eval set yet
+    assert rec["prepared"] and rec["datasets_left_out"] == ["eval"] and not rec["started"]
+    meta = json.loads((kg.staging_root() / "sessions" / "B" / "kernel-metadata.json").read_text())
+    assert meta["dataset_sources"] == ["someone/docrag-raw", "someone/docrag-state"]
+    assert meta["enable_gpu"] and meta["enable_internet"]
+    push_call = [c for c in fake.calls if c[:2] == ["kernels", "push"]][-1]
+    assert "--no-run" in push_call and "NvidiaTeslaT4" in push_call
+    assert not _remote_session("B")["pushed"]  # docrag next still asks for the real push

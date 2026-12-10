@@ -49,6 +49,7 @@ def kernel_metadata(
     user: str,
     code_file: str,
     extra_datasets: tuple[str, ...] = (),
+    skip_datasets: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     s = cfg.session(session)
     return {
@@ -62,7 +63,9 @@ def kernel_metadata(
         "enable_tpu": False,
         "enable_internet": True,
         "dataset_sources": [
-            f"{user}/{cfg.datasets[d].slug}" for d in [*s.datasets, *extra_datasets]
+            f"{user}/{cfg.datasets[d].slug}"
+            for d in [*s.datasets, *extra_datasets]
+            if d not in skip_datasets
         ],
         "competition_sources": [],
         "kernel_sources": [f"{user}/{cfg.sessions[src].slug}" for src in s.sources],

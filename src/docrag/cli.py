@@ -925,12 +925,27 @@ def kaggle_push(
             "Session B then skips the runs it finished before"
         ),
     ] = False,
+    prepare: Annotated[
+        bool,
+        typer.Option(
+            help="Create the notebook early, never run, so its secrets and settings can be set "
+            "in the editor ahead of time; datasets that do not exist yet are left out"
+        ),
+    ] = False,
 ) -> None:
     """Push a session notebook (pinned to HEAD, which must be on GitHub) and the laptop's
     ledgers (dataset docrag-state)."""
     from docrag.remote.kaggle import push
 
-    rec = push(session, start=run, accelerator=accelerator, resume=resume)
+    rec = push(session, start=run, accelerator=accelerator, resume=resume, prepare=prepare)
+    if rec["prepared"]:
+        console.print(
+            f"{rec['kernel']} prepared (not run), datasets left out: "
+            f"{rec['datasets_left_out'] or 'none'}; push it again (without --prepare) before "
+            "starting it.",
+            markup=False,
+        )
+        return
     console.print(
         f"{rec['kernel']} at {rec['commit'][:12]}"
         + (f" on {rec['accelerator']}" if rec.get("accelerator") else "")

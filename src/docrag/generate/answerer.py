@@ -4,11 +4,10 @@ structured answer with mandatory element_id citations."""
 from __future__ import annotations
 
 from collections.abc import Sequence
-from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from docrag.config import REPO_ROOT, PipelineConfig
+from docrag.config import PipelineConfig
 from docrag.generate.llm import ImagePart, LLMClient, Message, TextPart, get_llm
 from docrag.generate.prompts import get_prompt
 from docrag.index.chunking import Tokenizer
@@ -16,6 +15,7 @@ from docrag.ingest.figures import load_png
 from docrag.ingest.render import page_image_path
 from docrag.retrieve.router import Retriever
 from docrag.schemas import Answer, Element, RetrievedItem, Usage
+from docrag.utils.paths import resolve_stored_path
 
 
 class AnswerSchema(BaseModel):
@@ -91,8 +91,7 @@ class Answerer:
             if it.kind == "figure" and it.element_ids:
                 el = self._element(it.element_ids[0])
                 if el is not None and el.image_path:
-                    p = Path(el.image_path)
-                    p = p if p.is_absolute() else REPO_ROOT / p
+                    p = resolve_stored_path(el.image_path)
                     return ImagePart(load_png(p, max_side)) if p.exists() else None
         except OSError:
             return None

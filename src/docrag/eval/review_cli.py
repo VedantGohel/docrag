@@ -30,6 +30,7 @@ from docrag.eval.generate_candidates import TARGET_MIX
 from docrag.ingest.render import page_image_path
 from docrag.schemas import CandidateRecord, GoldRecord
 from docrag.utils.logging import get_console
+from docrag.utils.paths import resolve_stored_path
 
 console = get_console()
 
@@ -106,8 +107,7 @@ def render_review_crop(c: CandidateRecord, out_dir: Path, dpi: int) -> Path | No
     if page:
         src = page_image_path(c.gold_doc_id, page, dpi)
     if (src is None or not src.exists()) and c.crop_path:
-        cp = Path(c.crop_path)
-        src = cp if cp.is_absolute() else REPO_ROOT / cp
+        src = resolve_stored_path(c.crop_path)
     if src is None or not src.exists():
         return None
     img = Image.open(src).convert("RGB")

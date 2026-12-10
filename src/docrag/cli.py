@@ -392,6 +392,24 @@ def eval_review(
     run_review(candidates, goldset, reviewer)
 
 
+@app.command("review-pack")
+def review_pack(base: BaseOpt = DEFAULT_BASE_CONFIG, set_: SetOpt = None) -> None:
+    """Bundle what eval-review and chart-label need into data/review_pack/: the candidates, a
+    review crop per candidate, the enriched parse and the chart crops (built on Kaggle)."""
+    from docrag.eval.review_pack import build_review_pack, pack_dir
+
+    m = build_review_pack(_resolve(None, base, set_))
+    console.print(
+        f"review pack {pack_dir()}: {m['candidates']} candidates ({m['review_crops']} review "
+        f"crops), {m['parsed_docs']} enriched filings, {m['chart_crops']} chart crops; "
+        f"{len(m['files'])} files, {_mb(m['bytes'])}",
+        markup=False,
+    )
+    for key in ("candidates_without_crop", "docs_without_parse", "charts_without_crop"):
+        if m[key]:
+            console.print(f"{key}: {len(m[key])} (e.g. {m[key][:3]})", markup=False)
+
+
 @app.command()
 def run(
     arm: ArmOpt = None,
@@ -781,17 +799,49 @@ def kaggle_fetch(
     large: Annotated[
         bool, typer.Option("--large", help="Download every output file, not only the summaries")
     ] = False,
+    review: Annotated[
+        bool,
+        typer.Option(
+            "--review",
+            help="Download the review pack (data/review_pack/) and install it into data/",
+        ),
+    ] = False,
+    overwrite: Annotated[
+        bool, typer.Option(help="With --review: replace different local files (kept as .bak)")
+    ] = False,
 ) -> None:
     """Download the session's summaries (sizes shown first) and merge its ledgers into this
-    laptop's, so the spend ceilings stay global."""
-    from docrag.remote.kaggle import fetch, list_outputs
+    laptop's, so the spend ceilings stay global. ``--review`` fetches the review pack instead."""
+    from docrag.remote.kaggle import REVIEW_PREFIX, fetch, list_outputs
 
     files = list_outputs(session)
     total = sum(f["bytes"] for f in files)
     console.print(f"session {session} outputs: {len(files)} files, {_mb(total)}", markup=False)
-    res = fetch(session, large=large)
+    if review:
+        pack = [f for f in files if f["name"].startswith(REVIEW_PREFIX)]
+        console.print(
+            f"review pack: {len(pack)} files, {_mb(sum(f['bytes'] for f in pack))}", markup=False
+        )
+    res = fetch(session, large=large, review=review, overwrite=overwrite)
     n, size = res["files"]
     console.print(f"downloaded {n} files ({_mb(size)}) to {res['dest']}", markup=False)
+    if res.get("review_pack"):
+        rp = res["review_pack"]
+        console.print(
+            f"installed into data/: {rp['copied']} copied, {rp['already_there']} already there, "
+            f"{len(rp['replaced'])} replaced, {len(rp['conflicts'])} conflicts; "
+            f"{rp['candidates']} candidates ({rp['review_crops']} review crops), "
+            f"{rp['parsed_docs']} enriched filings (parse {rp['parse_signature']}), "
+            f"{rp['chart_crops']} chart crops",
+            markup=False,
+        )
+        if rp["conflicts"]:
+            console.print(
+                f"kept your different local files (rerun with --overwrite to replace): "
+                f"{rp['conflicts'][:5]}",
+                markup=False,
+            )
+        console.print("next: uv run docrag eval-review; uv run docrag chart-label", markup=False)
     if res.get("ledgers"):
         led = res["ledgers"]
         console.print(

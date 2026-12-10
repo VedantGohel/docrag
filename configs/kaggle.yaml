@@ -61,5 +61,7 @@ sessions:
       - [ingest]
       - [ingest, --arm, naive_baseline]
       - [eval-candidates]
-    summary_files: [summary.json, summary.md, ledgers.json, data/cache/check_models.json, results/tables/quota_plan.md]
+      - [review-pack]                # data/review_pack/: `docrag kaggle fetch E --review`
+      - [quota-plan]
+    summary_files: [summary.json, summary.md, ledgers.json, data/cache/check_models.json, results/tables/quota_plan.md, data/review_pack/review_pack.json]
     expected_hours: 4.0

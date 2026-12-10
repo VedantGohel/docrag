@@ -12,12 +12,13 @@ from pathlib import Path
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from docrag.config import REPO_ROOT, PipelineConfig
+from docrag.config import PipelineConfig
 from docrag.generate.llm import ImagePart, LLMClient, Message, get_llm
 from docrag.generate.prompts import get_prompt
 from docrag.ingest.render import crop_region, resize_max_side
 from docrag.schemas import Element, FigureData
 from docrag.utils.logging import get_logger
+from docrag.utils.paths import resolve_stored_path
 
 log = get_logger(__name__)
 
@@ -112,8 +113,7 @@ def resolve_crop(el: Element) -> Path | None:
     """Path of a figure element's crop on disk, or ``None`` when there is none."""
     if not el.image_path:
         return None
-    crop = Path(el.image_path)
-    crop = crop if crop.is_absolute() else REPO_ROOT / crop
+    crop = resolve_stored_path(el.image_path)
     return crop if crop.exists() else None
 
 

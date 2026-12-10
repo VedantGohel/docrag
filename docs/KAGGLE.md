@@ -49,8 +49,8 @@ kaggle.com, go to **Add-ons -> Secrets** and tick `MISTRAL_API_KEY`, `GEMINI_API
 | 4 | **Session 0** (GPU): layout v3 parse of all 60 filings (Docling), stub enrichment, corpus statistics and the mojibake check | `uv run docrag kaggle push 0 --run`, then `status 0`, then `fetch 0` | Kaggle T4 | ~2.5 h (estimate) |
 | 5 | If the remaining mojibake is near zero: set `ingest.repair_mojibake: false` in both base configs; commit and push | edit, git | you / laptop | 10 min |
 | 6 | Model check (already run on the laptop; it is light) | `uv run docrag check-models` | laptop + APIs | 2 min |
-| 7 | **Session E** (CPU, no GPU hours): check-models, real enrichment, naive-baseline parse, candidate questions | `push E`, attach secrets, `push E --run`, `fetch E` | Kaggle CPU + APIs | ~4 h (estimate) |
-| 8 | Review pack to the laptop: candidates plus the page images and chart crops eval-review and chart-label need (sizes first) | `docrag kaggle fetch E` (review files) | laptop | ~10 min |
+| 7 | **Session E** (CPU, no GPU hours): check-models, real enrichment, naive-baseline parse, candidate questions, the review pack, the quota plan with real counts | `push E`, attach secrets, `push E --run`, `fetch E` | Kaggle CPU + APIs | ~4 h (estimate) |
+| 8 | Review pack to the laptop: the candidates with a pre-rendered review crop each, the enriched parse and the chart crops (sizes shown first; installed into `data/`, never replacing a different local file without `--overwrite`) | `uv run docrag kaggle fetch E --review` | laptop | ~10 min |
 | 9 | Review candidates; label charts | `uv run docrag eval-review`, `uv run docrag chart-label` | you | ~6.5 h + ~2 h |
 | 10 | **Session A** (GPU): every embedding of the 13 text indexes (incl. two-pass semantic chunking) in fp32, ColSmol or ColQwen2.5 page embeddings for all 60 filings, GPU-vs-CPU check on 200 texts per model | `push A` ... `fetch A` | Kaggle T4 | ~4-6 h (estimate) |
 | 11 | Gate: `docrag ablate --dry-run` (goldset size, vision model, projected cost in total and for Gemini, spend so far), then your approval | laptop | you | - |

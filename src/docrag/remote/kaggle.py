@@ -24,6 +24,7 @@ from docrag.remote.notebook import kernel_metadata, render_session_notebook
 from docrag.remote.sessions import RemoteConfig, load_remote_config
 
 LICENSE = [{"name": "CC0-1.0"}]  # SEC filings are public; the datasets stay private anyway
+REVIEW_PREFIX = "data/review_pack/"  # `docrag review-pack` output inside a session's output
 
 
 class KaggleError(RuntimeError):
@@ -253,9 +254,16 @@ def parse_file_listing(text: str) -> list[dict[str, Any]]:
     return out
 
 
-def fetch(session: str, large: bool = False, cfg: RemoteConfig | None = None) -> dict[str, Any]:
+def fetch(
+    session: str,
+    large: bool = False,
+    cfg: RemoteConfig | None = None,
+    review: bool = False,
+    overwrite: bool = False,
+) -> dict[str, Any]:
     """Download the session's summary files (all outputs with ``large``) and merge its
-    ledgers into the laptop's, so the spend ceilings stay global."""
+    ledgers into the laptop's, so the spend ceilings stay global. ``review`` downloads only
+    the review pack and installs it into the data directory (``install_review_pack``)."""
     from docrag.ledgers import import_ledgers
 
     cfg = cfg or load_remote_config()
@@ -264,12 +272,21 @@ def fetch(session: str, large: bool = False, cfg: RemoteConfig | None = None) ->
     dest = staging_root() / "outputs" / session
     dest.mkdir(parents=True, exist_ok=True)
     args = ["kernels", "output", ref, "-p", str(dest), "-o", "-q"]
-    if not large:
+    if review:
+        args += ["--file-pattern", "^" + re.escape(REVIEW_PREFIX)]
+    elif not large:
         args += ["--file-pattern", "^(" + "|".join(re.escape(f) for f in s.summary_files) + ")$"]
     res = run(args, timeout=7200)
     if res.returncode != 0:
         raise KaggleError(f"kernels output: {res.stdout.strip()} {res.stderr.strip()}".strip())
     result: dict[str, Any] = {"dest": str(dest), "files": dir_size(dest)}
+    if review:
+        from docrag.eval.review_pack import MANIFEST, install_review_pack
+
+        pack = dest / REVIEW_PREFIX
+        if not (pack / MANIFEST).exists():
+            raise KaggleError(f"session {session} has no review pack ({REVIEW_PREFIX}{MANIFEST})")
+        result["review_pack"] = install_review_pack(pack, overwrite=overwrite)
     if (dest / "ledgers.json").exists():
         result["ledgers"] = import_ledgers(dest / "ledgers.json")
     result["summary"] = read_json(dest / "summary.json")

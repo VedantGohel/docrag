@@ -26,13 +26,14 @@ from typing import Any
 from rich.panel import Panel
 from rich.prompt import Prompt
 
-from docrag.config import REPO_ROOT, PipelineConfig, get_settings
+from docrag.config import PipelineConfig, get_settings
 from docrag.eval import results_db
 from docrag.eval.metrics import parse_numbers
 from docrag.eval.review_cli import open_image
 from docrag.ingest.pipeline import load_parsed_corpus
 from docrag.schemas import Element, ElementType, ParsedDocument
 from docrag.utils.logging import get_console
+from docrag.utils.paths import resolve_stored_path
 
 console = get_console()
 CHART_TYPES = [
@@ -166,9 +167,8 @@ def run_labeling(
     )
     for i, e in enumerate(pending, start=1):
         assert e.figure is not None
-        crop = Path(e.image_path or "")
-        crop = crop if crop.is_absolute() else REPO_ROOT / crop
-        if crop.exists():
+        crop = resolve_stored_path(e.image_path) if e.image_path else None
+        if crop is not None and crop.exists():
             opener(crop)
         table = e.figure.data_table
         head = table[0] if table else []

@@ -255,3 +255,15 @@ def test_exit_codes_are_reported_honestly() -> None:
     assert runner.step_status(2, True) == "stopped: spend ceiling"
     assert runner.step_status(2, False) == "failed"  # click usage errors also exit 2
     assert runner.step_status(1, False) == "failed"
+
+
+def test_review_fetch_downloads_only_the_pack(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCRAG_KAGGLE_USERNAME", "someone")
+    get_settings.cache_clear()
+    fake = FakeCLI(existing=set())
+    monkeypatch.setattr(kg, "run", fake)
+    with pytest.raises(kg.KaggleError, match="no review pack"):
+        kg.fetch("E", review=True)
+    call = next(c for c in fake.calls if c[:2] == ["kernels", "output"])
+    assert call[call.index("--file-pattern") + 1] == "^data/review_pack/"
+    assert kg.load_remote_config().session("E").steps[-2:] == [["review-pack"], ["quota-plan"]]

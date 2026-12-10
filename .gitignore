@@ -45,3 +45,4 @@ Thumbs.db
 # GPU offload exports and Kaggle session downloads (large; regenerated)
 data/gpu_offload/
 data/kaggle/
+data/review_pack/

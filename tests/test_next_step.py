@@ -129,7 +129,7 @@ def test_the_layout_parse_is_kaggle_session_0_never_the_laptop() -> None:
     assert step.command == "uv run docrag kaggle push 0" and not step.human
     _session0(uploaded=True, pushed=True)
     step = next_step(DEFAULT_BASE_CONFIG, _inline())
-    assert step.human and "Secrets" in step.command and "push 0 --run" in step.command
+    assert not step.human and step.command == "uv run docrag kaggle push 0 --run"  # no keys
     _session0(uploaded=True, pushed=True, started=True)
     step = next_step(DEFAULT_BASE_CONFIG, _inline())
     assert "kaggle fetch 0" in step.command and step.who == "Kaggle GPU"
@@ -213,7 +213,8 @@ def test_session_e_follows_the_model_check_and_limits_do_not_block_it(
     assert step.command == "uv run docrag kaggle push E" and "Kaggle" in step.who
     _session("E", pushed=True)
     step = next_step(DEFAULT_BASE_CONFIG, inline)
-    assert step.human and "push E --run" in step.command
+    # E needs the API keys: started from the notebook editor, never with push --run
+    assert step.human and "Save & Run All" in step.command and "push E --run" not in step.command
     _session("E", pushed=True, started=True)
     step = next_step(DEFAULT_BASE_CONFIG, inline)
     assert "kaggle fetch E" in step.command and step.who == "Kaggle CPU"

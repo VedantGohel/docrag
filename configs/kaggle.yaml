@@ -40,7 +40,7 @@ datasets:
     slug: docrag-b-resume
     title: DocRAG B resume
     # Session B's fetched runs.duckdb and per-run files (`docrag kaggle upload resume`); attached
-    # only with `docrag kaggle push B --run --resume`, so a rerun skips the finished runs
+    # only with `docrag kaggle push B --resume` (then started from the editor), so a rerun skips the finished runs
 
 sessions:
   "0":

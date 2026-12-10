@@ -442,7 +442,7 @@ Profile name: `cpu_api` (see `results/env.json`).
   judge included), `report`, `demo-screenshot --install` (serves the demo, asks one question in headless
   Chromium, saves results/demo/demo.png; one generator call). The time budget (10.5 h) is checked between index
   builds and between runs, never inside a run. A rerun restores the earlier runs from the optional resume
-  dataset (`fetch B --large`, `upload resume`, `push B --run --resume`), so `ablate` skips them.
+  dataset (`fetch B --large`, `upload resume`, `push B --resume` (started from the editor)), so `ablate` skips them.
 
 ## Phase log
 
@@ -522,6 +522,15 @@ Profile name: `cpu_api` (see `results/env.json`).
   enrichment of Session E runs with the repair off.
 - Spend: $0 in the session (stub enrichment); total so far $0.0086 (Gemini $0.0055, Mistral $0.0031), all from
   the laptop's model checks.
+
+### Kaggle Session E — first start failed (2026-12-10 20:05 UTC)
+- `docrag kaggle push E --run` (f927c11) stopped after 14 s, before installing anything ($0): "secrets attached:
+  []". Session 0's log shows the same, although the owner had attached the secrets to both notebooks: Kaggle
+  gives Kaggle Secrets only to runs started from the notebook editor, never to runs started by `kaggle kernels
+  push` (no secrets field in the CLI; kaggle-cli issue #582). Sessions that need keys (E, B) are now pushed
+  without `--run` and started from the editor (Save Version -> Save & Run All); `push --run` refuses them with
+  those steps, and `docrag next` shows them. A (no keys) still starts from the CLI. The notebook now also
+  prints the exception type per missing secret (never a value).
 
 ## Open questions
 - API keys are required from Phase 3 onward (and for the non-stub Phase 2 run). See the stop notice.

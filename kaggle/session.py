@@ -51,20 +51,22 @@ def load_secrets(names: list[str], required: list[str]) -> dict[str, str]:
     except Exception:  # not on Kaggle, or secrets unavailable
         client = None
     found: dict[str, str] = {}
+    errors: dict[str, str] = {}  # exception TYPE per missing secret (never a value)
     for name in names:
         try:
             value = client.get_secret(name) if client is not None else None
-        except Exception:
-            value = None
+        except Exception as e:
+            value, errors[name] = None, type(e).__name__
         if value:
             found[name] = value
     missing = [n for n in names if n not in found]
-    print(f"secrets attached: {sorted(found)}; not attached: {missing}", flush=True)
+    print(f"secrets attached: {sorted(found)}; not attached: {missing} {errors}", flush=True)
     lost = [n for n in required if n not in found]
     if lost:
         raise RuntimeError(
-            f"this session needs the Kaggle Secrets {lost}: attach them to this notebook "
-            "(Add-ons -> Secrets) and run it again"
+            f"this session needs the Kaggle Secrets {lost}: Kaggle gives secrets only to runs "
+            "started from the notebook editor (Edit -> Add-ons -> Secrets -> tick them -> Save "
+            "Version -> Save & Run All), not to runs started with `kaggle kernels push`"
         )
     return found
 

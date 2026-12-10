@@ -939,12 +939,14 @@ def kaggle_push(
         markup=False,
     )
     if not rec["started"]:
-        console.print(
-            "Attach the secrets on kaggle.com: open the notebook -> Add-ons -> Secrets -> tick "
-            "MISTRAL_API_KEY, GEMINI_API_KEY, DOCRAG_EDGAR_USER_AGENT; then "
-            f"`docrag kaggle push {session} --run`.",
-            markup=False,
-        )
+        from docrag.remote.kaggle import editor_steps
+        from docrag.remote.sessions import load_remote_config
+
+        cfg = load_remote_config()
+        if cfg.session(session).required_secrets:  # CLI-started runs get no secrets
+            console.print(f"To start it: {editor_steps(cfg, session)}.", markup=False)
+        else:
+            console.print(f"To start it: `docrag kaggle push {session} --run`.", markup=False)
 
 
 @kaggle_app.command("status")

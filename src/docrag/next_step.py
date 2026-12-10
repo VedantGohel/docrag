@@ -123,16 +123,28 @@ def _remote_step(name: str, st: dict[str, Any], cfg: PipelineConfig) -> Step:
             f"Session {name} has not been pushed.",
         )
     if not st["started"]:
+        from docrag.remote.kaggle import editor_steps
+
+        if s.required_secrets:  # Kaggle gives secrets only to runs started from the editor
+            return Step(
+                f"Start Kaggle session {name} from the notebook editor",
+                f"{editor_steps(load_remote_config(), name)}; then uv run docrag kaggle status "
+                f"{name}; when complete: uv run docrag kaggle fetch {name}",
+                "The session needs the API keys, and Kaggle gives Kaggle Secrets only to runs "
+                "started from the notebook editor, never to runs started with `kaggle kernels "
+                "push`.",
+                YOU,
+                "about 5 min",
+                f"Session {name} is saved but has not been started.",
+                human=True,
+            )
         return Step(
-            f"Attach the Kaggle Secrets to session {name}, then start it",
-            f"(kaggle.com: notebook {s.slug} -> Add-ons -> Secrets -> tick all three), then "
+            f"Start Kaggle session {name}",
             f"uv run docrag kaggle push {name} --run",
-            "The notebook reads MISTRAL_API_KEY, GEMINI_API_KEY and DOCRAG_EDGAR_USER_AGENT from "
-            "Kaggle Secrets only; attach them once per notebook.",
-            YOU,
+            f"{s.what}. It needs no API keys, so it can be started from this laptop.",
+            f"{LAPTOP} -> Kaggle",
             "about 5 min",
             f"Session {name} is saved but has not been started.",
-            human=True,
         )
     if st["summary"] is None:
         return Step(

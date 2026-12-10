@@ -236,6 +236,18 @@ def render_kernel(
     return out
 
 
+def editor_steps(cfg: RemoteConfig, session: str) -> str:
+    """How to start a session that needs API keys: from the notebook editor, as a batch run."""
+    s = cfg.session(session)
+    return (
+        f"on kaggle.com open the notebook {s.slug!r} ({s.title}) -> Edit; in the editor "
+        f"Add-ons -> Secrets -> tick {', '.join(cfg.secrets)}; do not run any cell; Save Version "
+        "-> Save & Run All (Commit) -> Save. That starts the batch run (a new version). Then stop "
+        f"only the editor's own session: in Active Events the entry {s.title!r} marked as an "
+        "editor/draft session (not the version that is running)"
+    )
+
+
 def push(
     session: str,
     start: bool = False,
@@ -249,6 +261,13 @@ def push(
     ``resume`` also attaches the resume dataset (``docrag kaggle upload resume``)."""
     cfg = cfg or load_remote_config()
     s = cfg.session(session)
+    if start and s.required_secrets:
+        raise KaggleError(
+            f"session {session} needs the Kaggle Secrets {s.required_secrets}, and Kaggle gives "
+            "secrets only to runs started from the notebook editor, never to runs started by "
+            f"`kaggle kernels push` (2026-12-10: sessions 0 and E got none). Push without --run, "
+            f"then: {editor_steps(cfg, session)}"
+        )
     user = username()
     commit = pushed_commit()
     extra = ("resume",) if resume else ()

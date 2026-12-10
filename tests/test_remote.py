@@ -353,7 +353,7 @@ def test_session_b_needs_the_eval_set_and_attaches_resume_only_when_asked(
     with pytest.raises(kg.KaggleError, match="upload resume"):
         kg.push("B", resume=True)
     fake.existing.add("someone/docrag-b-resume")
-    assert kg.push("B", start=True, resume=True)["resume"] is True
+    assert kg.push("B", resume=True)["resume"] is True
     meta = json.loads(meta_path.read_text())
     assert "someone/docrag-b-resume" in meta["dataset_sources"]
 
@@ -384,3 +384,19 @@ def test_upload_eval_stages_only_the_goldset_and_the_labels(
     assert (ev / "candidates.jsonl").exists()  # local files are read, never moved
     with pytest.raises(FileNotFoundError, match="fetch B --large"):
         kg.upload("resume")
+
+
+def test_a_session_that_needs_keys_is_never_started_from_the_cli(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kaggle gives secrets only to runs started from the notebook editor (2026-12-10)."""
+    monkeypatch.setenv("DOCRAG_KAGGLE_USERNAME", "someone")
+    get_settings.cache_clear()
+    fake = FakeCLI(existing={"someone/docrag-raw"})
+    monkeypatch.setattr(kg, "run", fake)
+    monkeypatch.setattr(kg, "pushed_commit", lambda: "b" * 40)
+    with pytest.raises(kg.KaggleError, match="Save & Run All"):
+        kg.push("E", start=True)
+    assert not any(c[:2] == ["kernels", "push"] for c in fake.calls)  # nothing was pushed
+    assert kg.push("E")["started"] is False  # saving it is fine
+    assert kg.push("A", start=True)["started"] is True  # A needs no keys

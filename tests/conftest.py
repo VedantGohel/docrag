@@ -17,6 +17,8 @@ def _isolated_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     monkeypatch.setenv("DOCRAG_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("DOCRAG_RESULTS_DIR", str(tmp_path / "results"))
     monkeypatch.setenv("DOCRAG_SPEND_CEILING_USD", "5")
+    monkeypatch.setenv("DOCRAG_SPEND_CEILING_BY_FAMILY_USD", "{}")
+    monkeypatch.setenv("DOCRAG_SPEND_ORIGIN", "local")
     # Empty values override anything a developer's .env provides, so tests stay key-free.
     for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "MISTRAL_API_KEY"):
         monkeypatch.setenv(k, "")

@@ -59,7 +59,8 @@ def test_free_stack_has_limits_for_every_role_and_the_paid_stack_has_none() -> N
     for role in cfg.models.llm_keys():
         assert cfg.models.llm(role).limits.has_limits, role
     g = cfg.models.llm("judge").limits
-    assert (g.rpm, g.daily_reset_time, g.daily_reset_tz) == (15, "00:00", "America/Los_Angeles")
+    assert (g.daily_reset_time, g.daily_reset_tz) == ("00:00", "America/Los_Angeles")
+    assert g.rpm is not None and g.paid and g.billing_stop_status_codes == [402]
     assert g.rpd is not None and g.tpm is not None
     m = cfg.models.llm("answerer").limits
     assert m.rps == 1 and m.rpd is None and m.tpm is not None

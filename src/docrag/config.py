@@ -75,6 +75,13 @@ class Settings(BaseSettings):
     hf_token: str | None = None
 
     docrag_spend_ceiling_usd: float = 25.0
+    # Ceilings per model family inside the total, as JSON, e.g. {"google": 11}. Kept as a
+    # string: pydantic-settings would merge a dict from the environment with the one in
+    # .env instead of replacing it. Read it with spend_family_ceilings().
+    docrag_spend_ceiling_by_family_usd: str = "{}"
+    # Who writes to the spend ledger: "local" here, one origin per Kaggle session run. Origins
+    # never share counters, so ledgers from different machines merge exactly.
+    docrag_spend_origin: str = "local"
     # Required for EDGAR downloads (SEC fair access asks for "Name contact-email"); no default,
     # so no personal address ships with the code. See require_edgar_user_agent().
     docrag_edgar_user_agent: str | None = None
@@ -120,6 +127,16 @@ class Settings(BaseSettings):
         if isinstance(v, str) and not v.strip():
             return None
         return v
+
+    def spend_family_ceilings(self) -> dict[str, float]:
+        try:
+            data = json.loads(self.docrag_spend_ceiling_by_family_usd or "{}")
+            return {str(k): float(v) for k, v in data.items()}
+        except (ValueError, AttributeError, TypeError) as e:
+            raise ValueError(
+                "DOCRAG_SPEND_CEILING_BY_FAMILY_USD must be a JSON object of family -> USD, "
+                f'e.g. {{"google": 11}}; got {self.docrag_spend_ceiling_by_family_usd!r}'
+            ) from e
 
     def require_edgar_user_agent(self) -> str:
         """The EDGAR User-Agent from ``.env``, or a clear error if it is missing or unchanged."""
@@ -423,6 +440,9 @@ class RateLimitConfig(StrictModel):
     # HTTP statuses that mean "billing or budget exhausted" (e.g. Mistral's 402 for no credits,
     # monthly budget or spending limit): stop cleanly, never retry.
     billing_stop_status_codes: list[int] = Field(default_factory=list)
+    # The key is on a paid plan (e.g. Gemini prepaid): served calls are billed at the configured
+    # prices, and check-models reports "usable (paid plan)" instead of testing for free mode.
+    paid: bool = False
     # Token estimates used to pace tpm BEFORE the provider reports real usage
     chars_per_token_estimate: float = Field(4.0, gt=0)
     image_tokens_estimate: int = Field(1000, ge=0)
@@ -463,6 +483,14 @@ class RateLimitConfig(StrictModel):
         )
 
 
+class PriceChange(StrictModel):
+    """A published price change: from ``from_date`` (UTC, inclusive) these prices apply."""
+
+    from_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    input_price_per_m: float = Field(..., ge=0.0)
+    output_price_per_m: float = Field(..., ge=0.0)
+
+
 class LLMModelConfig(StrictModel):
     """One LLM/VLM role. Provider differences are expressed as fields here, never as
     ``if provider_name == ...`` branches in the client."""
@@ -475,6 +503,9 @@ class LLMModelConfig(StrictModel):
     base_url_env: str | None = None
     input_price_per_m: float = Field(0.0, ge=0.0)
     output_price_per_m: float = Field(0.0, ge=0.0)
+    # Dated price changes (e.g. a promotional price that ends); the spend ledger uses the price
+    # of the day of the call
+    price_changes: list[PriceChange] = Field(default_factory=list)
     max_tokens: int = Field(1024, ge=1)
     # anthropic provider
     thinking: ThinkingMode = "none"

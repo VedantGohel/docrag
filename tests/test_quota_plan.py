@@ -78,8 +78,9 @@ def test_plan_workload_matches_the_corpus_and_the_arms(
     loads = {(ld.stage.split(" (")[0], ld.model.model): ld for ld in plan.loads}
     small, large = cfg.models.llm("answerer").model, cfg.models.llm("generator_alt").model
     gemini = cfg.models.llm("judge").model
+    flash = cfg.models.llm("chart_vlm").model  # figures: the stronger Flash model
 
-    figures = loads[("enrichment: figure readings", gemini)]
+    figures = loads[("enrichment: figure readings", flash)]
     assert figures.calls == stats.unique_figure_readings == 1 and figures.phase == PHASE_ENRICH
     assert figures.input_tokens > cfg.models.llm("chart_vlm").limits.image_tokens_estimate
     tables = loads[("enrichment: table summaries", small)]
@@ -98,11 +99,13 @@ def test_plan_workload_matches_the_corpus_and_the_arms(
     assert per_answer > cfg.generation.max_context_tokens
 
     totals = by_model(plan.loads)
-    assert totals[cfg.models.llm("judge").usage_key]["calls"] == 1 + 132 + sum(
+    assert totals[cfg.models.llm("judge").usage_key]["calls"] == 132 + sum(
         a["judged"] for a in arms
     )
+    assert totals[cfg.models.llm("chart_vlm").usage_key]["calls"] == 1
+    judge_rpd = cfg.models.llm("judge").limits.rpd
     assert phase_days(plan.loads, PHASE_ENRICH) == 1
-    assert phase_days(plan.loads, PHASE_SWEEP) == 2  # 1,412 judge calls at 1,000/day
+    assert phase_days(plan.loads, PHASE_SWEEP) == -(-1412 // judge_rpd)  # judge calls
     assert phase_days(plan.loads, PHASE_SWEEP, rpd_override=100) == 15
     assert phase_days(plan.loads, PHASE_ENRICH, rpd_override=100) == 2
 
@@ -122,7 +125,8 @@ def test_rendered_plan(parsed_doc: ParsedDocument, tmp_path: Path) -> None:
         "## Assumptions",
     ):
         assert heading in md, heading
-    assert "**Bottom line: 3 quota days**" in md
+    days = phase_days(plan.loads, PHASE_ENRICH) + phase_days(plan.loads, PHASE_SWEEP)
+    assert f"**Bottom line: {days} quota days**" in md
     assert "Limits not confirmed" in md and "| **no** |" in md
     for stage in (
         "enrichment: figure readings",
@@ -135,7 +139,6 @@ def test_rendered_plan(parsed_doc: ParsedDocument, tmp_path: Path) -> None:
         "chart labeling",
     ):
         assert f"| {stage} |" in md, stage
-    assert "(day 2 of 2)" in md and "same command again" in md
     assert "docrag ingest --arm naive_baseline" in md
     path = write_plan(plan, tmp_path / "tables")
     assert path.name == "quota_plan.md" and path.read_text(encoding="utf-8") == md
@@ -162,6 +165,7 @@ def test_lower_daily_limit_lengthens_the_plan(parsed_doc: ParsedDocument, tmp_pa
     assert "quota days: 1 (enrichment + questions) + 3 (sweep) = 4" in result.output
     md = (get_settings().results_dir / "tables" / "quota_plan.md").read_text(encoding="utf-8")
     assert "**Bottom line: 4 quota days**" in md and "requests/day 500" in md
+    assert "(day 2 of 3)" in md and "same command again" in md
 
 
 def test_paid_base_has_no_quota_days_beyond_one_per_phase(

@@ -308,21 +308,40 @@ def keys_status(cfg: PipelineConfig) -> dict[str, bool]:
 
 
 def spend_status() -> dict[str, Any]:
-    """Cumulative spend from the spend ledger, read without opening it for writing."""
+    """Cumulative spend from the spend ledger (total, per model family, per origin), read
+    without opening it for writing."""
     settings = get_settings()
-    out: dict[str, Any] = {"ceiling_usd": settings.docrag_spend_ceiling_usd, "spent_usd": 0.0}
+    caps = settings.spend_family_ceilings()
+    out: dict[str, Any] = {
+        "ceiling_usd": settings.docrag_spend_ceiling_usd,
+        "spent_usd": 0.0,
+        "by_family": {f: {"spent_usd": 0.0, "ceiling_usd": c} for f, c in caps.items()},
+        "by_origin": {},
+    }
     db = settings.cache_dir / "spend" / "cache.db"
     if not db.exists():
         return out
     try:
         con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=5)
         try:
-            row = con.execute(
-                "SELECT value FROM Cache WHERE key = 'spend_microusd_total'"
-            ).fetchone()
+            rows = con.execute(
+                "SELECT key, value FROM Cache WHERE key LIKE 'spend|%' "
+                "OR key = 'spend_microusd_total'"
+            ).fetchall()
         finally:
             con.close()
-        out["spent_usd"] = int(row[0]) / 1_000_000 if row else 0.0
+        total = 0.0
+        for key, value in rows:
+            usd = int(value) / 1_000_000
+            total += usd
+            if key == "spend_microusd_total":  # a ledger from before per-family counters
+                origin, family = "legacy", "unknown"
+            else:
+                _, origin, family = str(key).split("|", 2)
+            fam = out["by_family"].setdefault(family, {"spent_usd": 0.0, "ceiling_usd": None})
+            fam["spent_usd"] += usd
+            out["by_origin"][origin] = out["by_origin"].get(origin, 0.0) + usd
+        out["spent_usd"] = total
     except (sqlite3.Error, TypeError, ValueError):
         out["spent_usd"] = None
     return out
@@ -494,7 +513,12 @@ def render_status(status: dict[str, Any], console: Console) -> None:
 
     sp = status["spend"]
     spent = "unknown" if sp["spent_usd"] is None else f"${sp['spent_usd']:.4f}"
-    t.add_row("spend", "USD", f"{spent} of ceiling ${sp['ceiling_usd']:.2f}")
+    t.add_row("spend", "all models", f"{spent} of ceiling ${sp['ceiling_usd']:.2f}")
+    for family, f in sorted(sp.get("by_family", {}).items()):
+        cap = (
+            "no own ceiling" if f["ceiling_usd"] is None else f"of ceiling ${f['ceiling_usd']:.2f}"
+        )
+        t.add_row("", family, f"${f['spent_usd']:.4f} {cap}")
     console.print(t)
 
     u = Table(title="API usage today and remaining quota (per model)")

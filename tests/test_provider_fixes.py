@@ -101,8 +101,10 @@ def test_402_is_a_clean_billing_stop_and_never_retried(
 def test_402_without_the_config_entry_stays_an_ordinary_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    cfg = load_config(DEFAULT_BASE_CONFIG).models.llm("judge")  # Gemini: no billing codes
-    assert cfg.limits.billing_stop_status_codes == []
+    judge = load_config(DEFAULT_BASE_CONFIG).models.llm("judge")
+    cfg = judge.model_copy(
+        update={"limits": judge.limits.model_copy(update={"billing_stop_status_codes": []})}
+    )
 
     def before(kwargs: dict[str, Any]) -> None:
         raise _status_error(402, MISTRAL_402)

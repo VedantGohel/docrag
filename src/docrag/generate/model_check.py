@@ -74,6 +74,7 @@ class CheckResult:
 
 
 VERDICT_USABLE = "usable on free mode"
+VERDICT_PAID = "usable (paid plan)"  # limits.paid: billed at the configured prices
 VERDICT_BILLING = "billing required (402/403)"
 VERDICT_NOT_FOUND = "model id not found"
 VERDICT_UNDETERMINED = "undetermined"
@@ -123,6 +124,14 @@ def assign_verdicts(result: CheckResult) -> None:
                 + (f" (similar: {', '.join(similar)})" if similar else "")
                 + ", then run `uv run docrag check-models` again."
             )
+        elif billing and lim.paid:
+            rep.verdict = VERDICT_BILLING
+            rep.action = (
+                f"The provider refused {rep.cfg.model} on this key (HTTP "
+                f"{'/'.join(map(str, billing))}): the paid plan is not active or its credit is "
+                "used up. Check billing in the provider console (prepaid balance), then run "
+                "`uv run docrag clear-stops` and `uv run docrag check-models` again."
+            )
         elif billing:
             rep.verdict = VERDICT_BILLING
             rep.action = (
@@ -135,6 +144,16 @@ def assign_verdicts(result: CheckResult) -> None:
                 "different from the question generator's and the judge's). If you enable billing, "
                 "run `uv run docrag clear-stops` first in case this check recorded a quota stop."
             )
+        elif rep.served and lim.paid:
+            rep.verdict = VERDICT_PAID
+            rep.action = (
+                f"Nothing to change: {roles} are billed at the configured prices "
+                f"({rep.cfg.input_price_per_m} / {rep.cfg.output_price_per_m} USD per 1M tokens "
+                "in / out, plus any dated price_changes), metered against "
+                "DOCRAG_SPEND_CEILING_USD and the family ceiling."
+            )
+            if rep.text_ok is False:
+                rep.action += " The probe reply itself was unusable: see the notes."
         elif rep.served:
             rep.verdict = VERDICT_USABLE
             prices = (rep.cfg.input_price_per_m, rep.cfg.output_price_per_m)

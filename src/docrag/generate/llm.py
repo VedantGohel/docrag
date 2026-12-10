@@ -249,7 +249,7 @@ class LLMClient:
                     "latency_ms": resp.usage.latency_ms,
                 },
             )
-        self.tracker.record(resp.usage)
+        self.tracker.record(resp.usage, family=self.cfg.family)
         if parse_error is not None:
             raise LLMError(
                 f"{self.cfg.model} returned an unusable '{namespace}' reply "

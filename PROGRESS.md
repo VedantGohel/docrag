@@ -327,6 +327,36 @@ Profile name: `cpu_api` (see `results/env.json`).
   actions, confirming limits, `eval-review`, `chart-label`, choosing `vision.doc_ids` with a suggestion from
   the goldset, `judge-validate`) until they are done. Durations come from `planning.*` (measured rates where
   available, e.g. the layout pass's own s/page) and from `results/tables/quota_plan.md` / `index_plan.md`.
+- **D37 (laptop as a thin client, 2026-12-10)** The overnight layout pass on the laptop never parsed a filing:
+  Docling was ready after 20 min of model loading from the hard disk, then the process was paged out (7.8 GB RAM,
+  ~0.7 GB free, page file on the HDD) and made no progress for 8 h until the laptop restarted. The re-render
+  (step 1) had finished: 60 filings, 6,447 pages, old PDFs in `data/raw/_old_pdfs/`. Decision: the laptop
+  only edits, tests narrowly, commits and drives Kaggle; every heavy step runs in Kaggle sessions (layout parse,
+  enrichment, embeddings, indexes, the sweep). The GPU-offload building blocks stay: `docrag embed-export` (every
+  distinct text the 13 indexes embed, keyed exactly as the content cache, semantic chunks in a second pass once
+  their sentence vectors exist) and `kaggle/embed.py` / `embed.ipynb` (fp32, pinned versions and revisions,
+  resumable within a time budget). Adapted: instead of importing vectors into the laptop's cache, the embedding
+  session writes them into the content cache it passes on to the indexing session (chained Kaggle outputs), and
+  the GPU-vs-CPU check (200 texts per model, cosine >= 0.9999) runs inside Kaggle. The text embedder now caches
+  every 256 texts, so an interrupted run keeps its work, and counts cache hits vs embedded texts.
+- **D38 (Gemini on the paid tier, 2026-12-10, before any real run)** Gemini billing is enabled with prepaid
+  credit (about $11-12, auto top-up off). Prices from the official pricing page (read 2026-12-10, Standard tier,
+  USD per 1M tokens, output incl. thinking): `gemini-3.8-flash` 0.75 in / 3.75 out through 2026-12-31, then
+  1.50 / 7.50 (a dated `price_changes` entry, so the ledger uses the price of the day); `gemini-3.5-flash-lite`
+  0.30 / 2.50. **chart_vlm = `gemini-3.8-flash`**, the strongest stable Flash ("our most intelligent Flash
+  model"; newer than the 3.5/3.6 Flash the plan named). Reason: figure readings feed the table/chart answers and
+  the chart-hallucination study, and there are only ~180 of them, so the stronger model costs little (~$0.02
+  per reading at "medium" thinking, its default; "minimal" is not supported). The question generator and the
+  judge stay on `gemini-3.5-flash-lite` (thousands of calls; family rule unchanged: both differ from the
+  Mistral answerer). If `judge-validate` shows low agreement (kappa), re-judge with a stronger Gemini model:
+  the answers are content-cached, so only judge calls are repeated. Limits: Google does not publish paid Tier 1
+  per-model limits (AI Studio shows them), so rpm/tpm/rpd are placeholders with `confirmed: false`; Tier 1
+  also has a $10 per 10 minutes spend limit (429, retried) and a $250/month cap. An exhausted prepaid balance
+  returns HTTP 402 Payment Required: `billing_stop_status_codes: [402]` makes it a clean stop like Mistral's,
+  never retried; `limits.paid: true` makes check-models report "usable (paid plan)". Spend: global ceiling
+  `DOCRAG_SPEND_CEILING_USD=15` plus `DOCRAG_SPEND_CEILING_BY_FAMILY_USD={"google": 11}` inside it. The ledger now
+  keeps per-origin, per-family counters (each machine or Kaggle session run increments only its own), so
+  ledgers merge by maximum and both ceilings are global; `docrag status` shows the spend per family.
 
 ## Phase log
 

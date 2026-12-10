@@ -40,15 +40,16 @@ indexes: `results/tables/index_plan.md` (`docrag index-plan`). Live state of thi
 
 ## Models and API cost
 
-**API cost: $0 on Gemini; Mistral needs billing (about $5-6 for the whole project, open
-decision).** Gemini's free tier covers its roles. Mistral's own documentation says its free
-mode "doesn't include API access" and that "creating API keys and using the API require
-billing activation and pay-as-you-go" ([usage and limits](https://docs.mistral.ai/admin/billing-usage/usage-limits)).
-The Mistral roles are therefore priced at Mistral's list prices in `configs/base.yaml`, so the
-spend ledger and `DOCRAG_SPEND_CEILING_USD` meter them. At those prices the whole planned
-workload costs about $5-6 (upper bound in `results/tables/quota_plan.md`). If your Mistral
-console gives you an API key without billing, set those prices to 0. Replacing Mistral with a
-provider that has free API access is the alternative (PROGRESS.md D29).
+**API cost: metered on both providers, capped at $15 in total and $11 for Gemini.** Gemini
+runs on the paid tier with prepaid credit (PROGRESS.md D38), so its roles carry Google's
+published prices, including a dated price change for `gemini-3.8-flash` on 2027-01-01.
+Mistral's documentation says its free mode "doesn't include API access" ([usage and
+limits](https://docs.mistral.ai/admin/billing-usage/usage-limits)), so the Mistral roles carry
+its list prices too; `docrag check-models` tells whether a free-mode key works anyway. One
+spend ledger meters every call, per model family, and is merged across this laptop and the
+Kaggle sessions, so `DOCRAG_SPEND_CEILING_USD` (total) and `DOCRAG_SPEND_CEILING_BY_FAMILY_USD`
+(e.g. `{"google": 11}`, the prepaid credit) are global. A provider's "payment required"
+(HTTP 402, e.g. an empty prepaid balance) stops the run cleanly; it is never retried.
 
 Every LLM/VLM role goes through one OpenAI-compatible client; the provider, model id,
 endpoint and request details are config fields in `configs/base.yaml`.
@@ -57,7 +58,8 @@ endpoint and request details are config fields in `configs/base.yaml`.
 |---|---|---|---|
 | answerer, table summaries, query transforms | Mistral Small (`mistral-small-2603`) | Mistral | mistral |
 | generator ablation arm (`generator_alt`) | Mistral Large 4 (`mistral-large-4-0`, reasoning `low`) | Mistral | mistral |
-| chart VLM, question generator, judge | Gemini Flash-Lite (`gemini-3.5-flash-lite`) | Google | google |
+| chart VLM | Gemini 3.8 Flash (`gemini-3.8-flash`, paid tier) | Google | google |
+| question generator, judge | Gemini Flash-Lite (`gemini-3.5-flash-lite`, paid tier) | Google | google |
 | embeddings, reranking, page retrieval | BGE-M3, bge-reranker-v2-m3, ColSmol-256M | local (CPU) | - |
 
 The model ids were taken from the providers' public docs without API access and are marked
@@ -65,16 +67,14 @@ as unverified in the config; `docrag check-models` checks them against the provi
 lists and sends one text and one image call per model. The question generator and the judge
 are a different model family from the answerer, and both rules are enforced at runtime.
 
-**Quotas.** Free tiers limit requests and tokens per minute, per day or per
-month, per model. The limits are config fields (`models.<role>.limits`), enforced client-side
-across processes; a per-minute `429` is retried after `Retry-After`, and when a model's daily
-quota is used up the command stops with the reset time in IST ("rerun the same command to
-continue"). Finished calls are content-cached, so a rerun never repeats them, and a
-half-finished evaluation run is never recorded. At the assumed limits the whole API workload
-(enrichment, 260 candidate questions, the 25-run ablation sweep) fits in about **3 quota
-days**; the judge on Gemini's daily request limit is the binding constraint. The limit values
-are the commonly reported free-tier numbers and must be confirmed in the provider consoles;
-see `results/tables/quota_plan.md`.
+**Quotas.** Providers limit requests and tokens per minute, per day or per month, per model.
+The limits are config fields (`models.<role>.limits`), enforced client-side across processes;
+a per-minute `429` is retried after `Retry-After`, and when a model's daily quota is used up
+the command stops with the reset time in IST ("rerun the same command to continue").
+Finished calls are content-cached, so a rerun never repeats them, and a half-finished
+evaluation run is never recorded. Google does not publish Gemini's paid Tier 1 limits (AI
+Studio shows them), so the values in the config are placeholders marked `confirmed: false`
+until they are checked there; see `results/tables/quota_plan.md`.
 
 The original paid stack (Claude Haiku/Sonnet + `gpt-5-mini`) is kept unchanged in
 `configs/base_paid.yaml` (`--base configs/base_paid.yaml`). The spend ceiling applies to both
@@ -164,12 +164,11 @@ of its resolved config (`docrag config show --arm chunking_fixed`).
 Runtime settings (keys, spend ceiling, paths) come from `.env`; every key is listed in
 `.env.example`. `MISTRAL_API_KEY` and `GEMINI_API_KEY` are required for the default config;
 `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` only for `configs/base_paid.yaml`. The spend ceiling
-(`DOCRAG_SPEND_CEILING_USD`; `.env.example` sets 1, the default without it is 25) is enforced across processes: the run aborts the
-moment it is crossed, and `docrag ablate` projects the sweep's cost before starting. Gemini
-is priced at 0 and Mistral at its list prices, so the ceiling meters the Mistral calls; set it
-to what you are willing to spend (0 blocks paid calls: `ablate` refuses up front, other stages
-stop after the first priced call). Tokens per query are reported next to cost per query
-(`results/tables/systems.md`).
+(`DOCRAG_SPEND_CEILING_USD`; `.env.example` sets 15, the default without it is 25) and the
+per-family ceilings (`DOCRAG_SPEND_CEILING_BY_FAMILY_USD`) are enforced across processes and
+machines: the run aborts the moment one is crossed, and `docrag ablate` projects the sweep's
+cost before starting. `docrag status` shows the spend per family against its ceiling. Tokens
+per query are reported next to cost per query (`results/tables/systems.md`).
 
 `DOCRAG_INDEX_DIR` moves the indexes and the embedded Qdrant store. On this machine `data/`
 is on a hard disk where embedded Qdrant needs 377 ms per point against 4.5 ms on the C: SSD;
@@ -219,9 +218,9 @@ unanswerable). Judge-based numbers are reported together with the judge-validati
 Profile `cpu_api` (`results/env.json`): Windows 11, Intel i5-1035G1 (4 cores), 7.8 GB RAM,
 GeForce MX330 2 GB (driver 511.69; unusable for these models, torch CPU wheels), no Docker.
 Local models (BGE-M3, bge-reranker-v2-m3, ColSmol-256M) run on CPU; VLM/LLM calls go to
-APIs (Mistral Small as the answerer, Mistral Large as the generator ablation arm, Gemini
-Flash-Lite on its free tier as chart VLM, question generator and judge; see "Models and API
-cost").
+APIs (Mistral Small as the answerer, Mistral Large as the generator ablation arm, Gemini 3.8
+Flash as chart VLM and Gemini Flash-Lite as question generator and judge, both on the paid
+tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KAGGLE.md).
 
 ## Limitations (honest list, updated as results come in)
 
@@ -247,7 +246,7 @@ cost").
 ## Layout
 
 ```
-configs/            base.yaml (Gemini free tier + Mistral), base_paid.yaml, ablations/ (one factor each), corpus.yaml
+configs/            base.yaml (Gemini paid tier + Mistral), base_paid.yaml, ablations/ (one factor each), corpus.yaml
 src/docrag/         config, schemas, status, ingest/, index/, retrieve/, generate/, eval/, api/, utils/
 frontend/index.html single-page demo
 scripts/            bootstrap.ps1, run_ablations.py, smoke_pipeline_a.py

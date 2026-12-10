@@ -18,6 +18,7 @@ from docrag.generate.llm import LLMClient
 from docrag.generate.model_check import (
     VERDICT_BILLING,
     VERDICT_NOT_FOUND,
+    VERDICT_PAID,
     VERDICT_USABLE,
     check_models,
     save_check_result,
@@ -58,7 +59,7 @@ def _run(
 ) -> tuple[Any, dict[str, FakeOpenAI]]:
     cfg = load_config(DEFAULT_BASE_CONFIG)
     small, large = cfg.models.llm("answerer").model, cfg.models.llm("generator_alt").model
-    gemini = cfg.models.llm("judge").model
+    gemini = [cfg.models.llm("judge").model, cfg.models.llm("chart_vlm").model]
     fakes = {
         "MISTRAL_API_KEY": FakeOpenAI(
             _reply,
@@ -66,7 +67,7 @@ def _run(
             + [{"id": "mistral-small-2506"}, {"id": "mistral-large-2512"}, {"id": "codestral-x"}],
             before=mistral_before,
         ),
-        "GEMINI_API_KEY": FakeOpenAI(_reply, models=[{"id": f"models/{gemini}"}]),
+        "GEMINI_API_KEY": FakeOpenAI(_reply, models=[{"id": f"models/{g}"} for g in gemini]),
     }
     seen_limits: list[int] = []
 
@@ -96,7 +97,10 @@ def test_free_mode_usable_says_to_set_prices_to_zero(
     assert "input_price_per_m: 0.0" in small.action and "output_price_per_m: 0.0" in small.action
     assert "answerer, table_llm, transform_llm" in small.action
     assert reps[cfg.models.llm("generator_alt").model].verdict == VERDICT_USABLE
-    assert reps[cfg.models.llm("judge").model].verdict is None  # Gemini: not a billable provider
+    # Gemini is on the paid plan (limits.paid): billed at the configured prices, nothing to change
+    for role in ("judge", "chart_vlm"):
+        gem = reps[cfg.models.llm(role).model]
+        assert gem.verdict == VERDICT_PAID and "Nothing to change" in gem.action
     assert result.calls_made <= 10
 
 
@@ -165,8 +169,9 @@ def test_result_file_holds_verdicts_and_no_keys(
     )
 
 
-def test_env_example_caps_spend_at_one_dollar() -> None:
+def test_env_example_caps_spend_globally_and_for_gemini() -> None:
     from docrag.config import REPO_ROOT
 
     text = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
-    assert "DOCRAG_SPEND_CEILING_USD=1\n" in text
+    assert "DOCRAG_SPEND_CEILING_USD=15\n" in text
+    assert 'DOCRAG_SPEND_CEILING_BY_FAMILY_USD={"google": 11}\n' in text

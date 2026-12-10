@@ -154,7 +154,7 @@ def test_status_reports_every_area(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
     usage = {u["model"]: u for u in s["usage"]}
     g = usage[cfg.models.llm("judge").model]
-    assert sorted(g["roles"]) == ["chart_vlm", "judge", "question_generator"]
+    assert sorted(g["roles"]) == ["judge", "question_generator"]  # chart_vlm: Gemini Flash
     assert (g["requests"], g["input_tokens"], g["output_tokens"]) == (3, 1500, 120)
     assert g["requests_left"] == g["rpd"] - 3
     assert "IST" in g["resets_at"]
@@ -165,7 +165,12 @@ def test_status_reports_every_area(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
     assert s["api_keys"] == {"MISTRAL_API_KEY": False, "GEMINI_API_KEY": True}  # yes/no only
     assert "secret-value-123" not in json.dumps(s, default=str)
-    assert s["spend"] == {"ceiling_usd": 5.0, "spent_usd": 0.0}
+    assert s["spend"] == {
+        "ceiling_usd": 5.0,
+        "spent_usd": 0.0,
+        "by_family": {},
+        "by_origin": {},
+    }
 
 
 def test_status_is_read_only(tmp_path: Path) -> None:
@@ -252,7 +257,7 @@ def test_ledger_records_requests_and_tokens_per_model_per_day(
         client.complete([Message.user(f"hello from {role}")])
         client.complete([Message.user(f"hello from {role}")])  # cache hit: not a request
         again = client.complete([Message.user(f"again {role}")]).usage.cost_usd
-        assert (again == 0.0) == (role == "judge")  # Gemini free; Mistral at list prices
+        assert again > 0.0  # both providers are metered (Gemini paid tier, Mistral list prices)
     usage = {u["model"]: u for u in collect_status(cfg)["usage"]}
     small = usage[cfg.models.llm("answerer").model]  # answerer + table_llm share one bucket
     assert (small["requests"], small["input_tokens"], small["output_tokens"]) == (4, 400, 80)

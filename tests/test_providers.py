@@ -85,9 +85,11 @@ def test_free_stack_routes_every_role_through_openai_compatible() -> None:
     # one model per provider tier; the generator arm is a different (larger) Mistral model
     assert len({cfg.models.llm(r).model for r in ("answerer", "table_llm", "transform_llm")}) == 1
     assert cfg.models.llm("generator_alt").model != cfg.models.llm("answerer").model
-    assert len({cfg.models.llm(r).model for r in GOOGLE_ROLES}) == 1
-    # Gemini's free tier is unpriced; Mistral bills API use (per its docs) at list prices
-    assert all(cfg.models.llm(r).input_price_per_m == 0.0 for r in GOOGLE_ROLES)
+    # chart reading uses the strongest Flash; question generation and judging use Flash-Lite
+    assert len({cfg.models.llm(r).model for r in GOOGLE_ROLES}) == 2
+    assert cfg.models.llm("judge").model == cfg.models.llm("question_generator").model
+    # Gemini runs on the paid tier (prepaid) and Mistral bills at list prices: both metered
+    assert all(cfg.models.llm(r).input_price_per_m > 0.0 for r in GOOGLE_ROLES)
     assert all(cfg.models.llm(r).input_price_per_m > 0.0 for r in MISTRAL_ROLES)
 
 
@@ -340,7 +342,7 @@ def test_check_models_without_keys_makes_no_calls() -> None:
     cfg = load_config(DEFAULT_BASE_CONFIG)
     result = check_models(cfg, probe=True, max_calls=10)
     assert result.calls_made == 0
-    assert len(result.models) == 3  # mistral small, mistral large, gemini flash-lite
+    assert len(result.models) == 4  # mistral small + large, gemini flash + flash-lite
     assert all(not m.key_set and m.listed is None and m.text_ok is None for m in result.models)
     assert all("is not set" in m.notes[0] for m in result.models)
     assert result.ok

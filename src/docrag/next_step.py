@@ -268,7 +268,7 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
     open_actions = [
         m
         for m in (checked or {}).get("models", [])
-        if m.get("verdict") not in (None, "usable on free mode")
+        if m.get("verdict") not in (None, "usable on free mode", "usable (paid plan)")
         or (m.get("verdict") is None and False in (m.get("listed"), m.get("text_ok")))
         or (m.get("verdict") is None and m.get("image_ok") is False)
         or (

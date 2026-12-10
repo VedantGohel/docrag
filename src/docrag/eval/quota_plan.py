@@ -1,4 +1,4 @@
-"""Free-tier quota plan (``docrag quota-plan`` -> ``results/tables/quota_plan.md``).
+"""Quota plan (``docrag quota-plan`` -> ``results/tables/quota_plan.md``).
 
 Projects, for every API stage, how many calls and tokens it needs, on which model, and how
 many quota days that takes under the model's configured limits; then lays the stages out
@@ -132,6 +132,18 @@ def by_model(loads: list[Load]) -> dict[str, dict[str, Any]]:
         m["output_tokens"] += ld.output_tokens
         if ld.role not in m["roles"]:
             m["roles"].append(ld.role)
+    return out
+
+
+def family_costs(loads: list[Load]) -> dict[str, dict[str, Any]]:
+    """Cost at the configured prices per model family (= provider, as the spend ceilings
+    count it), split into the enrichment + question phase and the sweep."""
+    out: dict[str, dict[str, Any]] = {}
+    for ld in loads:
+        f = out.setdefault(ld.model.family, {"models": [], PHASE_ENRICH: 0.0, PHASE_SWEEP: 0.0})
+        f[ld.phase] += ld.cost_usd
+        if ld.model.model not in f["models"]:
+            f["models"].append(ld.model.model)
     return out
 
 
@@ -385,7 +397,95 @@ def _split_over_days(calls: int, lim: RateLimitConfig, days: int) -> list[int]:
     return out
 
 
-def render_plan(plan: QuotaPlan, index_plan: dict[str, Any] | None = None) -> str:
+def _usd(v: float | None) -> str:
+    if v is None:
+        return "-"
+    return f"-${-v:,.2f}" if v < 0 else f"${v:,.2f}"
+
+
+def _provider_costs(loads: list[Load], spend: dict[str, Any]) -> list[str]:
+    """The per-provider table: the plan's upper bound next to what is spent and the ceilings
+    (``spend`` is ``docrag.status.spend_status()``: merged ledger, both kinds of ceiling)."""
+    fams = family_costs(loads)
+    by_family = spend.get("by_family") or {}
+    rows, over = [], []
+    for fam in sorted(set(fams) | set(by_family)):
+        f = fams.get(fam, {"models": [], PHASE_ENRICH: 0.0, PHASE_SWEEP: 0.0})
+        total = f[PHASE_ENRICH] + f[PHASE_SWEEP]
+        spent = (by_family.get(fam) or {}).get("spent_usd")
+        cap = (by_family.get(fam) or {}).get("ceiling_usd")
+        left = None if cap is None else cap - (spent or 0.0) - total
+        if left is not None and left < 0:
+            over.append((fam, total, cap, spent or 0.0))
+        rows.append(
+            [
+                f"`{fam}`",
+                ", ".join(f"`{m}`" for m in f["models"]) or "-",
+                _usd(f[PHASE_ENRICH]),
+                _usd(f[PHASE_SWEEP]),
+                _usd(total),
+                _usd(spent),
+                _usd(cap) if cap is not None else "none (total only)",
+                "-" if left is None else (f"**{_usd(left)}**" if left < 0 else _usd(left)),
+            ]
+        )
+    total = sum(ld.cost_usd for ld in loads)
+    spent_all, cap_all = spend.get("spent_usd"), spend.get("ceiling_usd")
+    left_all = None if cap_all is None else cap_all - (spent_all or 0.0) - total
+    if left_all is not None and left_all < 0:
+        over.append(("total", total, cap_all, spent_all or 0.0))
+    rows.append(
+        [
+            "**all**",
+            "",
+            _usd(sum(f[PHASE_ENRICH] for f in fams.values())),
+            _usd(sum(f[PHASE_SWEEP] for f in fams.values())),
+            _usd(total),
+            _usd(spent_all),
+            _usd(cap_all),
+            "-" if left_all is None else _usd(left_all),
+        ]
+    )
+    lines = [
+        "## Cost per provider",
+        "",
+        "Upper bounds at the configured prices (every call, the full reasoning reserve, the "
+        "worst-case answer context), next to the spend so far (the spend ledger, merged across "
+        "this laptop and the Kaggle sessions) and the ceilings: `DOCRAG_SPEND_CEILING_BY_FAMILY_USD` "
+        "per provider, inside `DOCRAG_SPEND_CEILING_USD`. A ceiling stops the run cleanly before "
+        "the provider runs out of credit; finished calls stay cached.",
+        "",
+        _table(
+            [
+                "provider (family)",
+                "models",
+                "enrichment + questions",
+                "ablation sweep",
+                "total (upper bound)",
+                "spent so far",
+                "ceiling",
+                "left after the plan",
+            ],
+            rows,
+        ),
+    ]
+    for fam, total_f, cap, spent_f in over:
+        lines += [
+            f"> **Worst case above a ceiling: `{fam}`.** The plan's upper bound ({_usd(total_f)}) "
+            f"plus the spend so far ({_usd(spent_f)}) exceeds the ceiling ({_usd(cap)}). Real "
+            "calls use far less than the reserved output, so this is not a forecast; the "
+            "ceiling stops the run before it is crossed. The enrichment spend is measured when "
+            "it runs, and `docrag ablate --dry-run` re-projects the sweep against what is left.",
+            "",
+        ]
+    return lines
+
+
+def render_plan(
+    plan: QuotaPlan,
+    index_plan: dict[str, Any] | None = None,
+    spend: dict[str, Any] | None = None,
+) -> str:
     cfg, p, loads = plan.cfg, plan.cfg.planning, plan.loads
     models = by_model(loads)
     d_enrich, d_sweep = phase_days(loads, PHASE_ENRICH), phase_days(loads, PHASE_SWEEP)
@@ -400,7 +500,7 @@ def render_plan(plan: QuotaPlan, index_plan: dict[str, Any] | None = None) -> st
         else "API cost at the configured prices: $0."
     )
     lines = [
-        "# Free-tier quota plan",
+        "# Quota plan",
         "",
         f"Generated by `docrag quota-plan` from `configs/{plan.base_name}`, the real corpus "
         "statistics (`results/tables/corpus_stats.md`) and the ablation arm files. Regenerate "
@@ -415,8 +515,8 @@ def render_plan(plan: QuotaPlan, index_plan: dict[str, Any] | None = None) -> st
         lines += [
             "> **Limits not confirmed.** The limits of "
             + ", ".join(f"`{m}`" for m in unconfirmed)
-            + " are the commonly reported free-tier values, not numbers read from your "
-            "account. Check them in the provider consoles, correct `models.<role>.limits` in "
+            + " are placeholders (published or commonly reported values), not numbers read "
+            "from your account. Check them in the provider consoles, correct `models.<role>.limits` in "
             f"`configs/{plan.base_name}`, set `confirmed: true`, and regenerate this plan. The "
             "sensitivity table below shows how the plan changes if the daily limit is lower.",
             "",
@@ -535,6 +635,9 @@ def render_plan(plan: QuotaPlan, index_plan: dict[str, Any] | None = None) -> st
             rows,
         )
     )
+
+    if spend is not None:
+        lines += _provider_costs(loads, spend)
 
     lines += _calendar(plan, d_enrich, d_sweep)
 
@@ -736,7 +839,8 @@ def write_plan(plan: QuotaPlan, out_dir: Path | None = None) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "quota_plan.md"
     from docrag.index.index_plan import load_index_plan
+    from docrag.status import spend_status
 
-    text = render_plan(plan, load_index_plan(out_dir / "index_plan.json"))
+    text = render_plan(plan, load_index_plan(out_dir / "index_plan.json"), spend_status())
     path.write_text(text, encoding="utf-8", newline="\n")
     return path

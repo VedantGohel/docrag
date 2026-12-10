@@ -31,8 +31,9 @@ on every push.
 
 **One budget.** Every machine and session run writes its own spend and usage counters (its
 *origin*), and merging keeps the larger value per counter. Both spend ceilings are therefore
-global: `DOCRAG_SPEND_CEILING_USD=15`, and inside it `{"google": 11}` for the Gemini prepaid
-credit. `docrag status` and every session summary show the spend in total and per family.
+global: `DOCRAG_SPEND_CEILING_USD=19`, and inside it `{"google": 11, "mistral": 8}` for the
+Gemini prepaid credit and the Mistral credit. `docrag status` and every session summary show
+the spend in total and per family.
 
 **Secrets, once per notebook.** After the first `push` of a session, open the notebook on
 kaggle.com, go to **Add-ons -> Secrets** and tick `MISTRAL_API_KEY`, `GEMINI_API_KEY` and

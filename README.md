@@ -40,16 +40,18 @@ indexes: `results/tables/index_plan.md` (`docrag index-plan`). Live state of thi
 
 ## Models and API cost
 
-**API cost: metered on both providers, capped at $15 in total and $11 for Gemini.** Gemini
-runs on the paid tier with prepaid credit (PROGRESS.md D38), so its roles carry Google's
-published prices, including a dated price change for `gemini-3.8-flash` on 2027-01-01.
-Mistral's documentation says its free mode "doesn't include API access" ([usage and
-limits](https://docs.mistral.ai/admin/billing-usage/usage-limits)), so the Mistral roles carry
-its list prices too; `docrag check-models` tells whether a free-mode key works anyway. One
-spend ledger meters every call, per model family, and is merged across this laptop and the
-Kaggle sessions, so `DOCRAG_SPEND_CEILING_USD` (total) and `DOCRAG_SPEND_CEILING_BY_FAMILY_USD`
-(e.g. `{"google": 11}`, the prepaid credit) are global. A provider's "payment required"
-(HTTP 402, e.g. an empty prepaid balance) stops the run cleanly; it is never retried.
+**API cost: metered on both providers, capped at $19 in total, $11 for Gemini and $8 for
+Mistral.** Both providers are paid. Gemini runs on the paid tier with prepaid credit
+(PROGRESS.md D38), so its roles carry Google's published prices, including a dated price
+change for `gemini-3.8-flash` on 2027-01-01. Mistral bills pay-as-you-go from a $10 credit with
+auto recharge off (D40); its free mode "doesn't include API access" ([usage and
+limits](https://docs.mistral.ai/admin/billing-usage/usage-limits)). Its roles carry its list
+prices. One spend ledger meters every call, per model family, and is merged across this laptop
+and the Kaggle sessions, so `DOCRAG_SPEND_CEILING_USD` (total) and
+`DOCRAG_SPEND_CEILING_BY_FAMILY_USD` (`{"google": 11, "mistral": 8}`: each provider's credit,
+minus room for tax) are global. A provider's "payment required" (HTTP 402: an empty prepaid
+balance, used-up credits or a spending limit) stops the run cleanly; it is never retried.
+`results/tables/quota_plan.md` projects the cost per provider against these ceilings.
 
 Every LLM/VLM role goes through one OpenAI-compatible client; the provider, model id,
 endpoint and request details are config fields in `configs/base.yaml`.
@@ -142,7 +144,7 @@ of its resolved config (`docrag config show --arm chunking_fixed`).
 Runtime settings (keys, spend ceiling, paths) come from `.env`; every key is listed in
 `.env.example`. `MISTRAL_API_KEY` and `GEMINI_API_KEY` are required for the default config;
 `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` only for `configs/base_paid.yaml`. The spend ceiling
-(`DOCRAG_SPEND_CEILING_USD`; `.env.example` sets 15, the default without it is 25) and the
+(`DOCRAG_SPEND_CEILING_USD`; `.env.example` sets 19, the default without it is 25) and the
 per-family ceilings (`DOCRAG_SPEND_CEILING_BY_FAMILY_USD`) are enforced across processes and
 machines: the run aborts the moment one is crossed, and `docrag ablate` projects the sweep's
 cost before starting. `docrag status` shows the spend per family against its ceiling. Tokens
@@ -166,7 +168,7 @@ the breakdown.
 | `docrag env` | detect hardware/software profile → `results/env.json` |
 | `docrag status [--json]` | read-only overview: manifest, layout parse (s/page, ETA), enrichment (real vs stub), indexes, eval set, runs, today's API usage and remaining quota per model, which API keys are set |
 | `docrag next [--json]` | read-only: the single next step towards the final report (command, what it does, who does it, expected time); stops at your review and labeling steps |
-| `docrag check-models` | verify the configured model ids against each provider's model list and probe one text + one image call per model (at most 10 API calls, no retries); for Mistral it says "usable on free mode", "billing required (402/403)" or "model id not found" and what to change |
+| `docrag check-models` | verify the configured model ids against each provider's model list and probe one text + one image call per model (at most 10 API calls, no retries); for each model it says "usable (paid plan)", "usable on free mode", "billing required (402/403)" or "model id not found" and what to change |
 | `docrag clear-stops [--model M]` | forget recorded quota stops, e.g. after enabling billing |
 | `docrag acquire [--limit N]` | download 10-K filings, convert to PDF, write manifest |
 | `docrag acquire --rerender [--redownload]` | print the manifest's filings to PDF again with UTF-8 declared (old PDFs and page images moved aside; resumable) |

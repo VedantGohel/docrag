@@ -120,8 +120,8 @@ offload:
 # ---------------------------------------------------------------------------------------------
 # Models. All LLM/VLM roles go through the `openai_compatible` provider.
 #
-#   family "mistral": answerer, table_llm, transform_llm (Mistral Small), generator_alt (Mistral Large)
-#   family "google" : chart_vlm, question_generator, judge (Gemini Flash-Lite)
+#   family "mistral": answerer, table_llm, transform_llm (Mistral Small 4), generator_alt (Mistral Large 4)
+#   family "google" : chart_vlm (Gemini Flash), question_generator, judge (Gemini Flash-Lite)
 #
 # The question generator AND the judge are a different family from the answerer; both rules
 # are asserted at the start of eval-candidates, run, ablate and judge-validate.
@@ -142,9 +142,9 @@ models:
     family: mistral
     api_key_env: MISTRAL_API_KEY
     base_url: https://api.mistral.ai/v1
-    # Mistral's docs: free mode has no API access, API use is billed pay-as-you-go. List prices
-    # (docs.mistral.ai/models/mistral-small-4-0-26-03), so the spend ledger and ceiling meter it.
-    # Set both to 0.0 only if your console gives you an API key without billing.
+    # Billed pay-as-you-go (PROGRESS.md D40: billing on, $10 credit, auto recharge off). List
+    # prices (docs.mistral.ai/models/mistral-small-4-0-26-03 and docs.mistral.ai/inference/pricing,
+    # read 2026-12-10), so the spend ledger and the "mistral" family ceiling meter every call.
     input_price_per_m: 0.15
     output_price_per_m: 0.60
     max_tokens: 1024
@@ -160,15 +160,19 @@ models:
     # Limits, PER MODEL. Mistral documents only requests per second and tokens per minute and does
     # not publish the numbers: these are the commonly reported lowest-tier values. CONFIRM ALL of
     # them at https://admin.mistral.ai/plateforme/limits
-    limits: &mistral_free_limits
+    limits: &mistral_paid_limits
       rps: 1                           # CONFIRM  requests per second
       rpm: null
       rpd: null                        # no daily request limit
       tpm: 500000                      # CONFIRM  tokens per minute
       tpd: null
       tpmo: null                       # no monthly token limit; budgets and credits answer HTTP 402
-      billing_stop_status_codes: [402] # out of credits, monthly budget or spending limit: stop, no retry
+      # HTTP 402 Payment Required (docs.mistral.ai/resources/error-glossary): out of credits (code
+      # 2308), API budget exhausted (2303), a monthly or per-key spending limit (2300, 2309-2313).
+      # A clean stop, never retried.
+      billing_stop_status_codes: [402]
       confirmed: false                 # set to true after checking the numbers in the console
+      paid: true                       # pay-as-you-go: served calls are billed at the prices above
       daily_reset_time: "00:00"
       daily_reset_tz: UTC              # CONFIRM  the monthly quota is assumed to reset on the 1st, UTC
       max_retries: 6
@@ -191,9 +195,9 @@ models:
   # ---- Mistral Large: the generator ablation arm (configs/ablations/generator_alt.yaml) ----
   generator_alt:
     <<: *mistral_small
-    model: mistral-large-4-0           # Mistral Large 4 (v26.10), pinned name from Mistral's reasoning docs
-                                       # (mistral-large-latest would follow future versions). Verify with check-models.
-    input_price_per_m: 0.70            # list prices, docs.mistral.ai/models/mistral-large-4-0
+    model: mistral-large-4-0           # Mistral Large 4 (v26.10), pinned (mistral-large-latest would follow future
+                                       # versions); listed and served on this key (check-models 2026-12-10, D40)
+    input_price_per_m: 0.70            # list prices, docs.mistral.ai/models/mistral-large-4-0 (read 2026-12-10)
     output_price_per_m: 2.10
     max_tokens: 1024
     # Large 4 always reasons: it rejects "none" and uses "high" when the field is omitted. Its

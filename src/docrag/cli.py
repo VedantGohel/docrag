@@ -587,10 +587,12 @@ def quota_plan(base: BaseOpt = DEFAULT_BASE_CONFIG, set_: SetOpt = None) -> None
         PHASE_ENRICH,
         PHASE_SWEEP,
         build_plan,
+        family_costs,
         phase_days,
         write_plan,
     )
     from docrag.ingest.corpus_stats import collect_corpus_stats
+    from docrag.status import spend_status
 
     cfg = _resolve(None, base, set_)
     plan = build_plan(cfg, collect_corpus_stats(cfg), base)
@@ -602,6 +604,17 @@ def quota_plan(base: BaseOpt = DEFAULT_BASE_CONFIG, set_: SetOpt = None) -> None
     console.print(t)
     d1, d2 = phase_days(plan.loads, PHASE_ENRICH), phase_days(plan.loads, PHASE_SWEEP)
     console.print(f"quota days: {d1} (enrichment + questions) + {d2} (sweep) = {d1 + d2}")
+    spend = spend_status()
+    caps = spend["by_family"]
+    for fam, f in sorted(family_costs(plan.loads).items()):
+        total = f[PHASE_ENRICH] + f[PHASE_SWEEP]
+        cap = (caps.get(fam) or {}).get("ceiling_usd")
+        spent = (caps.get(fam) or {}).get("spent_usd") or 0.0
+        console.print(
+            f"{fam}: upper bound ${total:,.2f} (enrichment + questions ${f[PHASE_ENRICH]:,.2f}, "
+            f"sweep ${f[PHASE_SWEEP]:,.2f}); spent ${spent:,.4f}; ceiling "
+            + (f"${cap:,.2f}" if cap is not None else "none")
+        )
     console.print(f"wrote {write_plan(plan)}")
 
 

@@ -374,6 +374,28 @@ Profile name: `cpu_api` (see `results/env.json`).
   `.\make.ps1 reparse` refuses. The runner reports a spend-ceiling stop only when docrag printed it, since click
   also exits 2 on a usage error. Also fixed on the way (CI on Linux): the HTML parser there keeps
   `<?xml ... encoding='ASCII'?>` as a bogus comment, which `declare_utf8` now removes too.
+- **D40 (Mistral billing on, generator arm, spend caps; 2026-12-10, before any real run)** The owner enabled
+  Mistral billing: pay-as-you-go, a $10 credit, auto recharge off. `docrag check-models` (2026-12-10, 10 calls):
+  `mistral-small-2603` and `mistral-large-4-0` now serve text and image probes; both Gemini models usable (paid
+  plan). The Mistral roles get `limits.paid: true`; their list prices are unchanged and were re-read on
+  2026-12-10 (docs.mistral.ai/inference/pricing: Small 4 0.15 in / 0.60 out, Large 4 0.70 / 2.10 per 1M tokens).
+  Used-up credit, an exhausted API budget or a spending limit answers HTTP 402 (codes 2308, 2303, 2300,
+  2309-2313 in Mistral's error glossary): `billing_stop_status_codes: [402]` makes it a clean stop, never retried,
+  as for Gemini. **Generator arm = `mistral-large-4-0`** (Mistral Large 4, v26.10, pinned). The owner's rule:
+  a Mistral Large model if the key lists one, otherwise `mistral-medium-3-5`, never `magistral` (it would also
+  change the reasoning). The key now lists `mistral-large-4-0` (also `-4`, `-latest`, `-2512`) and the probes
+  passed. Reason: the arm isolates the generator's size and quality. The provider, family, prompts and API are
+  the same as the Small answerer's, and the reasoning effort stays `low` as configured. Medium 3.5 is deprecated
+  by Mistral since 2026-10-31 anyway. **Caps:** `DOCRAG_SPEND_CEILING_USD=19` and
+  `DOCRAG_SPEND_CEILING_BY_FAMILY_USD={"google": 11, "mistral": 8}` (Mistral $8 leaves room for tax on the $10
+  credit; Gemini $11 is the ₹1,000 prepaid credit). The quota plan now has a cost-per-provider table against
+  these ceilings. Upper bounds, with figure and table counts from the v2 layout until Session 0's v3 parse is
+  fetched: google $12.56 (figure readings $6.87, questions $0.91, judge $4.79), mistral $5.71 (table summaries
+  $0.60, answers $3.70 Small + $1.37 Large, transforms $0.04), total $18.27. The Gemini bound is above its $11
+  ceiling. It assumes every call spends the full reasoning reserve (4,000 + 6,144 output tokens per figure
+  reading); D38 estimated ~$0.02 per real reading. The ceiling stops the run cleanly in any case. Session E
+  measures the real enrichment spend, and the dry-run gate (`docrag ablate --dry-run`) re-projects the sweep
+  against what is left. Gemini limits stay unconfirmed placeholders until the owner reads them in AI Studio.
 
 ## Phase log
 

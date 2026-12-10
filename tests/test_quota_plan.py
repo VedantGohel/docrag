@@ -23,6 +23,7 @@ from docrag.eval.quota_plan import (
     build_plan,
     by_model,
     days_needed,
+    family_costs,
     pacing_minutes,
     phase_days,
     render_plan,
@@ -31,6 +32,7 @@ from docrag.eval.quota_plan import (
 )
 from docrag.ingest.corpus_stats import collect_corpus_stats
 from docrag.schemas import ParsedDocument
+from docrag.status import spend_status
 from tests.test_corpus_stats import _corpus
 
 
@@ -115,7 +117,7 @@ def test_rendered_plan(parsed_doc: ParsedDocument, tmp_path: Path) -> None:
     plan = build_plan(cfg, collect_corpus_stats(cfg), DEFAULT_BASE_CONFIG)
     md = render_plan(plan)
     for heading in (
-        "# Free-tier quota plan",
+        "# Quota plan",
         "## Limits used",
         "## Stages",
         "## Totals per model",
@@ -141,7 +143,9 @@ def test_rendered_plan(parsed_doc: ParsedDocument, tmp_path: Path) -> None:
         assert f"| {stage} |" in md, stage
     assert "docrag ingest --arm naive_baseline" in md
     path = write_plan(plan, tmp_path / "tables")
-    assert path.name == "quota_plan.md" and path.read_text(encoding="utf-8") == md
+    assert path.name == "quota_plan.md"
+    assert path.read_text(encoding="utf-8") == render_plan(plan, None, spend_status())
+    assert "## Cost per provider" not in md  # only with the spend ledger
 
     data = cfg.model_dump(mode="json")
     for role in cfg.models.llm_keys():
@@ -177,3 +181,39 @@ def test_paid_base_has_no_quota_days_beyond_one_per_phase(
     assert phase_days(plan.loads, PHASE_ENRICH) == phase_days(plan.loads, PHASE_SWEEP) == 1
     md = render_plan(plan)
     assert "none configured" in md and "If the daily request limit is lower" not in md
+
+
+def test_cost_per_provider_against_the_ceilings(parsed_doc: ParsedDocument, tmp_path: Path) -> None:
+    cfg = _corpus(parsed_doc, tmp_path)
+    plan = build_plan(cfg, collect_corpus_stats(cfg), DEFAULT_BASE_CONFIG)
+    fams = family_costs(plan.loads)
+    assert set(fams) == {"google", "mistral"}
+    assert "gemini-3.5-flash-lite" in fams["google"]["models"]
+    google = fams["google"][PHASE_ENRICH] + fams["google"][PHASE_SWEEP]
+    mistral = fams["mistral"][PHASE_ENRICH] + fams["mistral"][PHASE_SWEEP]
+    assert google > 0 and mistral > 0
+    assert google + mistral == pytest.approx(sum(ld.cost_usd for ld in plan.loads))
+
+    roomy = {
+        "ceiling_usd": 100.0,
+        "spent_usd": 0.5,
+        "by_family": {
+            "google": {"spent_usd": 0.5, "ceiling_usd": 50.0},
+            "mistral": {"spent_usd": 0.0, "ceiling_usd": 40.0},
+        },
+    }
+    md = render_plan(plan, spend=roomy)
+    assert "## Cost per provider" in md and "Worst case above a ceiling" not in md
+    assert (
+        "| `google` | " in md
+        and f"${google:,.2f} | $0.50 | $50.00 | ${50 - 0.5 - google:,.2f} |" in md
+    )
+    assert "| **all** |  | " in md
+
+    tight = {
+        **roomy,
+        "by_family": {**roomy["by_family"], "google": {"spent_usd": 0.5, "ceiling_usd": 0.5}},
+    }
+    md = render_plan(plan, spend=tight)
+    assert "Worst case above a ceiling: `google`" in md and "`mistral`." not in md
+    assert f"**-${google:,.2f}** |" in md

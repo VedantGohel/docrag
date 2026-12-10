@@ -184,3 +184,19 @@ def test_env_example_ships_the_placeholder_not_an_address() -> None:
     text = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
     line = next(x for x in text.splitlines() if x.startswith("DOCRAG_EDGAR_USER_AGENT="))
     assert line.split("=", 1)[1].strip().strip('"') == EDGAR_USER_AGENT_PLACEHOLDER
+
+
+def test_an_xml_prolog_parsed_as_a_comment_is_removed_too() -> None:
+    """Newer libxml2 (CI, Kaggle) turns the prolog into <!--?xml ...?-->; it must still go."""
+    from bs4 import BeautifulSoup
+    from bs4.element import Comment
+
+    from docrag.ingest.acquire import declare_utf8
+
+    soup = BeautifulSoup("<html><head><title>x</title></head><body>a</body></html>", "lxml")
+    soup.insert(0, Comment("?xml version='1.0' encoding='ASCII'?"))
+    soup.insert(1, Comment(" a real comment "))
+    declare_utf8(soup, soup.head)
+    html = str(soup)
+    assert "encoding='ASCII'" not in html and "a real comment" in html
+    assert html.count("charset") == 1

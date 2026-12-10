@@ -25,7 +25,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 import yaml
 from bs4 import BeautifulSoup
-from bs4.element import Declaration, ProcessingInstruction
+from bs4.element import Comment, Declaration, ProcessingInstruction
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from docrag.config import REPO_ROOT, get_settings
@@ -260,6 +260,15 @@ def localise_html(
     return result
 
 
+def _is_prolog(node: Any) -> bool:
+    """An XML prolog or doctype. Newer libxml2 HTML parsers (e.g. on Linux) keep
+    ``<?xml ...?>`` as a bogus comment ``<!--?xml ...?-->`` instead of a processing
+    instruction; both forms still carry the wrong encoding and must go."""
+    if isinstance(node, ProcessingInstruction | Declaration):
+        return True
+    return isinstance(node, Comment) and node.strip().lower().startswith("?xml")
+
+
 def declare_utf8(soup: BeautifulSoup, head: Any) -> None:
     """Make the document say it is UTF-8, which is how it is written to disk.
 
@@ -269,7 +278,7 @@ def declare_utf8(soup: BeautifulSoup, head: Any) -> None:
     rendered it as Windows-1252: every apostrophe, quote, dash and non-breaking space came out
     as mojibake in the PDF text and in the page images (54 of the first 60 filings).
     """
-    for node in soup.find_all(string=lambda t: isinstance(t, ProcessingInstruction | Declaration)):
+    for node in soup.find_all(string=_is_prolog):
         node.extract()
     for meta in soup.find_all("meta"):
         http_equiv = str(meta.get("http-equiv", "")).lower()

@@ -71,6 +71,17 @@ CREATE TABLE IF NOT EXISTS quota_stops (
     until_ts REAL NOT NULL,
     PRIMARY KEY (model, period)
 );
+-- Usage made elsewhere (other machines, earlier Kaggle sessions), merged in by origin. Each
+-- origin's counters only grow, so a merge keeps the larger value and never double counts.
+CREATE TABLE IF NOT EXISTS usage_imported (
+    origin TEXT NOT NULL,
+    model TEXT NOT NULL,
+    day TEXT NOT NULL,
+    requests INTEGER NOT NULL DEFAULT 0,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (origin, model, day)
+);
 """
 
 
@@ -168,33 +179,125 @@ class UsageStore:
             raise
         return con
 
-    # -- reads --------------------------------------------------------------------------
+    # -- reads (this origin's usage plus what was merged in from others) -----------------
+    def _usage_view(self) -> str:
+        """A subquery over local and imported usage (old read-only ledgers lack the table)."""
+        with self._lock:
+            has = self._con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_imported'"
+            ).fetchone()
+        local = "SELECT model, day, requests, input_tokens, output_tokens FROM usage_daily"
+        if not has:
+            return f"({local})"
+        return (
+            f"({local} UNION ALL SELECT model, day, requests, input_tokens, output_tokens "
+            "FROM usage_imported)"
+        )
+
     def day_usage(self, model: str, day: str) -> DayUsage:
+        view = self._usage_view()
         with self._lock:
             row = self._con.execute(
-                "SELECT requests, input_tokens, output_tokens FROM usage_daily "
-                "WHERE model = ? AND day = ?",
+                "SELECT COALESCE(SUM(requests), 0), COALESCE(SUM(input_tokens), 0), "
+                f"COALESCE(SUM(output_tokens), 0) FROM {view} WHERE model = ? AND day = ?",
                 (model, day),
             ).fetchone()
         return DayUsage(model, day, *row) if row else DayUsage(model, day)
 
     def month_tokens(self, model: str, month: str) -> int:
         """Tokens used in a calendar month (``YYYY-MM``)."""
+        view = self._usage_view()
         with self._lock:
             row = self._con.execute(
-                "SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM usage_daily "
-                "WHERE model = ? AND day LIKE ?",
+                "SELECT COALESCE(SUM(input_tokens + output_tokens), 0) "
+                f"FROM {view} WHERE model = ? AND day LIKE ?",
                 (model, f"{month}-%"),
             ).fetchone()
         return int(row[0])
 
     def all_usage(self) -> list[DayUsage]:
+        view = self._usage_view()
         with self._lock:
             rows = self._con.execute(
-                "SELECT model, day, requests, input_tokens, output_tokens FROM usage_daily "
-                "ORDER BY model, day"
+                "SELECT model, day, SUM(requests), SUM(input_tokens), SUM(output_tokens) "
+                f"FROM {view} GROUP BY model, day ORDER BY model, day"
             ).fetchall()
         return [DayUsage(*r) for r in rows]
+
+    # -- merging across machines --------------------------------------------------------
+    def export_rows(self, origin: str) -> list[dict[str, object]]:
+        """This ledger's usage by origin: its own rows under ``origin``, plus the imported
+        rows under theirs (so usage passes along a chain of sessions)."""
+        with self._lock:
+            own = self._con.execute(
+                "SELECT model, day, requests, input_tokens, output_tokens FROM usage_daily"
+            ).fetchall()
+            other = self._con.execute(
+                "SELECT origin, model, day, requests, input_tokens, output_tokens "
+                "FROM usage_imported"
+            ).fetchall()
+        rows = [
+            {
+                "origin": origin,
+                "model": m,
+                "day": d,
+                "requests": r,
+                "input_tokens": i,
+                "output_tokens": o,
+            }
+            for m, d, r, i, o in own
+        ]
+        rows += [
+            {
+                "origin": g,
+                "model": m,
+                "day": d,
+                "requests": r,
+                "input_tokens": i,
+                "output_tokens": o,
+            }
+            for g, m, d, r, i, o in other
+        ]
+        return rows
+
+    def merge_rows(self, rows: list[dict[str, object]], own_origin: str) -> int:
+        """Merge usage from elsewhere, keeping per (origin, model, day) the larger counts.
+        Rows of ``own_origin`` are skipped: this ledger's own counts are authoritative."""
+        n = 0
+        with self._lock:
+            self._con.execute("BEGIN IMMEDIATE")
+            try:
+                for r in rows:
+                    if r["origin"] == own_origin:
+                        continue
+                    self._con.execute(
+                        "INSERT INTO usage_imported (origin, model, day, requests, input_tokens, "
+                        "output_tokens) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (origin, model, day) "
+                        "DO UPDATE SET requests = MAX(requests, excluded.requests), "
+                        "input_tokens = MAX(input_tokens, excluded.input_tokens), "
+                        "output_tokens = MAX(output_tokens, excluded.output_tokens)",
+                        (
+                            r["origin"],
+                            r["model"],
+                            r["day"],
+                            r["requests"],
+                            r["input_tokens"],
+                            r["output_tokens"],
+                        ),
+                    )
+                    n += 1
+                self._con.execute("COMMIT")
+            except BaseException:
+                self._con.execute("ROLLBACK")
+                raise
+        return n
+
+    def merge_stops(self, stops: list[tuple[str, str, float]]) -> None:
+        """Quota stops recorded elsewhere apply here too (the provider's quota is shared)."""
+        for model, period, until in stops:
+            current = self.stop_until(model, period)
+            if current is None or until > current:
+                self.set_stop(model, period, until)
 
     def stop_until(self, model: str, period: str) -> float | None:
         with self._lock:

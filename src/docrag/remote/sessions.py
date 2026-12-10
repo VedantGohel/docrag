@@ -1,0 +1,69 @@
+"""Session definitions (``configs/kaggle.yaml``), validated strictly like the pipeline config."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+from pydantic import Field
+
+from docrag.config import REPO_ROOT, StrictModel
+
+REMOTE_CONFIG = REPO_ROOT / "configs" / "kaggle.yaml"
+
+
+class TorchConfig(StrictModel):
+    version: str
+    torchvision: str
+    index_urls: list[str | None] = Field(default_factory=lambda: [None])
+
+
+class DatasetConfig(StrictModel):
+    slug: str = Field(..., pattern=r"^[a-z0-9][a-z0-9-]{2,49}$")
+    title: str
+
+
+class SessionConfig(StrictModel):
+    slug: str = Field(..., pattern=r"^[a-z0-9][a-z0-9-]{2,49}$")
+    title: str
+    what: str
+    gpu: bool
+    datasets: list[str]
+    sources: list[str] = Field(default_factory=list)  # earlier sessions mounted as inputs
+    required_secrets: list[str] = Field(default_factory=list)
+    steps: list[list[str]]  # `docrag` arguments, run in order; the first failure stops
+    summary_files: list[str] = Field(default_factory=list)  # fetched by default
+    expected_hours: float = Field(..., gt=0)
+
+
+class RemoteConfig(StrictModel):
+    repo: str
+    uv_version: str
+    python: str
+    torch: TorchConfig
+    accelerator: str
+    secrets: list[str]
+    datasets: dict[str, DatasetConfig]
+    sessions: dict[str, SessionConfig]
+
+    def session(self, name: str) -> SessionConfig:
+        if name not in self.sessions:
+            raise KeyError(
+                f"unknown session {name!r} (configs/kaggle.yaml has {sorted(self.sessions)})"
+            )
+        return self.sessions[name]
+
+
+def load_remote_config(path: Path = REMOTE_CONFIG) -> RemoteConfig:
+    cfg = RemoteConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    for name, s in cfg.sessions.items():
+        for d in s.datasets:
+            if d not in cfg.datasets:
+                raise ValueError(f"session {name}: unknown dataset {d!r}")
+        for src in s.sources:
+            if src not in cfg.sessions or src == name:
+                raise ValueError(f"session {name}: unknown source session {src!r}")
+        for sec in s.required_secrets:
+            if sec not in cfg.secrets:
+                raise ValueError(f"session {name}: secret {sec!r} is not in `secrets`")
+    return cfg

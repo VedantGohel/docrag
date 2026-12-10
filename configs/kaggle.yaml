@@ -1,0 +1,65 @@
+# Kaggle sessions: every heavy step runs here; the laptop pushes, polls and fetches
+# (docs/KAGGLE.md, PROGRESS.md D39). All datasets and notebooks are PRIVATE.
+#
+# A session notebook clones the repo at a pinned commit, installs from uv.lock (CUDA torch of
+# the same version on GPU sessions), reads the API keys from Kaggle Secrets (never written
+# anywhere), assembles its inputs (the raw filings, the laptop's ledgers, earlier sessions'
+# outputs), runs its steps and leaves summary.json, summary.md, ledgers.json and its data in
+# /kaggle/working. The next session mounts that output (kernel_sources).
+
+repo: https://github.com/VedantGohel/docrag
+uv_version: "0.12.7"
+python: "3.12"
+torch:
+  version: "2.13.0"
+  torchvision: "0.28.0"
+  # GPU sessions replace the CPU wheels from uv.lock with CUDA builds of the same versions,
+  # trying these indexes in order until torch sees the GPU (null = the default PyPI index)
+  index_urls: [null, "https://download.pytorch.org/whl/cu128", "https://download.pytorch.org/whl/cu126"]
+accelerator: NvidiaTeslaT4      # GPU T4 x2
+secrets: [MISTRAL_API_KEY, GEMINI_API_KEY, DOCRAG_EDGAR_USER_AGENT]
+
+datasets:
+  raw:
+    slug: docrag-raw
+    title: DocRAG raw filings
+    # the 60 re-rendered PDFs (flat, <doc_id>.pdf) and manifest.json; never _old_pdfs, HTML or assets
+  state:
+    slug: docrag-state
+    title: DocRAG laptop state
+    # ledgers.json (spend and usage, no keys) and session_env.json, re-versioned on every push
+  eval:
+    slug: docrag-eval
+    title: DocRAG eval set
+    # goldset and chart labels (Phase 3)
+
+sessions:
+  "0":
+    slug: docrag-s0-layout
+    title: DocRAG S0 Layout
+    what: Layout v3 parse of all 60 filings with Docling on the GPU, then corpus statistics and the mojibake check
+    gpu: true
+    datasets: [raw, state]
+    sources: []
+    required_secrets: []
+    steps:
+      - [ingest, --stub]
+      - [corpus-stats]
+    summary_files: [summary.json, summary.md, ledgers.json, results/tables/corpus_stats.md, results/tables/corpus_stats.csv]
+    expected_hours: 2.5
+
+  E:
+    slug: docrag-se-enrich
+    title: DocRAG SE Enrich
+    what: check-models, real enrichment, naive-baseline parse and candidate questions (CPU only, API calls)
+    gpu: false
+    datasets: [raw, state]
+    sources: ["0"]
+    required_secrets: [MISTRAL_API_KEY, GEMINI_API_KEY]
+    steps:
+      - [check-models]
+      - [ingest]
+      - [ingest, --arm, naive_baseline]
+      - [eval-candidates]
+    summary_files: [summary.json, summary.md, ledgers.json, data/cache/check_models.json, results/tables/quota_plan.md]
+    expected_hours: 4.0

@@ -96,7 +96,7 @@ class SpendTracker:
         self.family_ceilings_usd = dict(
             settings.spend_family_ceilings() if family_ceilings_usd is None else family_ceilings_usd
         )
-        self.origin = origin or settings.docrag_spend_origin
+        self.origin = origin or settings.docrag_ledger_origin
         self.ledger_dir = ledger_dir or (settings.cache_dir / "spend")
         self.ledger_dir.mkdir(parents=True, exist_ok=True)
         self._cache = diskcache.Cache(str(self.ledger_dir))
@@ -214,24 +214,27 @@ class SpendTracker:
             )
         return total
 
-    def merge_from(self, other_dir: Path) -> dict[str, int]:
-        """Fold another ledger in (e.g. a Kaggle session's): per counter, keep the larger value.
-        Returns the counters that changed."""
-        other = diskcache.Cache(str(other_dir))
+    def merge_counters(self, counters: dict[str, int]) -> dict[str, int]:
+        """Fold counters from another ledger in (e.g. a Kaggle session's): per counter, keep
+        the larger value. Returns the counters that changed."""
         changed: dict[str, int] = {}
+        with self._lock, self._cache.transact():
+            for key, value in counters.items():
+                if not str(key).startswith((_SPEND + _SEP, _CALLS + _SEP)):
+                    continue
+                if int(value) > int(self._cache.get(key, 0)):
+                    self._cache.set(key, int(value))
+                    changed[key] = int(value)
+        return changed
+
+    def merge_from(self, other_dir: Path) -> dict[str, int]:
+        """Fold another ledger directory in (see :meth:`merge_counters`)."""
+        other = diskcache.Cache(str(other_dir))
         try:
-            with self._lock, self._cache.transact():
-                for k in other.iterkeys():
-                    key = str(k)
-                    if not key.startswith((_SPEND + _SEP, _CALLS + _SEP)):
-                        continue
-                    theirs = int(other.get(k, 0))
-                    if theirs > int(self._cache.get(key, 0)):
-                        self._cache.set(key, theirs)
-                        changed[key] = theirs
+            counters = {str(k): int(other.get(k, 0)) for k in other.iterkeys()}
         finally:
             other.close()
-        return changed
+        return self.merge_counters(counters)
 
     def close(self) -> None:
         self._cache.close()

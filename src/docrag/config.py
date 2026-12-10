@@ -79,9 +79,9 @@ class Settings(BaseSettings):
     # string: pydantic-settings would merge a dict from the environment with the one in
     # .env instead of replacing it. Read it with spend_family_ceilings().
     docrag_spend_ceiling_by_family_usd: str = "{}"
-    # Who writes to the spend ledger: "local" here, one origin per Kaggle session run. Origins
-    # never share counters, so ledgers from different machines merge exactly.
-    docrag_spend_origin: str = "local"
+    # Who writes to the spend and usage ledgers: "local" here, one origin per Kaggle session
+    # run. Origins never share counters, so ledgers from different machines merge exactly.
+    docrag_ledger_origin: str = "local"
     # Required for EDGAR downloads (SEC fair access asks for "Name contact-email"); no default,
     # so no personal address ships with the code. See require_edgar_user_agent().
     docrag_edgar_user_agent: str | None = None

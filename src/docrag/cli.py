@@ -37,6 +37,10 @@ app = typer.Typer(
 )
 config_app = typer.Typer(help="Inspect resolved configs and run hashes.")
 app.add_typer(config_app, name="config")
+kaggle_app = typer.Typer(
+    help="Run the heavy steps on Kaggle: datasets, push, status, fetch (docs/KAGGLE.md)."
+)
+app.add_typer(kaggle_app, name="kaggle")
 console = get_console()
 READ_ONLY_COMMANDS = frozenset({"status"})
 EXIT_CODE_SPEND_CEILING = 2  # same as scripts/run_ablations.py
@@ -667,6 +671,121 @@ def spend() -> None:
         f"spent=${tr.total_usd:.4f} of ceiling=${tr.ceiling_usd:.2f} "
         f"({tr.total_calls} calls); remaining=${tr.remaining_usd:.2f}"
     )
+
+
+SessionArg = Annotated[str, typer.Argument(help="Session name in configs/kaggle.yaml (0, E, A, B)")]
+
+
+def _mb(n: int) -> str:
+    return f"{n / 1e6:,.1f} MB"
+
+
+@kaggle_app.command("upload-raw")
+def kaggle_upload_raw() -> None:
+    """Create or update the private dataset docrag-raw: the 60 re-rendered PDFs and the manifest
+    (never _old_pdfs, HTML or assets). Prints the size first."""
+    from docrag.remote.kaggle import (
+        dir_size,
+        stage_raw,
+        upload_dataset,
+        username,
+        wait_dataset_ready,
+    )
+    from docrag.remote.sessions import load_remote_config
+
+    cfg = load_remote_config()
+    user = username()
+    folder = stage_raw(cfg, user)
+    n, size = dir_size(folder)
+    console.print(f"docrag-raw: {n} files, {_mb(size)} (staged in {folder})", markup=False)
+    ref = f"{user}/{cfg.datasets['raw'].slug}"
+    action = upload_dataset(folder, ref, "re-rendered PDFs (UTF-8) and manifest")
+    console.print(f"{ref}: {action}; waiting until Kaggle has processed it", markup=False)
+    console.print(wait_dataset_ready(ref), markup=False)
+
+
+@kaggle_app.command("push")
+def kaggle_push(
+    session: SessionArg,
+    run: Annotated[
+        bool,
+        typer.Option(
+            "--run/--no-run",
+            help="Start the session now; without it the notebook is saved but not run, so the "
+            "Kaggle Secrets can be attached first",
+        ),
+    ] = False,
+) -> None:
+    """Push a session notebook (pinned to HEAD, which must be on GitHub) and the laptop's
+    ledgers (dataset docrag-state)."""
+    from docrag.remote.kaggle import push
+
+    rec = push(session, start=run)
+    console.print(
+        f"{rec['kernel']} at {rec['commit'][:12]}: "
+        + ("running" if rec["started"] else "saved, NOT started"),
+        markup=False,
+    )
+    if not rec["started"]:
+        console.print(
+            "Attach the secrets on kaggle.com: open the notebook -> Add-ons -> Secrets -> tick "
+            "MISTRAL_API_KEY, GEMINI_API_KEY, DOCRAG_EDGAR_USER_AGENT; then "
+            f"`docrag kaggle push {session} --run`.",
+            markup=False,
+        )
+
+
+@kaggle_app.command("status")
+def kaggle_status(session: SessionArg) -> None:
+    """The session notebook's run status on Kaggle."""
+    from docrag.remote.kaggle import status
+
+    console.print(status(session), markup=False)
+
+
+@kaggle_app.command("outputs")
+def kaggle_outputs(session: SessionArg) -> None:
+    """List the session's output files with sizes (nothing is downloaded)."""
+    from docrag.remote.kaggle import list_outputs
+
+    files = list_outputs(session)
+    for f in sorted(files, key=lambda f: -f["bytes"])[:40]:
+        console.print(f"{_mb(f['bytes']):>12}  {f['name']}", markup=False)
+    console.print(
+        f"{len(files)} files, {_mb(sum(f['bytes'] for f in files))} in total", markup=False
+    )
+
+
+@kaggle_app.command("fetch")
+def kaggle_fetch(
+    session: SessionArg,
+    large: Annotated[
+        bool, typer.Option("--large", help="Download every output file, not only the summaries")
+    ] = False,
+) -> None:
+    """Download the session's summaries (sizes shown first) and merge its ledgers into this
+    laptop's, so the spend ceilings stay global."""
+    from docrag.remote.kaggle import fetch, list_outputs
+
+    files = list_outputs(session)
+    total = sum(f["bytes"] for f in files)
+    console.print(f"session {session} outputs: {len(files)} files, {_mb(total)}", markup=False)
+    res = fetch(session, large=large)
+    n, size = res["files"]
+    console.print(f"downloaded {n} files ({_mb(size)}) to {res['dest']}", markup=False)
+    if res.get("ledgers"):
+        led = res["ledgers"]
+        console.print(
+            f"spend now ${led['spend_usd']:.4f} in total; by family {led['spend_by_family_usd']}",
+            markup=False,
+        )
+    if res.get("summary"):
+        sm = res["summary"]
+        console.print(
+            f"session {sm['session']}: {'complete' if sm['complete'] else 'NOT complete'}; "
+            + "; ".join(f"{r['step']}: {r['status']}" for r in sm["steps"]),
+            markup=False,
+        )
 
 
 def main() -> None:

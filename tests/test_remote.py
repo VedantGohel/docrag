@@ -1,0 +1,257 @@
+"""Kaggle sessions without Kaggle: config, the pushed notebook (secret NAMES only), the state
+dataset (no secrets), the runner end to end on a fake /kaggle tree, and push/fetch through a
+fake Kaggle CLI."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from docrag.config import get_settings
+from docrag.ledgers import FORMAT
+from docrag.remote import kaggle as kg
+from docrag.remote import runner
+from docrag.remote.notebook import kernel_metadata, render_session_notebook, session_params
+from docrag.remote.sessions import load_remote_config
+from tests.test_integration import corpus  # noqa: F401  (fixture re-export)
+
+SECRET_VALUE = "sk-test-not-a-real-key-123"
+
+
+def test_sessions_config_is_valid() -> None:
+    cfg = load_remote_config()
+    s0 = cfg.session("0")
+    assert s0.gpu and s0.sources == [] and ["ingest", "--stub"] in s0.steps
+    assert ["corpus-stats"] in s0.steps
+    e = cfg.session("E")
+    assert not e.gpu and e.sources == ["0"]
+    assert set(e.required_secrets) == {"MISTRAL_API_KEY", "GEMINI_API_KEY"}
+    with pytest.raises(KeyError, match="unknown session"):
+        cfg.session("Z")
+
+
+def test_notebook_pins_the_commit_and_carries_only_secret_names() -> None:
+    cfg = load_remote_config()
+    nb = render_session_notebook(cfg, "0", "a" * 40)
+    code = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
+    compile(code, "session.ipynb", "exec")
+    params_cell = next(
+        "".join(c["source"]) for c in nb["cells"] if "".join(c["source"]).startswith("PARAMS")
+    )
+    scope: dict[str, Any] = {}
+    exec(params_cell, scope)  # the cell is a plain Python literal
+    assert scope["PARAMS"] == session_params(cfg, "0", "a" * 40)
+    assert scope["PARAMS"]["commit"] == "a" * 40 and scope["PARAMS"]["gpu"] is True
+    assert "UserSecretsClient" in code and "get_secret" in code
+    assert SECRET_VALUE not in json.dumps(nb)
+    meta = kernel_metadata(cfg, "E", "someone", "docrag-se-enrich.ipynb")
+    assert meta["is_private"] and meta["enable_internet"] and not meta["enable_gpu"]
+    assert meta["kernel_sources"] == ["someone/docrag-s0-layout"]
+    assert meta["dataset_sources"] == ["someone/docrag-raw", "someone/docrag-state"]
+
+
+def _fake_repo(manifest: Path, tmp_path: Path) -> Path:
+    """A 'clone' whose data/raw/manifest.json is the integration corpus's."""
+    repo = tmp_path / "repo"
+    (repo / "data" / "raw").mkdir(parents=True)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    for d in data["documents"]:
+        d["pdf_path"] = f"data/raw/{d['doc_id']}/{d['doc_id']}.pdf"
+    (repo / "data" / "raw" / "manifest.json").write_text(json.dumps(data), encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    return repo
+
+
+def _raw_dataset(manifest: Path, repo: Path, root: Path) -> None:
+    raw = root / "docrag-raw"
+    raw.mkdir(parents=True)
+    shutil.copy2(repo / "data" / "raw" / "manifest.json", raw / "manifest.json")
+    for d in json.loads(manifest.read_text(encoding="utf-8"))["documents"]:
+        shutil.copy2(d["pdf_path"], raw / f"{d['doc_id']}.pdf")
+
+
+def test_runner_session_end_to_end(
+    corpus: tuple[Path, Path],  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manifest, _ = corpus
+    repo = _fake_repo(manifest, tmp_path)
+    inputs = tmp_path / "kaggle" / "input"
+    _raw_dataset(manifest, repo, inputs)
+    state = inputs / "docrag-state"
+    state.mkdir(parents=True)
+    laptop = {
+        "format": FORMAT,
+        "origin": "local",
+        "spend": {"spend|local|google": 20_000, "calls|local|google": 2},
+        "usage": [],
+        "stops": [],
+    }
+    (state / "ledgers.json").write_text(json.dumps(laptop), encoding="utf-8")
+    (state / "session_env.json").write_text(
+        json.dumps(
+            {"DOCRAG_SPEND_CEILING_USD": 15, "DOCRAG_SPEND_CEILING_BY_FAMILY_USD": '{"google": 11}'}
+        ),
+        encoding="utf-8",
+    )
+    cfg = load_remote_config()
+    cfg.sessions["0"].steps = [["config", "show"], ["no-such-command"]]
+    cfg.sessions["0"].gpu = False
+    work = tmp_path / "kaggle" / "working"
+    monkeypatch.setenv("MISTRAL_API_KEY", SECRET_VALUE)
+    summary = runner.main("0", cfg=cfg, input_root=inputs, work=work, repo=repo)
+    get_settings.cache_clear()
+
+    assert [r["status"] for r in summary["steps"]] == ["ok", "failed"]
+    assert not summary["complete"]
+    assert (
+        repo / "data" / "raw" / "ACME_2024" / "ACME_2024.pdf"
+    ).exists()  # placed for the manifest
+    assert summary["spend"]["total_usd"] == pytest.approx(0.02)  # the laptop's spend came along
+    assert summary["spend"]["family_ceilings_usd"] == {"google": 11}
+    assert summary["origin"].startswith("kaggle-0-")
+    for name in ("summary.json", "summary.md", "ledgers.json"):
+        assert (work / name).exists()
+        assert SECRET_VALUE not in (work / name).read_text(encoding="utf-8")
+    for log in (work / "results" / "logs").rglob("*.log"):
+        assert SECRET_VALUE not in log.read_text(encoding="utf-8")
+    assert "NOT complete" in (work / "summary.md").read_text(encoding="utf-8")
+
+
+def test_a_stale_raw_dataset_is_refused(
+    corpus: tuple[Path, Path],  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    manifest, _ = corpus
+    repo = _fake_repo(manifest, tmp_path)
+    inputs = tmp_path / "input"
+    _raw_dataset(manifest, repo, inputs)
+    stale = json.loads((inputs / "docrag-raw" / "manifest.json").read_text(encoding="utf-8"))
+    stale["documents"][0]["n_pages"] += 1
+    (inputs / "docrag-raw" / "manifest.json").write_text(json.dumps(stale), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="does not match"):
+        runner.place_raw(inputs / "docrag-raw", repo)
+
+
+def test_sources_are_copied_without_their_ledgers(tmp_path: Path) -> None:
+    src = tmp_path / "s0"
+    for rel in (
+        "data/processed/layout/x/A.json",
+        "data/cache/spend/cache.db",
+        "data/cache/usage/u.sqlite3",
+        "data/cache/content/cache.db",
+    ):
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_text("x", encoding="utf-8")
+    work = tmp_path / "work"
+    runner.mount_source(src, work)
+    assert (work / "data/processed/layout/x/A.json").exists()
+    assert (work / "data/cache/content/cache.db").exists()
+    assert not (work / "data/cache/spend").exists() and not (work / "data/cache/usage").exists()
+
+
+class FakeCLI:
+    """Records Kaggle CLI calls; answers like the CLI would."""
+
+    def __init__(self, existing: set[str]) -> None:
+        self.calls: list[list[str]] = []
+        self.existing = existing
+
+    def __call__(self, args: list[str], timeout: float = 0) -> subprocess.CompletedProcess[str]:
+        self.calls.append(args)
+        out, code = "", 0
+        if args[:2] == ["datasets", "status"]:
+            code = 0 if args[2] in self.existing else 1
+            out = "ready" if code == 0 else "404"
+        elif args[:2] == ["datasets", "create"]:
+            self.existing.add(
+                json.loads((Path(args[3]) / "dataset-metadata.json").read_text())["id"]
+            )
+        elif args[:2] == ["kernels", "files"]:
+            out = json.dumps(
+                [
+                    {"name": "summary.json", "totalBytes": 900},
+                    {"name": "data/page_images/a.png", "totalBytes": 350000},
+                ]
+            )
+        return subprocess.CompletedProcess(args, code, out, "")
+
+
+def test_push_saves_without_running_and_stages_no_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", SECRET_VALUE)
+    monkeypatch.setenv("DOCRAG_KAGGLE_USERNAME", "someone")
+    get_settings.cache_clear()
+    fake = FakeCLI(existing={"someone/docrag-raw"})
+    monkeypatch.setattr(kg, "run", fake)
+    monkeypatch.setattr(kg, "pushed_commit", lambda: "b" * 40)
+    rec = kg.push("0")
+    assert rec["kernel"] == "someone/docrag-s0-layout" and rec["started"] is False
+    push_call = next(c for c in fake.calls if c[:2] == ["kernels", "push"])
+    assert (
+        "--no-run" in push_call
+        and push_call[push_call.index("--accelerator") + 1] == "NvidiaTeslaT4"
+    )
+    assert next(c for c in fake.calls if c[0] == "datasets" and c[1] != "status")[:2] == [
+        "datasets",
+        "create",
+    ]
+    staged = kg.staging_root()
+    for f in staged.rglob("*"):
+        if f.is_file():
+            assert SECRET_VALUE not in f.read_text(encoding="utf-8", errors="ignore"), f
+    meta = json.loads((staged / "sessions" / "0" / "kernel-metadata.json").read_text())
+    assert meta["is_private"] and meta["enable_gpu"]
+    env = json.loads((staged / "datasets" / "docrag-state" / "session_env.json").read_text())
+    assert set(env) == {
+        "DOCRAG_SPEND_CEILING_USD",
+        "DOCRAG_SPEND_CEILING_BY_FAMILY_USD",
+        "DOCRAG_DISPLAY_TZ",
+    }
+
+    kg.push("0", start=True)  # after the secrets are attached: runs, state dataset re-versioned
+    last_push = [c for c in fake.calls if c[:2] == ["kernels", "push"]][-1]
+    assert "--no-run" not in last_push
+    assert any(c[:2] == ["datasets", "version"] for c in fake.calls)
+
+
+def test_push_needs_the_raw_dataset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCRAG_KAGGLE_USERNAME", "someone")
+    get_settings.cache_clear()
+    monkeypatch.setattr(kg, "run", FakeCLI(existing=set()))
+    monkeypatch.setattr(kg, "pushed_commit", lambda: "b" * 40)
+    with pytest.raises(kg.KaggleError, match="upload-raw"):
+        kg.push("0")
+
+
+def test_output_listing_and_summary_only_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCRAG_KAGGLE_USERNAME", "someone")
+    get_settings.cache_clear()
+    fake = FakeCLI(existing=set())
+    monkeypatch.setattr(kg, "run", fake)
+    files = kg.list_outputs("0")
+    assert files == [
+        {"name": "summary.json", "bytes": 900},
+        {"name": "data/page_images/a.png", "bytes": 350000},
+    ]
+    kg.fetch("0")
+    call = next(c for c in fake.calls if c[:2] == ["kernels", "output"])
+    pattern = call[call.index("--file-pattern") + 1]
+    assert "summary\\.json" in pattern and "page_images" not in pattern
+    kg.fetch("0", large=True)
+    assert "--file-pattern" not in [c for c in fake.calls if c[:2] == ["kernels", "output"]][-1]
+
+
+def test_exit_codes_are_reported_honestly() -> None:
+    assert runner.step_status(0, False) == "ok"
+    assert runner.step_status(3, False) == "stopped: quota or billing"
+    assert runner.step_status(2, True) == "stopped: spend ceiling"
+    assert runner.step_status(2, False) == "failed"  # click usage errors also exit 2
+    assert runner.step_status(1, False) == "failed"

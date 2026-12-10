@@ -1,0 +1,325 @@
+"""Runs inside a Kaggle session (``python -m docrag.remote.runner <session>``).
+
+1. Environment: data, results and the content cache under /kaggle/working (the session's
+   output), models in /tmp, a ledger origin unique to this run, the spend ceilings from the
+   laptop (``session_env.json`` in the state dataset). API keys arrive in the environment from
+   the bootstrap (Kaggle Secrets) and are never written anywhere.
+2. Inputs: the raw PDFs go where the manifest at this commit expects them; earlier sessions'
+   outputs (``sources``) are copied in, except their ledgers, which are merged from their
+   ``ledgers.json`` together with the laptop's, so spend and usage stay global.
+3. Steps: ``docrag <args>`` in order; the first failure stops (a spend-ceiling or quota stop is
+   reported as "stopped", the work done so far is kept).
+4. Output: ``summary.json`` / ``summary.md`` (steps, counts, spend in total and per family,
+   this session's spend) and ``ledgers.json``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from docrag.remote.sessions import RemoteConfig, SessionConfig, load_remote_config
+
+INPUT = Path("/kaggle/input")
+WORK = Path("/kaggle/working")
+MODELS = Path("/tmp/docrag-models")
+# Exit codes of `docrag` (cli.main): 3 = quota or billing stop; 2 = spend ceiling, but click
+# also exits 2 on a usage error, so 2 counts as a ceiling stop only with its "STOPPED:" line
+QUOTA_STOP_CODE = 3
+CEILING_STOP_CODE = 2
+LEDGER_DIRS = {"spend", "usage"}  # under the cache dir; merged via ledgers.json, never copied
+
+
+def find_dir(root: Path, name: str, must_contain: str | None = None) -> Path | None:
+    """A mounted dataset or notebook output: /kaggle/input/<name>, or deeper on newer mounts."""
+    if not root.exists():
+        return None
+    candidates = [root / name, *sorted(root.glob(f"*/{name}")), *sorted(root.glob(f"*/*/{name}"))]
+    for c in candidates:
+        if c.is_dir() and (must_contain is None or (c / must_contain).exists()):
+            return c
+    return None
+
+
+def session_environment(
+    s: SessionConfig, session: str, work: Path, origin: str, state_dir: Path | None
+) -> dict[str, str]:
+    env = {
+        "DOCRAG_DATA_DIR": str(work / "data"),
+        "DOCRAG_RESULTS_DIR": str(work / "results"),
+        "DOCRAG_CACHE_DIR": str(work / "data" / "cache"),
+        "DOCRAG_MODELS_DIR": str(MODELS),
+        "DOCRAG_LEDGER_ORIGIN": origin,
+        "DOCRAG_DEVICE": "cuda" if s.gpu else "cpu",
+        "HF_HOME": str(MODELS / "hf-home"),
+    }
+    if state_dir is not None and (state_dir / "session_env.json").exists():
+        laptop = json.loads((state_dir / "session_env.json").read_text(encoding="utf-8"))
+        env.update({k: str(v) for k, v in laptop.items() if k.startswith("DOCRAG_")})
+    return env
+
+
+def place_raw(raw: Path, repo: Path) -> int:
+    """Copy the dataset's PDFs to the paths the manifest at this commit names."""
+    manifest = json.loads((repo / "data" / "raw" / "manifest.json").read_text(encoding="utf-8"))
+    uploaded = json.loads((raw / "manifest.json").read_text(encoding="utf-8"))
+    pages = {d["doc_id"]: d["n_pages"] for d in manifest["documents"]}
+    if pages != {d["doc_id"]: d["n_pages"] for d in uploaded["documents"]}:
+        raise RuntimeError(
+            "the docrag-raw dataset does not match data/raw/manifest.json at this commit: "
+            "upload it again (docrag kaggle upload-raw)"
+        )
+    n = 0
+    for d in manifest["documents"]:
+        src = raw / f"{d['doc_id']}.pdf"
+        if not src.exists():
+            raise FileNotFoundError(f"{src.name} is missing from the docrag-raw dataset")
+        dst = repo / d["pdf_path"]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if not dst.exists():
+            shutil.copy2(src, dst)
+        n += 1
+    return n
+
+
+def mount_source(src: Path, work: Path) -> list[str]:
+    """Copy an earlier session's data/ and results/ in (not its ledgers)."""
+    copied = []
+    for part in ("data", "results"):
+        if not (src / part).exists():
+            continue
+
+        def ignore(directory: str, names: list[str]) -> set[str]:
+            return LEDGER_DIRS & set(names) if Path(directory).name == "cache" else set()
+
+        shutil.copytree(src / part, work / part, dirs_exist_ok=True, ignore=ignore)
+        copied.append(part)
+    return copied
+
+
+def step_status(code: int, ceiling_line: bool) -> str:
+    if code == 0:
+        return "ok"
+    if code == QUOTA_STOP_CODE:
+        return "stopped: quota or billing"
+    if code == CEILING_STOP_CODE and ceiling_line:
+        return "stopped: spend ceiling"
+    return "failed"
+
+
+def run_steps(s: SessionConfig, env: dict[str, str], logs: Path) -> list[dict[str, Any]]:
+    logs.mkdir(parents=True, exist_ok=True)
+    results: list[dict[str, Any]] = []
+    for i, args in enumerate(s.steps, start=1):
+        cmd = [sys.executable, "-m", "docrag", *args]
+        label = "docrag " + " ".join(args)
+        print(f"\n=== step {i}/{len(s.steps)}: {label}", flush=True)
+        t0 = time.time()
+        with open(logs / f"step{i:02d}.log", "w", encoding="utf-8") as log:
+            proc = subprocess.Popen(
+                cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            )
+            assert proc.stdout is not None
+            ceiling = False
+            for line in proc.stdout:
+                print(line, end="", flush=True)
+                log.write(line)
+                ceiling = ceiling or line.startswith("STOPPED:")
+            code = proc.wait()
+        status = step_status(code, ceiling)
+        results.append(
+            {"step": label, "exit_code": code, "status": status, "seconds": round(time.time() - t0)}
+        )
+        print(f"=== {label}: {status} in {results[-1]['seconds']} s", flush=True)
+        if code != 0:
+            break
+    return results
+
+
+def _docs_in(directory: Path) -> int:
+    """Per-filing JSON files in a layout or parse directory (not its ingest report)."""
+    if not directory.exists():
+        return 0
+    return sum(1 for p in directory.glob("*.json") if p.name != "ingest_report.json")
+
+
+def _corpus_stats(results_dir: Path) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    md = results_dir / "tables" / "corpus_stats.md"
+    csv_path = results_dir / "tables" / "corpus_stats.csv"
+    if md.exists():
+        text = md.read_text(encoding="utf-8")
+        sig = re.search(r"layout signature `([0-9a-f]+)`", text)
+        rep = re.search(r"mojibake was undone in ([\d,]+) elements", text)
+        out["layout_signature"] = sig.group(1) if sig else None
+        out["mojibake_repaired_elements"] = int(rep.group(1).replace(",", "")) if rep else 0
+    if csv_path.exists():
+        import csv
+
+        with open(csv_path, encoding="utf-8", newline="") as f:
+            total = next((r for r in csv.DictReader(f) if r["scope"] == "total"), None)
+        if total:
+            out["totals"] = {
+                k: int(total[k])
+                for k in ("filings", "pages", "elements", "text", "heading", "table", "figure")
+                if total.get(k, "").isdigit()
+            }
+    return out
+
+
+def collect_summary(
+    session: str,
+    s: SessionConfig,
+    steps: list[dict[str, Any]],
+    origin: str,
+    started: float,
+    work: Path,
+    repo: Path,
+) -> dict[str, Any]:
+    from docrag.config import load_config
+    from docrag.ingest.pipeline import layout_dir, parsed_dir
+    from docrag.ledgers import export_ledgers
+
+    cfg = load_config()
+    state = export_ledgers(work / "ledgers.json")
+    spend_here = sum(v / 1e6 for k, v in state["spend"].items() if k.startswith(f"spend|{origin}|"))
+    commit = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
+    device = "cpu"
+    if s.gpu:
+        try:
+            import torch
+
+            device = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu (no GPU)"
+        except Exception:
+            device = "unknown"
+    summary: dict[str, Any] = {
+        "session": session,
+        "slug": s.slug,
+        "what": s.what,
+        "commit": commit,
+        "origin": origin,
+        "device": device,
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(started)) + "Z",
+        "seconds": round(time.time() - started),
+        "complete": bool(steps)
+        and all(r["status"] == "ok" for r in steps)
+        and len(steps) == len(s.steps),
+        "steps": steps,
+        "counts": {
+            "layout_files": _docs_in(layout_dir(cfg)),
+            "parsed_real": _docs_in(parsed_dir(cfg)),
+            "parsed_stub": _docs_in(parsed_dir(cfg, stub=True)),
+            "page_images": len(list((work / "data" / "page_images").rglob("*.png"))),
+        },
+        "corpus": _corpus_stats(work / "results"),
+        "spend": {
+            "total_usd": state["spend_usd"],
+            "by_family_usd": state["spend_by_family_usd"],
+            "this_session_usd": round(spend_here, 6),
+            "ceiling_usd": float(os.environ.get("DOCRAG_SPEND_CEILING_USD", "0") or 0),
+            "family_ceilings_usd": json.loads(
+                os.environ.get("DOCRAG_SPEND_CEILING_BY_FAMILY_USD", "{}") or "{}"
+            ),
+        },
+        "layout_signature": cfg.layout_signature(),
+    }
+    return summary
+
+
+def render_summary_md(summary: dict[str, Any]) -> str:
+    lines = [
+        f"# Session {summary['session']}: {'complete' if summary['complete'] else 'NOT complete'}",
+        "",
+        f"{summary['what']}. Commit `{summary['commit'][:12]}`, device {summary['device']}, "
+        f"{summary['seconds'] / 3600:.2f} h.",
+        "",
+        "| step | status | time |",
+        "|---|---|---|",
+    ]
+    for r in summary["steps"]:
+        lines.append(f"| `{r['step']}` | {r['status']} | {r['seconds'] / 60:.1f} min |")
+    c = summary["counts"]
+    lines += [
+        "",
+        f"Layout parse ({summary['layout_signature']}): {c['layout_files']} filings; page images: "
+        f"{c['page_images']}; enriched (real / stub): {c['parsed_real']} / {c['parsed_stub']}.",
+    ]
+    corpus = summary.get("corpus") or {}
+    if corpus.get("totals"):
+        t = corpus["totals"]
+        lines.append(
+            "Corpus: "
+            + ", ".join(f"{k} {v:,}" for k, v in t.items())
+            + f"; mojibake repaired in {corpus.get('mojibake_repaired_elements', 0):,} elements."
+        )
+    sp = summary["spend"]
+    fams = ", ".join(f"{k} ${v:.4f}" for k, v in sorted(sp["by_family_usd"].items())) or "none"
+    lines += [
+        "",
+        f"Spend: total ${sp['total_usd']:.4f} of ${sp['ceiling_usd']:.2f} (by family: {fams}; "
+        f"family ceilings {sp['family_ceilings_usd'] or 'none'}); this session ${sp['this_session_usd']:.4f}.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main(
+    session: str,
+    cfg: RemoteConfig | None = None,
+    input_root: Path = INPUT,
+    work: Path = WORK,
+    repo: Path | None = None,
+) -> dict[str, Any]:
+    from docrag.config import REPO_ROOT
+
+    started = time.time()
+    cfg = cfg or load_remote_config()
+    s = cfg.session(session)
+    repo = repo or REPO_ROOT
+    origin = f"kaggle-{session}-{time.strftime('%Y%m%d-%H%M%S', time.gmtime(started))}"
+    state_dir = find_dir(input_root, cfg.datasets["state"].slug, "ledgers.json")
+    env = {**os.environ, **session_environment(s, session, work, origin, state_dir)}
+    os.environ.update(env)  # this process too (ledger merging below, summary at the end)
+    from docrag.config import get_settings
+
+    get_settings.cache_clear()
+    if "raw" in s.datasets:
+        raw = find_dir(input_root, cfg.datasets["raw"].slug, "manifest.json")
+        if raw is None:
+            raise FileNotFoundError("the docrag-raw dataset is not attached to this notebook")
+        print(f"raw filings placed: {place_raw(raw, repo)}", flush=True)
+    sources = {}
+    for src in s.sources:
+        out = find_dir(input_root, cfg.sessions[src].slug, "summary.json")
+        if out is None:
+            raise FileNotFoundError(
+                f"session {src}'s output ({cfg.sessions[src].slug}) is not mounted"
+            )
+        sources[src] = out
+        print(f"session {src}: copied {mount_source(out, work)}", flush=True)
+    from docrag.ledgers import import_ledgers
+
+    if state_dir is not None:
+        print(f"laptop ledgers: {import_ledgers(state_dir / 'ledgers.json')}", flush=True)
+    for src, out in sources.items():
+        if (out / "ledgers.json").exists():
+            print(f"session {src} ledgers: {import_ledgers(out / 'ledgers.json')}", flush=True)
+    steps = run_steps(s, env, work / "results" / "logs" / f"session-{session}")
+    summary = collect_summary(session, s, steps, origin, started, work, repo)
+    (work / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (work / "summary.md").write_text(render_summary_md(summary), encoding="utf-8")
+    print(render_summary_md(summary), flush=True)
+    return summary
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

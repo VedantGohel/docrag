@@ -1,0 +1,276 @@
+"""The laptop side of the Kaggle sessions: datasets, push, status, fetch (Kaggle CLI).
+
+The CLI is called as configured in ``DOCRAG_KAGGLE_CLI`` (default ``uvx --with six
+kaggle@latest``); its token lives in ``~/.kaggle`` and is never read or printed here. Every
+dataset and notebook is private. Nothing secret is staged: the state dataset carries the
+ledgers (spend and usage counters) and the spend ceilings only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from docrag.config import REPO_ROOT, get_settings
+from docrag.offload.common import read_json, write_json
+from docrag.remote.notebook import kernel_metadata, render_session_notebook
+from docrag.remote.sessions import RemoteConfig, load_remote_config
+
+LICENSE = [{"name": "CC0-1.0"}]  # SEC filings are public; the datasets stay private anyway
+
+
+class KaggleError(RuntimeError):
+    pass
+
+
+def kaggle_cmd() -> list[str]:
+    return shlex.split(get_settings().docrag_kaggle_cli)
+
+
+def run(args: list[str], timeout: float = 1800) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [*kaggle_cmd(), *args], capture_output=True, text=True, timeout=timeout, check=False
+    )
+
+
+def username() -> str:
+    """The Kaggle user: DOCRAG_KAGGLE_USERNAME, else the username line of `kaggle config view`
+    (only that line is read; nothing else from the config is kept or shown)."""
+    configured = get_settings().docrag_kaggle_username
+    if configured:
+        return configured
+    out = run(["config", "view"], timeout=300).stdout
+    for line in out.splitlines():
+        m = re.match(r"^\s*-?\s*username\s*:\s*(\S+)\s*$", line, re.IGNORECASE)
+        if m:
+            return m.group(1)
+    raise KaggleError("could not find the Kaggle username: set DOCRAG_KAGGLE_USERNAME in .env")
+
+
+def staging_root() -> Path:
+    return get_settings().data_dir / "kaggle"
+
+
+def _link_or_copy(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        dst.unlink()
+    try:
+        os.link(src, dst)  # same volume: no extra disk
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def _dataset_metadata(title: str, ref: str) -> dict[str, Any]:
+    return {"title": title, "id": ref, "licenses": LICENSE}
+
+
+def dir_size(path: Path) -> tuple[int, int]:
+    files = [p for p in path.rglob("*") if p.is_file()]
+    return len(files), sum(p.stat().st_size for p in files)
+
+
+def stage_raw(cfg: RemoteConfig, user: str) -> Path:
+    """The re-rendered PDFs (flat, <doc_id>.pdf) and the manifest; nothing else."""
+    d = cfg.datasets["raw"]
+    out = staging_root() / "datasets" / d.slug
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    manifest_path = REPO_ROOT / "data" / "raw" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for doc in manifest["documents"]:
+        pdf = REPO_ROOT / doc["pdf_path"]
+        if not pdf.exists():
+            raise FileNotFoundError(f"{pdf} is missing")
+        _link_or_copy(pdf, out / f"{doc['doc_id']}.pdf")
+    shutil.copy2(manifest_path, out / "manifest.json")
+    write_json(out / "dataset-metadata.json", _dataset_metadata(d.title, f"{user}/{d.slug}"))
+    return out
+
+
+def stage_state(cfg: RemoteConfig, user: str) -> Path:
+    """The laptop's ledgers (no keys, no prompts) and its spend ceilings."""
+    from docrag.ledgers import export_ledgers
+
+    d = cfg.datasets["state"]
+    out = staging_root() / "datasets" / d.slug
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    export_ledgers(out / "ledgers.json")
+    s = get_settings()
+    write_json(
+        out / "session_env.json",
+        {
+            "DOCRAG_SPEND_CEILING_USD": s.docrag_spend_ceiling_usd,
+            "DOCRAG_SPEND_CEILING_BY_FAMILY_USD": json.dumps(s.spend_family_ceilings()),
+            "DOCRAG_DISPLAY_TZ": s.docrag_display_tz,
+        },
+    )
+    write_json(out / "dataset-metadata.json", _dataset_metadata(d.title, f"{user}/{d.slug}"))
+    return out
+
+
+def dataset_exists(ref: str) -> bool:
+    return run(["datasets", "status", ref], timeout=300).returncode == 0
+
+
+def upload_dataset(folder: Path, ref: str, message: str) -> str:
+    """Create the private dataset, or add a version if it exists. Returns what was done."""
+    if dataset_exists(ref):
+        res = run(["datasets", "version", "-p", str(folder), "-m", message, "-q"])
+        action = "new version"
+    else:
+        res = run(["datasets", "create", "-p", str(folder), "-q"])
+        action = "created (private)"
+    if res.returncode != 0:
+        raise KaggleError(f"dataset {ref}: {res.stdout.strip()} {res.stderr.strip()}".strip())
+    return action
+
+
+def wait_dataset_ready(ref: str, timeout_s: float = 1800, poll_s: float = 20) -> str:
+    end = time.time() + timeout_s
+    last = ""
+    while time.time() < end:
+        res = run(["datasets", "status", ref], timeout=300)
+        last = (res.stdout + res.stderr).strip()
+        if res.returncode == 0 and "ready" in last.lower():
+            return last
+        time.sleep(poll_s)
+    raise KaggleError(f"dataset {ref} not ready after {timeout_s:.0f} s: {last}")
+
+
+def pushed_commit() -> str:
+    """HEAD, which must be on GitHub (the notebook clones it) with no uncommitted changes."""
+
+    def git(*a: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(REPO_ROOT), *a], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    head = git("rev-parse", "HEAD")
+    if git("status", "--porcelain", "--untracked-files=no"):
+        raise KaggleError(
+            "uncommitted changes: commit and push them first (the session clones HEAD)"
+        )
+    if "origin/main" not in git("branch", "-r", "--contains", head).split():
+        raise KaggleError("HEAD is not on origin/main yet: git push origin main first")
+    return head
+
+
+def render_kernel(cfg: RemoteConfig, session: str, user: str, commit: str) -> Path:
+    s = cfg.session(session)
+    out = staging_root() / "sessions" / session
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    code_file = f"{s.slug}.ipynb"
+    nb = render_session_notebook(cfg, session, commit)
+    (out / code_file).write_text(json.dumps(nb, indent=1) + "\n", encoding="utf-8")
+    write_json(out / "kernel-metadata.json", kernel_metadata(cfg, session, user, code_file))
+    return out
+
+
+def push(session: str, start: bool = False, cfg: RemoteConfig | None = None) -> dict[str, Any]:
+    """Re-version the state dataset (laptop ledgers), then push the session notebook.
+    ``start=False`` saves it without running (to attach the Kaggle Secrets first)."""
+    cfg = cfg or load_remote_config()
+    s = cfg.session(session)
+    user = username()
+    commit = pushed_commit()
+    raw_ref = f"{user}/{cfg.datasets['raw'].slug}"
+    if "raw" in s.datasets and not dataset_exists(raw_ref):
+        raise KaggleError(f"dataset {raw_ref} does not exist: run `docrag kaggle upload-raw` first")
+    state_ref = f"{user}/{cfg.datasets['state'].slug}"
+    state_action = upload_dataset(
+        stage_state(cfg, user), state_ref, f"ledgers before session {session}"
+    )
+    wait_dataset_ready(state_ref)
+    folder = render_kernel(cfg, session, user, commit)
+    args = ["kernels", "push", "-p", str(folder)]
+    if s.gpu:
+        args += ["--accelerator", cfg.accelerator]
+    if not start:
+        args.append("--no-run")
+    res = run(args)
+    if res.returncode != 0:
+        raise KaggleError(f"kernels push: {res.stdout.strip()} {res.stderr.strip()}".strip())
+    record = {
+        "session": session,
+        "kernel": f"{user}/{s.slug}",
+        "commit": commit,
+        "started": start,
+        "pushed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "state_dataset": state_action,
+        "cli": res.stdout.strip(),
+    }
+    log_path = staging_root() / "sessions" / f"{session}.pushes.json"
+    history = (read_json(log_path) or {}).get("pushes", [])
+    write_json(log_path, {"pushes": [*history, record]})
+    return record
+
+
+def status(session: str, cfg: RemoteConfig | None = None) -> str:
+    cfg = cfg or load_remote_config()
+    ref = f"{username()}/{cfg.session(session).slug}"
+    res = run(["kernels", "status", ref], timeout=300)
+    return (res.stdout + res.stderr).strip()
+
+
+def list_outputs(session: str, cfg: RemoteConfig | None = None) -> list[dict[str, Any]]:
+    """Output files of the session's latest run, with sizes (bytes)."""
+    cfg = cfg or load_remote_config()
+    ref = f"{username()}/{cfg.session(session).slug}"
+    res = run(["kernels", "files", ref, "--format", "json", "--page-size", "1000"], timeout=600)
+    if res.returncode != 0:
+        raise KaggleError(f"kernels files: {res.stdout.strip()} {res.stderr.strip()}".strip())
+    return parse_file_listing(res.stdout)
+
+
+def parse_file_listing(text: str) -> list[dict[str, Any]]:
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return []
+    items = data.get("files", data) if isinstance(data, dict) else data
+    out = []
+    for it in items if isinstance(items, list) else []:
+        name = it.get("name") or it.get("fileName") or it.get("ref") or ""
+        size = it.get("totalBytes") or it.get("size") or it.get("sizeBytes") or 0
+        try:
+            size = int(size)
+        except (TypeError, ValueError):
+            size = 0
+        out.append({"name": str(name), "bytes": size})
+    return out
+
+
+def fetch(session: str, large: bool = False, cfg: RemoteConfig | None = None) -> dict[str, Any]:
+    """Download the session's summary files (all outputs with ``large``) and merge its
+    ledgers into the laptop's, so the spend ceilings stay global."""
+    from docrag.ledgers import import_ledgers
+
+    cfg = cfg or load_remote_config()
+    s = cfg.session(session)
+    ref = f"{username()}/{s.slug}"
+    dest = staging_root() / "outputs" / session
+    dest.mkdir(parents=True, exist_ok=True)
+    args = ["kernels", "output", ref, "-p", str(dest), "-o", "-q"]
+    if not large:
+        args += ["--file-pattern", "^(" + "|".join(re.escape(f) for f in s.summary_files) + ")$"]
+    res = run(args, timeout=7200)
+    if res.returncode != 0:
+        raise KaggleError(f"kernels output: {res.stdout.strip()} {res.stderr.strip()}".strip())
+    result: dict[str, Any] = {"dest": str(dest), "files": dir_size(dest)}
+    if (dest / "ledgers.json").exists():
+        result["ledgers"] = import_ledgers(dest / "ledgers.json")
+    result["summary"] = read_json(dest / "summary.json")
+    return result

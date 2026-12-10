@@ -267,3 +267,20 @@ def test_review_fetch_downloads_only_the_pack(monkeypatch: pytest.MonkeyPatch) -
     call = next(c for c in fake.calls if c[:2] == ["kernels", "output"])
     assert call[call.index("--file-pattern") + 1] == "^data/review_pack/"
     assert kg.load_remote_config().session("E").steps[-2:] == [["review-pack"], ["quota-plan"]]
+
+
+def test_push_records_the_gpu_and_accepts_a_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCRAG_KAGGLE_USERNAME", "someone")
+    get_settings.cache_clear()
+    fake = FakeCLI(existing={"someone/docrag-raw"})
+    monkeypatch.setattr(kg, "run", fake)
+    monkeypatch.setattr(kg, "pushed_commit", lambda: "b" * 40)
+    cfg = kg.load_remote_config()
+    assert cfg.accelerator == "NvidiaTeslaT4" and cfg.fallback_accelerators
+    assert kg.push("0", start=True)["accelerator"] == "NvidiaTeslaT4"
+    other = cfg.fallback_accelerators[0]
+    assert kg.push("0", start=True, accelerator=other)["accelerator"] == other
+    pushed = [c for c in fake.calls if c[:2] == ["kernels", "push"]][-1]
+    assert pushed[pushed.index("--accelerator") + 1] == other
+    assert kg.push("E")["accelerator"] is None  # a CPU session asks for no GPU
+    assert "--accelerator" not in [c for c in fake.calls if c[:2] == ["kernels", "push"]][-1]

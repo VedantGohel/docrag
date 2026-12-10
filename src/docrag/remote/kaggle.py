@@ -180,9 +180,15 @@ def render_kernel(cfg: RemoteConfig, session: str, user: str, commit: str) -> Pa
     return out
 
 
-def push(session: str, start: bool = False, cfg: RemoteConfig | None = None) -> dict[str, Any]:
+def push(
+    session: str,
+    start: bool = False,
+    cfg: RemoteConfig | None = None,
+    accelerator: str | None = None,
+) -> dict[str, Any]:
     """Re-version the state dataset (laptop ledgers), then push the session notebook.
-    ``start=False`` saves it without running (to attach the Kaggle Secrets first)."""
+    ``start=False`` saves it without running (to attach the Kaggle Secrets first);
+    ``accelerator`` replaces the configured GPU (e.g. a fallback when the T4 queue is long)."""
     cfg = cfg or load_remote_config()
     s = cfg.session(session)
     user = username()
@@ -197,8 +203,9 @@ def push(session: str, start: bool = False, cfg: RemoteConfig | None = None) -> 
     wait_dataset_ready(state_ref)
     folder = render_kernel(cfg, session, user, commit)
     args = ["kernels", "push", "-p", str(folder)]
-    if s.gpu:
-        args += ["--accelerator", cfg.accelerator]
+    gpu = (accelerator or cfg.accelerator) if s.gpu else None
+    if gpu:
+        args += ["--accelerator", gpu]
     if not start:
         args.append("--no-run")
     res = run(args)
@@ -209,6 +216,7 @@ def push(session: str, start: bool = False, cfg: RemoteConfig | None = None) -> 
         "kernel": f"{user}/{s.slug}",
         "commit": commit,
         "started": start,
+        "accelerator": gpu,
         "pushed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "state_dataset": state_action,
         "cli": res.stdout.strip(),

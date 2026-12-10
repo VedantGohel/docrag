@@ -205,11 +205,14 @@ def collect_summary(
         ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True
     ).stdout.strip()
     device = "cpu"
+    gpus: list[str] = []
     if s.gpu:
         try:
             import torch
 
-            device = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu (no GPU)"
+            if torch.cuda.is_available():
+                gpus = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
+            device = f"{len(gpus)} x {gpus[0]}" if gpus else "cpu (no GPU)"
         except Exception:
             device = "unknown"
     summary: dict[str, Any] = {
@@ -219,6 +222,7 @@ def collect_summary(
         "commit": commit,
         "origin": origin,
         "device": device,
+        "gpus": gpus,
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(started)) + "Z",
         "seconds": round(time.time() - started),
         "complete": bool(steps)

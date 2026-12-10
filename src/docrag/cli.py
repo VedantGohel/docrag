@@ -821,14 +821,23 @@ def kaggle_push(
             "Kaggle Secrets can be attached first",
         ),
     ] = False,
+    accelerator: Annotated[
+        str | None,
+        typer.Option(
+            help="GPU for this push instead of configs/kaggle.yaml's (a fallback_accelerators id "
+            "when the T4 queue is long)"
+        ),
+    ] = None,
 ) -> None:
     """Push a session notebook (pinned to HEAD, which must be on GitHub) and the laptop's
     ledgers (dataset docrag-state)."""
     from docrag.remote.kaggle import push
 
-    rec = push(session, start=run)
+    rec = push(session, start=run, accelerator=accelerator)
     console.print(
-        f"{rec['kernel']} at {rec['commit'][:12]}: "
+        f"{rec['kernel']} at {rec['commit'][:12]}"
+        + (f" on {rec['accelerator']}" if rec.get("accelerator") else "")
+        + ": "
         + ("running" if rec["started"] else "saved, NOT started"),
         markup=False,
     )

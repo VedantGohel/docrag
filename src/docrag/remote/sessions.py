@@ -46,6 +46,7 @@ class RemoteConfig(StrictModel):
     python: str
     torch: TorchConfig
     accelerator: str
+    fallback_accelerators: list[str] = Field(default_factory=list)
     secrets: list[str]
     datasets: dict[str, DatasetConfig]
     sessions: dict[str, SessionConfig]

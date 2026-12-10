@@ -16,7 +16,11 @@ torch:
   # GPU sessions replace the CPU wheels from uv.lock with CUDA builds of the same versions,
   # trying these indexes in order until torch sees the GPU (null = the default PyPI index)
   index_urls: [null, "https://download.pytorch.org/whl/cu128", "https://download.pytorch.org/whl/cu126"]
-accelerator: NvidiaTeslaT4      # GPU T4 x2
+accelerator: NvidiaTeslaT4      # GPU T4 x2: preferred for every GPU session (0, A, B)
+# If a session waits in the T4 queue for more than an hour, it is pushed again on one of these
+# (`docrag kaggle push <session> --run --accelerator <id>`); the summary records the GPU used.
+# Ids from the Kaggle CLI docs (Sep 2026); "NvidiaTeslaP100" is retired and runs on a replacement.
+fallback_accelerators: [NvidiaL4X1, NvidiaL4]
 secrets: [MISTRAL_API_KEY, GEMINI_API_KEY, DOCRAG_EDGAR_USER_AGENT]
 
 datasets:

@@ -15,7 +15,8 @@ REMOTE_CONFIG = REPO_ROOT / "configs" / "kaggle.yaml"
 class TorchConfig(StrictModel):
     version: str
     torchvision: str
-    index_urls: list[str | None] = Field(default_factory=lambda: [None])
+    # null = the default PyPI index
+    index_urls: list[str | None] = Field(default_factory=lambda: list[str | None]([None]))
 
 
 class DatasetConfig(StrictModel):

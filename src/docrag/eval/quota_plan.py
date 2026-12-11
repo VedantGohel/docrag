@@ -34,6 +34,7 @@ from docrag.eval.generate_candidates import QUESTIONS_PER_PAGE, plan_counts
 from docrag.generate.prompts import get_prompt
 from docrag.index.chunking import Tokenizer
 from docrag.ingest.corpus_stats import CorpusStats
+from docrag.utils.cost import estimate_text
 from docrag.utils.usage import format_local, next_daily_reset
 
 # A line of the element menu shown to the question generator: id + type + 110 chars of text
@@ -441,6 +442,11 @@ def _usd(v: float | None) -> str:
     return f"-${-v:,.2f}" if v < 0 else f"${v:,.2f}"
 
 
+def _est(usd: float | None) -> str:
+    """Marks the part of a spend figure that was set by hand, not metered."""
+    return f" (incl. ${usd:,.2f} est.)" if usd else ""
+
+
 def _provider_costs(loads: list[Load], spend: dict[str, Any]) -> list[str]:
     """The per-provider table: the plan's upper bound next to what is spent and the ceilings
     (``spend`` is ``docrag.status.spend_status()``: merged ledger, both kinds of ceiling)."""
@@ -451,6 +457,7 @@ def _provider_costs(loads: list[Load], spend: dict[str, Any]) -> list[str]:
         f = fams.get(fam, {"models": [], PHASE_ENRICH: 0.0, PHASE_SWEEP: 0.0})
         total = f[PHASE_ENRICH] + f[PHASE_SWEEP]
         spent = (by_family.get(fam) or {}).get("spent_usd")
+        estimated = (by_family.get(fam) or {}).get("estimated_usd")
         cap = (by_family.get(fam) or {}).get("ceiling_usd")
         left = None if cap is None else cap - (spent or 0.0) - total
         if left is not None and left < 0:
@@ -462,7 +469,7 @@ def _provider_costs(loads: list[Load], spend: dict[str, Any]) -> list[str]:
                 _usd(f[PHASE_ENRICH]),
                 _usd(f[PHASE_SWEEP]),
                 _usd(total),
-                _usd(spent),
+                _usd(spent) + _est(estimated),
                 _usd(cap) if cap is not None else "none (total only)",
                 "-" if left is None else (f"**{_usd(left)}**" if left < 0 else _usd(left)),
             ]
@@ -479,7 +486,7 @@ def _provider_costs(loads: list[Load], spend: dict[str, Any]) -> list[str]:
             _usd(sum(f[PHASE_ENRICH] for f in fams.values())),
             _usd(sum(f[PHASE_SWEEP] for f in fams.values())),
             _usd(total),
-            _usd(spent_all),
+            _usd(spent_all) + _est(spend.get("estimated_usd")),
             _usd(cap_all),
             "-" if left_all is None else _usd(left_all),
         ]
@@ -507,6 +514,13 @@ def _provider_costs(loads: list[Load], spend: dict[str, Any]) -> list[str]:
             rows,
         ),
     ]
+    if spend.get("estimates"):  # the table ends in a blank line
+        lines += [
+            "Spent so far includes amounts the meter missed, set by hand (not metered): "
+            + "; ".join(estimate_text(e) for e in spend["estimates"])
+            + ".",
+            "",
+        ]
     for fam, total_f, cap, spent_f in over:
         lines += [
             f"> **Worst case above a ceiling: `{fam}`.** The plan's upper bound ({_usd(total_f)}) "

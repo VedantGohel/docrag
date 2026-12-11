@@ -168,8 +168,10 @@ def test_status_reports_every_area(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert s["spend"] == {
         "ceiling_usd": 5.0,
         "spent_usd": 0.0,
+        "estimated_usd": 0.0,
         "by_family": {},
         "by_origin": {},
+        "estimates": [],
     }
 
 

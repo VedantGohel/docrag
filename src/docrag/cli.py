@@ -786,9 +786,12 @@ def quota_plan(base: BaseOpt = DEFAULT_BASE_CONFIG, set_: SetOpt = None) -> None
         total = f[PHASE_ENRICH] + f[PHASE_SWEEP]
         cap = (caps.get(fam) or {}).get("ceiling_usd")
         spent = (caps.get(fam) or {}).get("spent_usd") or 0.0
+        est = (caps.get(fam) or {}).get("estimated_usd")
         console.print(
             f"{fam}: upper bound ${total:,.2f} (enrichment + questions ${f[PHASE_ENRICH]:,.2f}, "
-            f"sweep ${f[PHASE_SWEEP]:,.2f}); spent ${spent:,.4f}; ceiling "
+            f"sweep ${f[PHASE_SWEEP]:,.2f}); spent ${spent:,.4f}"
+            + (f" (incl. ${est:,.2f} estimated)" if est else "")
+            + "; ceiling "
             + (f"${cap:,.2f}" if cap is not None else "none")
         )
     console.print(f"wrote {write_plan(plan)}")
@@ -853,13 +856,43 @@ def clear_stops(
 @app.command()
 def spend() -> None:
     """Show cumulative API spend versus the ceiling."""
-    from docrag.utils.cost import get_tracker
+    from docrag.utils.cost import estimate_entries, estimate_text, get_tracker
 
     tr = get_tracker()
+    estimates = estimate_entries(tr.counters())
+    est = sum(e["usd"] for e in estimates)
     console.print(
-        f"spent=${tr.total_usd:.4f} of ceiling=${tr.ceiling_usd:.2f} "
+        f"spent=${tr.total_usd:.4f}"
+        + (f" (incl. ${est:.2f} estimated)" if est else "")
+        + f" of ceiling=${tr.ceiling_usd:.2f} "
         f"({tr.total_calls} calls); remaining=${tr.remaining_usd:.2f}"
     )
+    for e in estimates:
+        console.print(f"  {e['family']}: {estimate_text(e)}", markup=False)
+
+
+@app.command("spend-estimate")
+def spend_estimate(
+    family: Annotated[str, typer.Option(help="Model family the amount belongs to (google, ...)")],
+    usd: Annotated[float, typer.Option(help="Amount in USD", min=0.0)],
+    label: Annotated[
+        str, typer.Option(help='What it is, e.g. "uncounted Gemini thinking tokens, Session E"')
+    ],
+) -> None:
+    """Add spend the meter missed to the ledger as a labelled estimate (counted by every
+    ceiling, marked as an estimate in every spend report). It can be raised, never lowered."""
+    from docrag.utils.cost import estimate_entries, estimate_text, get_tracker
+
+    tr = get_tracker()
+    try:
+        changed = tr.record_estimate(family, usd, label)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
+    for e in estimate_entries(tr.counters()):
+        if e["label"] == label.strip() and e["family"] == family.strip():
+            what = "recorded" if changed else "unchanged (already recorded at this amount or more)"
+            console.print(f"{family}: {estimate_text(e)} - {what}", markup=False)
+    console.print(f"spend now ${tr.total_usd:.4f}; {family} ${tr.family_usd(family):.4f}")
 
 
 SessionArg = Annotated[str, typer.Argument(help="Session name in configs/kaggle.yaml (0, E, A, B)")]
@@ -1096,8 +1129,11 @@ def kaggle_fetch(
         console.print("next: uv run docrag eval-review; uv run docrag chart-label", markup=False)
     if res.get("ledgers"):
         led = res["ledgers"]
+        est = sum(e["usd"] for e in led.get("spend_estimates", []))
         console.print(
-            f"spend now ${led['spend_usd']:.4f} in total; by family {led['spend_by_family_usd']}",
+            f"spend now ${led['spend_usd']:.4f} in total"
+            + (f" (incl. ${est:.2f} estimated)" if est else "")
+            + f"; by family {led['spend_by_family_usd']}",
             markup=False,
         )
     if res.get("summary"):

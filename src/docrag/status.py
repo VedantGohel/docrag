@@ -24,6 +24,7 @@ from docrag.eval import results_db
 from docrag.index.store import index_dir
 from docrag.index.vision_index import vision_dir
 from docrag.ingest.pipeline import layout_dir, parsed_dir
+from docrag.utils.cost import ESTIMATE_ORIGIN, estimate_text
 from docrag.utils.usage import (
     DayUsage,
     RateLimiter,
@@ -309,14 +310,18 @@ def keys_status(cfg: PipelineConfig) -> dict[str, bool]:
 
 def spend_status() -> dict[str, Any]:
     """Cumulative spend from the spend ledger (total, per model family, per origin), read
-    without opening it for writing."""
+    without opening it for writing. Amounts set by hand (``estimate:`` origins) are part of
+    every total and listed in ``estimates``; ``estimated_usd`` is their share of the total and,
+    where there is one, of a family's spend."""
     settings = get_settings()
     caps = settings.spend_family_ceilings()
     out: dict[str, Any] = {
         "ceiling_usd": settings.docrag_spend_ceiling_usd,
         "spent_usd": 0.0,
+        "estimated_usd": 0.0,
         "by_family": {f: {"spent_usd": 0.0, "ceiling_usd": c} for f, c in caps.items()},
         "by_origin": {},
+        "estimates": [],
     }
     db = settings.cache_dir / "spend" / "cache.db"
     if not db.exists():
@@ -341,10 +346,21 @@ def spend_status() -> dict[str, Any]:
             fam = out["by_family"].setdefault(family, {"spent_usd": 0.0, "ceiling_usd": None})
             fam["spent_usd"] += usd
             out["by_origin"][origin] = out["by_origin"].get(origin, 0.0) + usd
+            if origin.startswith(ESTIMATE_ORIGIN):
+                fam["estimated_usd"] = fam.get("estimated_usd", 0.0) + usd
+                out["estimated_usd"] += usd
+                out["estimates"].append(
+                    {"label": origin[len(ESTIMATE_ORIGIN) :], "family": family, "usd": usd}
+                )
         out["spent_usd"] = total
     except (sqlite3.Error, TypeError, ValueError):
         out["spent_usd"] = None
     return out
+
+
+def _incl_estimated(usd: float | None) -> str:
+    """Marks the part of a spend total that was set by hand, not metered."""
+    return f" (incl. ${usd:.2f} estimated)" if usd else ""
 
 
 def collect_status(cfg: PipelineConfig, now: float | None = None) -> dict[str, Any]:
@@ -513,12 +529,20 @@ def render_status(status: dict[str, Any], console: Console) -> None:
 
     sp = status["spend"]
     spent = "unknown" if sp["spent_usd"] is None else f"${sp['spent_usd']:.4f}"
-    t.add_row("spend", "all models", f"{spent} of ceiling ${sp['ceiling_usd']:.2f}")
+    t.add_row(
+        "spend",
+        "all models",
+        f"{spent}{_incl_estimated(sp.get('estimated_usd'))} of ceiling ${sp['ceiling_usd']:.2f}",
+    )
     for family, f in sorted(sp.get("by_family", {}).items()):
         cap = (
             "no own ceiling" if f["ceiling_usd"] is None else f"of ceiling ${f['ceiling_usd']:.2f}"
         )
-        t.add_row("", family, f"${f['spent_usd']:.4f} {cap}")
+        t.add_row(
+            "", family, f"${f['spent_usd']:.4f}{_incl_estimated(f.get('estimated_usd'))} {cap}"
+        )
+    for e in sp.get("estimates", []):
+        t.add_row("", f"{e['family']} (estimate)", estimate_text(e))
     console.print(t)
 
     u = Table(title="API usage today and remaining quota (per model)")

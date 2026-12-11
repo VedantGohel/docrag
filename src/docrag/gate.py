@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from docrag.config import REPO_ROOT, PipelineConfig, get_settings, load_config
+from docrag.utils.cost import estimate_text
 
 OPTIONAL_ARMS = REPO_ROOT / "configs" / "ablations_optional"
 VISION_ARM = OPTIONAL_ARMS / "vision_colqwen.yaml"
@@ -96,6 +97,7 @@ def _budget(
     by_family = spend.get("by_family") or {}
     for fam in sorted(set(sweep) | set(p.provider_credit_usd)):
         spent = float((by_family.get(fam) or {}).get("spent_usd") or 0.0)
+        estimated = float((by_family.get(fam) or {}).get("estimated_usd") or 0.0)
         cap = (by_family.get(fam) or {}).get("ceiling_usd")
         credit = p.provider_credit_usd.get(fam)
         limits = [v for v in (cap, credit) if v is not None]
@@ -111,6 +113,7 @@ def _budget(
                 "family": fam,
                 "sweep_usd": round(need, 4),
                 "spent_usd": round(spent, 4),
+                "estimated_usd": round(estimated, 4),  # part of spent_usd set by hand
                 "limit_usd": limit,
                 "remaining_usd": None if remaining is None else round(remaining, 4),
                 "allowed_usd": None if remaining is None else round(keep * remaining, 4),
@@ -126,6 +129,7 @@ def _budget(
             "family": "total",
             "sweep_usd": round(total_need, 4),
             "spent_usd": round(total_spent, 4),
+            "estimated_usd": round(float(spend.get("estimated_usd") or 0.0), 4),
             "limit_usd": spend.get("ceiling_usd"),
             "remaining_usd": round(total_left, 4),
             "allowed_usd": round(keep * total_left, 4),
@@ -229,6 +233,9 @@ def run_gate(
                 if r["allowed_usd"] is not None
                 else f"{r['family']}: ${r['sweep_usd']:.2f}, balance unknown"
                 for r in budget
+            )
+            + "".join(
+                f"; spent so far includes {estimate_text(e)}" for e in spend.get("estimates", [])
             ),
         )
     )
@@ -253,6 +260,7 @@ def run_gate(
         "checks": checks,
         "sweep_usd": {f: round(v, 4) for f, v in sweep.items()},
         "budget": budget,
+        "spend_estimates": spend.get("estimates", []),
         "goldset_verified": n_gold,
         "sweep_ok": sweep_ok,
         "vision_arm": arm,

@@ -5,7 +5,9 @@ ceilings apply across all processes using it. It keeps one counter per *origin* 
 each Kaggle session run) and model family, and every origin only ever increases its own
 counters. Ledgers from different machines therefore merge by taking the larger value of each
 counter (:meth:`SpendTracker.merge_from`), and a ceiling checked against the merged ledger is
-global: the laptop and every Kaggle session share one budget.
+global: the laptop and every Kaggle session share one budget. Spend the meter missed can be added
+by hand, under a labelled ``estimate:`` origin (:meth:`SpendTracker.record_estimate`); the
+ceilings count it and every report marks it as an estimate.
 
 Prices come from the model config (``models.<key>.input_price_per_m``, ``price_changes``),
 never from code.
@@ -18,6 +20,7 @@ import math
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import diskcache
 
@@ -34,6 +37,26 @@ _CALLS = "calls"
 _SEP = "|"
 _MICRO = 1_000_000
 UNKNOWN_FAMILY = "unknown"
+# An origin holding an amount set by hand (spend the meter missed), not metered calls.
+ESTIMATE_ORIGIN = "estimate:"
+
+
+def estimate_entries(counters: dict[str, int]) -> list[dict[str, Any]]:
+    """The amounts in a ledger that were set by hand (:meth:`SpendTracker.record_estimate`):
+    label, family and USD each."""
+    out = []
+    for k, v in sorted(counters.items()):
+        kind, origin, family = k.split(_SEP, 2)
+        if kind == _SPEND and origin.startswith(ESTIMATE_ORIGIN):
+            out.append(
+                {"label": origin[len(ESTIMATE_ORIGIN) :], "family": family, "usd": v / _MICRO}
+            )
+    return out
+
+
+def estimate_text(entry: dict[str, Any]) -> str:
+    """How every spend report names an estimated amount."""
+    return f"estimated {entry['label']}: ${entry['usd']:.2f} (not console-verified)"
 
 
 class SpendCeilingExceeded(RuntimeError):
@@ -326,6 +349,21 @@ class SpendTracker:
                     self._cache.set(key, int(value))
                     changed[key] = int(value)
         return changed
+
+    def record_estimate(self, family: str, usd: float, label: str) -> dict[str, int]:
+        """Add spend the meter missed as an amount set by hand, under its own origin
+        (``estimate:<label>``). Every ceiling counts it, every spend report shows it as an
+        estimate (:func:`estimate_text`), and it travels to and from the Kaggle sessions like
+        any counter. Recording it again changes nothing; counters merge by maximum, so it can be
+        raised but never lowered. Returns the counters that changed."""
+        if not label.strip() or _SEP in label:
+            raise ValueError(f"an estimate needs a label without {_SEP!r}: {label!r}")
+        if not family.strip() or _SEP in family:
+            raise ValueError(f"not a model family: {family!r}")
+        if not math.isfinite(usd) or usd <= 0:
+            raise ValueError(f"an estimate is a positive amount in USD, not {usd!r}")
+        key = _key(_SPEND, ESTIMATE_ORIGIN + label.strip(), family.strip())
+        return self.merge_counters({key: round(usd * _MICRO)})
 
     def merge_from(self, other_dir: Path) -> dict[str, int]:
         """Fold another ledger directory in (see :meth:`merge_counters`)."""

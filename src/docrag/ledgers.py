@@ -7,7 +7,8 @@ so merging is idempotent and nothing is counted twice. Spend ceilings checked ag
 ledger are therefore global (PROGRESS.md D38, D39).
 
 The state is a small JSON file (no keys, no prompts): spend counters, usage per model and day,
-and quota stops.
+and quota stops. ``spend_estimates`` lists the amounts set by hand (``estimate:`` origins); they
+travel as ordinary counters, the list is for reading.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from docrag.config import get_settings
-from docrag.utils.cost import SpendTracker, get_tracker
+from docrag.utils.cost import SpendTracker, estimate_entries, get_tracker
 from docrag.utils.usage import UsageStore, default_store_path
 
 FORMAT = "docrag-ledgers/1"
@@ -35,6 +36,7 @@ def export_ledgers(path: Path | None = None) -> dict[str, Any]:
         "spend": tracker.counters(),
         "spend_usd": round(tracker.total_usd, 6),
         "spend_by_family_usd": {k: round(v, 6) for k, v in tracker.by_family().items()},
+        "spend_estimates": estimate_entries(tracker.counters()),
         "usage": [],
         "stops": [],
     }
@@ -75,6 +77,7 @@ def export_ledgers_from(
             "spend": counters,
             "spend_usd": round(tracker.total_usd, 6),
             "spend_by_family_usd": {k: round(v, 6) for k, v in tracker.by_family().items()},
+            "spend_estimates": estimate_entries(counters),
             "usage": [],
             "stops": [],
         }
@@ -118,4 +121,5 @@ def import_ledgers(source: Path | dict[str, Any]) -> dict[str, Any]:
         "usage_rows_merged": rows,
         "spend_usd": round(tracker.total_usd, 6),
         "spend_by_family_usd": {k: round(v, 6) for k, v in tracker.by_family().items()},
+        "spend_estimates": estimate_entries(tracker.counters()),
     }

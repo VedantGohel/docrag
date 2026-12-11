@@ -487,6 +487,19 @@ Profile name: `cpu_api` (see `results/env.json`).
   **Billing:** Gemini's OpenAI-compatible endpoint leaves thinking tokens out of `completion_tokens` but
   counts them in `total_tokens` and bills them as output; E's ledger had $0.36 for Gemini against ~$0.70 in
   the console. Output tokens are now recorded as max(completion, total - prompt) (unchanged for Mistral).
+- **D47 (spend the meter missed; Kaggle datasets with folders; 2026-12-11)** The ~$0.34 of Gemini thinking
+  tokens that E's first run did not record (D46) is in the ledger as a labelled estimate, not as a corrected
+  meter reading: `docrag spend-estimate --family google --usd 0.34 --label "uncounted Gemini thinking tokens,
+  Session E"` adds a spend counter under the origin `estimate:<label>` (no call counted). Every ceiling counts
+  it, it merges across the laptop and the sessions like any counter (raised, never lowered), and every spend
+  total marks it: "incl. $0.34 estimated" in `docrag status`, `docrag spend` and `kaggle fetch`, "incl. $0.34
+  est." plus the label in the quota plan, `estimated_usd` per family in the gate, a line in each session
+  summary. The amount is the owner's console reading (~$0.70) minus the ledger ($0.36), not checked against
+  the console; the prepaid balance stays the hard limit. Session E's rerun (commit cf07815) predates this, so
+  its state dataset was sent without the estimate. **Uploads:** the Kaggle CLI skips sub-folders by default
+  (`--dir-mode skip`) without a word, so docrag-e-resume (folders only) was never created; datasets now go up
+  with `-r zip -t` (Kaggle unpacks the archives into the same paths, as docrag-e-resume shows:
+  `cache/content/cache.db`, `processed/parsed/<sig>/<doc>.json`), and the test fake refuses folders without it.
 
 ## Phase log
 

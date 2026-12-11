@@ -472,6 +472,7 @@ def collect_summary(
         "spend": {
             "total_usd": state["spend_usd"],
             "by_family_usd": state["spend_by_family_usd"],
+            "estimates": state.get("spend_estimates", []),
             "this_session_usd": round(spend_here, 6),
             "ceiling_usd": float(os.environ.get("DOCRAG_SPEND_CEILING_USD", "0") or 0),
             "family_ceilings_usd": json.loads(
@@ -519,6 +520,15 @@ def render_summary_md(summary: dict[str, Any]) -> str:
         f"family ceilings {sp['family_ceilings_usd'] or 'none'}); this session ${sp['this_session_usd']:.4f}.",
         "",
     ]
+    if sp.get("estimates"):
+        from docrag.utils.cost import estimate_text
+
+        lines += [
+            "The total includes amounts set by hand, not metered: "
+            + "; ".join(estimate_text(e) for e in sp["estimates"])
+            + ".",
+            "",
+        ]
     return "\n".join(lines)
 
 

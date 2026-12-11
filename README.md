@@ -51,7 +51,12 @@ and the Kaggle sessions, so `DOCRAG_SPEND_CEILING_USD` (total) and
 `DOCRAG_SPEND_CEILING_BY_FAMILY_USD` (`{"google": 11, "mistral": 8}`: each provider's credit,
 minus room for tax) are global. A provider's "payment required" (HTTP 402: an empty prepaid
 balance, used-up credits or a spending limit) stops the run cleanly; it is never retried.
-`results/tables/quota_plan.md` projects the cost per provider against these ceilings.
+`results/tables/quota_plan.md` projects the cost per provider against these ceilings. Spend the
+meter missed is added by hand as a labelled estimate (`docrag spend-estimate`): the ceilings count
+it, and every spend total (`docrag status`, `docrag spend`, the quota plan, the gate, the session
+summaries) marks it as an estimate. The ledger holds one: **estimated uncounted Gemini thinking
+tokens, Session E: $0.34 (not console-verified)** (PROGRESS.md D46, D47). The providers' prepaid
+balances remain the hard limit.
 
 Every LLM/VLM role goes through one OpenAI-compatible client; the provider, model id,
 endpoint and request details are config fields in `configs/base.yaml`.
@@ -170,6 +175,7 @@ the breakdown.
 | `docrag next [--json]` | read-only: the single next step towards the final report (command, what it does, who does it, expected time); stops at your review and labeling steps |
 | `docrag check-models` | verify the configured model ids against each provider's model list and probe one text + one image call per model (at most 10 API calls, no retries); for each model it says "usable (paid plan)", "usable on free mode", "billing required (402/403)" or "model id not found" and what to change |
 | `docrag clear-stops [--model M]` | forget recorded quota stops, e.g. after enabling billing |
+| `docrag spend-estimate --family F --usd X --label L` | add spend the meter missed as a labelled estimate: counted by every ceiling, marked "estimated" in every spend total; raised, never lowered |
 | `docrag acquire [--limit N]` | download 10-K filings, convert to PDF, write manifest |
 | `docrag acquire --rerender [--redownload]` | print the manifest's filings to PDF again with UTF-8 declared (old PDFs and page images moved aside; resumable) |
 | `docrag ingest [--arm A] [--limit N] [--stub]` | render, layout-parse, enrich (figures via VLM, table summaries); `--stub` = key-free layout pass |

@@ -18,6 +18,12 @@ it was edited to. Shortfall rule: a category that runs out of candidates below i
 what it has, and its unfilled slots go to the categories that still have candidates, in
 proportion to their targets; the review says so when it happens. Per-category progress is
 printed after every decision.
+
+Every question is shown and written to the goldset with its filing prefix
+(``In Alphabet's fiscal 2024 Form 10-K: ...``, see :mod:`docrag.eval.scope`), because retrieval
+searches all 60 filings. For an unanswerable candidate the review also shows the filing's PDF
+path and the elements of that filing with the most keyword hits, so the reviewer can confirm the
+answer is really absent.
 """
 
 from __future__ import annotations
@@ -34,12 +40,14 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.table import Table
 
 from docrag.config import REPO_ROOT, get_settings
 from docrag.eval.generate_candidates import TARGET_MIX, plan_counts
+from docrag.eval.scope import keyword_hits, pdf_path, scope_question
 from docrag.ingest.render import page_image_path
 from docrag.schemas import CandidateRecord, GoldRecord
 from docrag.utils.logging import get_console
@@ -48,6 +56,7 @@ from docrag.utils.paths import resolve_stored_path
 console = get_console()
 
 ACTIONS = {"a": "accepted", "e": "edited", "r": "rejected", "s": "skipped", "q": "quit"}
+KEYS = "[a]ccept [e]dit [r]eject [s]kip [q]uit"
 
 
 def load_candidates(path: Path) -> list[CandidateRecord]:
@@ -82,6 +91,7 @@ def write_goldset(
             continue
         rec = c.model_dump()
         rec.update(p.get("record", {}))
+        rec["question"] = scope_question(rec["question"], rec["gold_doc_id"])
         gold = GoldRecord(**{k: rec[k] for k in GoldRecord.model_fields})
         rows.append(gold)
     goldset_path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,20 +166,41 @@ def open_image(path: Path) -> None:
 
 
 def _show(c: CandidateRecord, idx: int, total: int, crop: Path | None) -> None:
+    tol = f", tol={c.tolerance}" if c.tolerance is not None else ""
     body = (
-        f"[bold]{c.question}[/bold]\n\n"
-        f"[green]answer:[/green] {c.answer}   [dim]({c.answer_type}"
-        f"{', tol=' + str(c.tolerance) if c.tolerance is not None else ''})[/dim]\n"
+        f"[bold]{escape(scope_question(c.question, c.gold_doc_id))}[/bold]\n\n"
+        f"[green]answer:[/green] {escape(c.answer)}   [dim]({c.answer_type}{tol})[/dim]\n"
         f"[cyan]category:[/cyan] {c.category}   [cyan]difficulty:[/cyan] {c.difficulty}\n"
-        f"[cyan]doc:[/cyan] {c.gold_doc_id}  page {c.gold_pages}  elements {c.gold_elements}\n"
-        f"[dim]notes:[/dim] {c.notes or '-'}\n"
-        f"[dim]proposed by:[/dim] {c.proposed_by}   [dim]crop:[/dim] {crop or '-'}"
+        f"[cyan]doc:[/cyan] {c.gold_doc_id}  page {c.gold_pages}  "
+        f"elements {escape(str(c.gold_elements))}\n"
+        f"[dim]notes:[/dim] {escape(c.notes or '-')}\n"
+        f"[dim]proposed by:[/dim] {escape(str(c.proposed_by))}   "
+        f"[dim]crop:[/dim] {escape(str(crop or '-'))}"
     )
-    console.print(Panel(body, title=f"[{idx}/{total}] {c.qid}", border_style="blue"))
+    console.print(Panel(body, title=escape(f"[{idx}/{total}] {c.qid}"), border_style="blue"))
+    if c.category == "unanswerable" or c.answer_type == "unanswerable":
+        _show_absence_check(c)
+
+
+def _show_absence_check(c: CandidateRecord) -> None:
+    """The filing's PDF and its elements with the most keyword hits, to confirm the answer is
+    really not in the filing."""
+    kws, hits = keyword_hits(c.question, c.gold_doc_id)
+    console.print(f"filing PDF: {pdf_path(c.gold_doc_id)}", markup=False)
+    console.print(f"keywords: {', '.join(kws) or '-'}", markup=False)
+    if not hits:
+        console.print("no element of the filing contains any keyword", markup=False)
+    for h in hits:
+        console.print(
+            f"  p{h['page']} {h['type']} [{len(h['matched'])}/{len(kws)}: "
+            f"{', '.join(h['matched'])}] {h['snippet']}",
+            markup=False,
+        )
 
 
 def _edit(c: CandidateRecord, ask: Callable[..., str]) -> dict[str, Any]:
     rec: dict[str, Any] = {}
+    console.print("[dim]the filing prefix is added to the question automatically[/dim]")
     rec["question"] = ask("question", default=c.question)
     rec["answer"] = ask("answer", default=c.answer)
     rec["answer_type"] = ask(
@@ -362,7 +393,7 @@ def run_review(
     pending = [c for c in candidates if progress.get(c.qid, {}).get("status") in (None, "skipped")]
     quotas = plan_counts(target) if target else None
     console.print(
-        f"{len(candidates)} candidates, {len(pending)} pending. Keys: [a]ccept [e]dit [r]eject [s]kip [q]uit"
+        f"{len(candidates)} candidates, {len(pending)} pending. Keys: {KEYS}", markup=False
     )
 
     def queue() -> Iterator[CandidateRecord]:

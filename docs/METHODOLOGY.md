@@ -81,6 +81,13 @@ has, and its unfilled slots go to the categories that still have candidates, in 
 their targets (largest remainder); the review announces it. The sweep is costed for the verified
 count, so verifying far more than planned would not fit the budget (PROGRESS.md D48).
 
+Retrieval searches all 60 filings, and most generated questions do not name the company or the
+year (48 of the 259 candidates name the company). Every goldset question is therefore scoped to
+its filing with one fixed prefix, "In Alphabet's fiscal 2024 Form 10-K: ...", added when the
+goldset is written and shown as such in the review, the same for every question and pipeline
+(PROGRESS.md D50). For unanswerable candidates the review also shows the filing's PDF path and
+the elements with the most keyword hits, so the reviewer can confirm the answer is absent.
+
 Final goldset composition: **[TBD]** (per category, per answer type, per difficulty; see
 `docs/DATASHEET.md`).
 

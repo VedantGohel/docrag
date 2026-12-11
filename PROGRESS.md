@@ -514,6 +514,21 @@ Profile name: `cpu_api` (see `results/env.json`).
   below its quota keeps what it has verified, and its unfilled slots go to the categories that still
   have candidates, in proportion to their targets (largest remainder, ties in the planned order),
   announced in the review.
+- **D50 (filing-scoped goldset questions; 2026-12-11)** Retrieval searches all 60 filings (no
+  filter by document), and retrieval metrics count only chunks from the question's gold filing;
+  but the question generator was told the company and year without being asked to name them, so
+  only 48 of the 259 candidates name the company (21 name both company and fiscal year; 88 name
+  neither, e.g. "the corporation"), which leaves them ambiguous across 21 companies and three
+  overlapping years. Every goldset question is therefore written as `In <Company>'s fiscal <year>
+  Form 10-K: <question>` (`docrag.eval.scope`): one fixed prefix for every question and pipeline,
+  added when `goldset.jsonl` is written (never twice) and shown in the review; `candidates.jsonl`
+  is unchanged. The year is the fiscal year in the document id, which matches the period end on
+  the cover page of all 60 filings (e.g. WMT_2025 = year ended January 31, 2025). A fact printed
+  in two filings (a 2023 figure in the 2023 and the 2024 10-K) counts for retrieval only when
+  retrieved from the gold filing; the answer is judged on its value, wherever it came from; a
+  citation of the other filing counts as grounded but not as a gold hit. The review also shows,
+  for unanswerable candidates, the filing's PDF path and the elements with the most keyword hits
+  (D49 is on results-draft).
 
 ## Phase log
 

@@ -185,6 +185,10 @@ models:
       backoff_initial_s: 2.0
       backoff_max_s: 60.0
       max_wait_s: 120.0
+      # Parallel calls (eval.workers > 1, D44): at most this many Mistral requests in flight for the
+      # whole account (every Mistral model agrees on it). At ~5.5 s per call (Session E) and 1
+      # request/s, about 6 in flight keep the rate limit busy.
+      max_concurrency: 6
       daily_quota_patterns: []
       # 429s that do not clear by retrying ("a monthly limit or a limit of 0", e.g. Free mode)
       monthly_quota_patterns: ["month", "[Ff]ree mode"]   # CONFIRM against a real 429 body
@@ -240,18 +244,17 @@ models:
     max_images: null
     max_image_bytes: 15000000          # CONFIRM (inline requests are limited to ~20 MB in total)
     # Tier 1 (paid) limits, PER MODEL AND PROJECT. Google does not publish them in its docs; the
-    # AI Studio rate-limit page shows them. These are placeholders: CONFIRM ALL of them at
-    # https://aistudio.google.com/rate-limit and set confirmed: true. Tier 1 also has a $10 per
-    # rolling 10 minutes spend limit (429 RESOURCE_EXHAUSTED, retried with backoff) and a
-    # $250/month billing cap.
+    # AI Studio rate-limit page shows them (read by the owner on 2026-12-11). Tier 1 also has a
+    # $10 per rolling 10 minutes spend limit (429 RESOURCE_EXHAUSTED, retried with backoff) and
+    # a $250/month billing cap.
     limits: &gemini_paid_limits
       rps: null
-      rpm: 1000                        # CONFIRM  requests per minute
-      rpd: 10000                       # CONFIRM  requests per day
-      tpm: 2000000                     # CONFIRM  tokens per minute
+      rpm: 1000                        # requests per minute (AI Studio, 2026-12-11)
+      rpd: 10000                       # requests per day
+      tpm: 2000000                     # tokens per minute
       tpd: null
       tpmo: null
-      confirmed: false                 # set to true after checking the numbers in AI Studio
+      confirmed: true                  # checked in AI Studio by the owner, 2026-12-11
       paid: true                       # prepaid: served calls are billed at the prices above
       billing_stop_status_codes: [402] # prepaid balance at $0 (or billing inactive): stop, no retry
       daily_reset_time: "00:00"        # published: daily quotas reset at midnight US Pacific
@@ -260,6 +263,9 @@ models:
       backoff_initial_s: 2.0
       backoff_max_s: 60.0
       max_wait_s: 120.0
+      # Parallel calls (D44): at most this many Gemini requests in flight for the whole project
+      # (every Gemini model agrees on it)
+      max_concurrency: 8
       daily_quota_patterns: ["PerDay", "per[ _-]?day", "daily"]   # e.g. quotaId ...RequestsPerDay...
       monthly_quota_patterns: []
       retry_after_body_pattern: '(?:"retryDelay"\s*:\s*"|retry in )([0-9.]+)s'
@@ -275,6 +281,13 @@ models:
     # reasoning_effort keeps that default.
     reasoning_reserve_tokens: 1024
     max_tokens: 4096
+    # Its own Tier 1 limits (AI Studio rate-limit page, read by the owner on 2026-12-11)
+    limits:
+      <<: *gemini_paid_limits
+      rpm: 4000
+      rpd: 150000
+      tpm: 4000000
+      confirmed: true
   judge:
     <<: *gemini_flash_lite
     max_tokens: 1024

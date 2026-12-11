@@ -9,8 +9,14 @@ from pathlib import Path
 import pytest
 
 import docrag.eval.review_cli as review_cli
+from docrag.config import get_settings
 from docrag.eval.generate_candidates import TARGET_MIX, plan_counts
-from docrag.eval.review_cli import next_for_quota, run_review, verified_by_category
+from docrag.eval.review_cli import (
+    effective_quotas,
+    next_for_quota,
+    run_review,
+    verified_by_category,
+)
 from docrag.schemas import CandidateRecord, GoldRecord
 
 
@@ -39,7 +45,8 @@ def _review(
     decisions: list[str],
     target: int,
     edit_category: str | None = None,
-) -> tuple[dict, list[CandidateRecord]]:
+    seed: int = 42,
+) -> tuple[dict, list[CandidateRecord], str]:
     shown: list[CandidateRecord] = []
     monkeypatch.setattr(review_cli, "_show", lambda c, *a: shown.append(c))
     script = iter(decisions)
@@ -51,15 +58,17 @@ def _review(
             return edit_category
         return str(kw.get("default", ""))
 
-    progress = run_review(
-        tmp_path / "candidates.jsonl",
-        tmp_path / "goldset.jsonl",
-        reviewer="vedant",
-        ask=ask,
-        opener=lambda p: None,
-        target=target,
-    )
-    return progress, shown
+    with review_cli.console.capture() as cap:
+        progress = run_review(
+            tmp_path / "candidates.jsonl",
+            tmp_path / "goldset.jsonl",
+            reviewer="vedant",
+            ask=ask,
+            opener=lambda p: None,
+            target=target,
+            seed=seed,
+        )
+    return progress, shown, " ".join(cap.get().split())
 
 
 FULL = {"text_lookup": 52, "table_lookup": 64, "chart_reading": 65, "multi_hop": 39,
@@ -77,11 +86,13 @@ def test_accepting_everything_gives_the_planned_mix_and_stops_at_the_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cands = _candidates(tmp_path / "candidates.jsonl", FULL)
-    progress, shown = _review(tmp_path, monkeypatch, ["a"] * 400, target=150)
-    assert len(shown) == 150  # stopped at the target, 109 candidates never shown
+    progress, shown, out = _review(tmp_path, monkeypatch, ["a"] * 400, target=150)
+    assert len(shown) == 150  # never more than the target; 109 candidates never shown
     assert verified_by_category(cands, progress) == Counter(plan_counts(150))
-    # interleaved: the first six shown cover every category, not 52 text questions in a row
-    assert {c.category for c in shown[:6]} == set(TARGET_MIX)
+    assert "shortfall" not in out
+    # per-category progress after every decision
+    assert out.count("verified ") >= 150
+    assert "verified 150/150: text_lookup 30/30, table_lookup 37/37, chart_reading 38/38" in out
     gold = [
         GoldRecord.model_validate_json(line)
         for line in (tmp_path / "goldset.jsonl").read_text(encoding="utf-8").splitlines()
@@ -89,44 +100,106 @@ def test_accepting_everything_gives_the_planned_mix_and_stops_at_the_target(
     assert len(gold) == 150 and {g.verified_by for g in gold} == {"vedant"}
 
 
+def test_categories_are_interleaved_at_random_seeded_never_in_file_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cands = _candidates(tmp_path / "candidates.jsonl", FULL)
+    file_pos = {c.qid: i for i, c in enumerate(cands)}
+
+    def order(seed: int, sub: str) -> list[str]:
+        d = tmp_path / sub
+        d.mkdir()
+        monkeypatch.setenv("DOCRAG_DATA_DIR", str(d))  # fresh progress file per run
+        get_settings.cache_clear()
+        (d / "candidates.jsonl").write_bytes((tmp_path / "candidates.jsonl").read_bytes())
+        _, shown, _ = _review(d, monkeypatch, ["a"] * 60, target=150, seed=seed)
+        return [c.qid for c in shown]
+
+    a, b, c = order(42, "a"), order(42, "b"), order(7, "c")
+    assert a == b  # reproducible
+    assert a != c  # the seed matters
+    first = [next(x for x in cands if x.qid == q).category for q in a[:20]]
+    assert len(set(first)) >= 4  # interleaved, not 20 text questions in a row
+    assert len({first[i] for i in range(1, 20) if first[i] != first[i - 1]}) >= 3
+    # within a category, not file order
+    text = [q for q in a if next(x for x in cands if x.qid == q).category == "text_lookup"]
+    assert [file_pos[q] for q in text] != sorted(file_pos[q] for q in text)
+
+
+def test_a_resumed_review_continues_as_an_uninterrupted_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run(sub: str, sessions: list[int]) -> list[str]:
+        d = tmp_path / sub
+        d.mkdir()
+        monkeypatch.setenv("DOCRAG_DATA_DIR", str(d))
+        get_settings.cache_clear()
+        _candidates(d / "candidates.jsonl", FULL)
+        seen: list[str] = []
+        for n in sessions:
+            _, shown, _ = _review(d, monkeypatch, ["a"] * n + ["q"], target=150)
+            seen += [c.qid for c in shown[:n]]
+        return seen
+
+    assert run("whole", [60]) == run("split", [25, 10, 25])
+
+
 def test_rejected_and_skipped_do_not_count_and_a_session_resumes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cands = _candidates(tmp_path / "candidates.jsonl", FULL)
     # session 1: reject the first, skip the second, accept eight, quit
-    progress, shown = _review(tmp_path, monkeypatch, ["r", "s"] + ["a"] * 8 + ["q"], target=20)
+    progress, shown, _ = _review(tmp_path, monkeypatch, ["r", "s"] + ["a"] * 8 + ["q"], target=20)
     assert progress[shown[0].qid]["status"] == "rejected"
     assert progress[shown[1].qid]["status"] == "skipped"
     assert len({c.qid for c in shown}) == len(shown)  # nothing shown twice in a session
     assert sum(verified_by_category(cands, progress).values()) == 8
-    # session 2 continues the same quotas; the skipped one is offered again
-    progress, shown2 = _review(tmp_path, monkeypatch, ["a"] * 40, target=20)
+    # session 2 continues the same quotas; the skipped one can come back, the rejected never
+    progress, shown2, _ = _review(tmp_path, monkeypatch, ["a"] * 40, target=20)
     assert verified_by_category(cands, progress) == Counter(plan_counts(20))
-    assert shown[1].qid in {c.qid for c in shown2}
-    assert shown[0].qid not in {c.qid for c in shown2}  # rejected stays rejected
+    assert shown[0].qid not in {c.qid for c in shown2}
 
 
 def test_an_edit_counts_for_the_category_it_was_edited_to(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cands = _candidates(tmp_path / "candidates.jsonl", FULL)
-    progress, shown = _review(
+    progress, shown, _ = _review(
         tmp_path, monkeypatch, ["e", "q"], target=20, edit_category="multi_hop"
     )
-    assert shown[0].category == "text_lookup"
     assert verified_by_category(cands, progress) == Counter({"multi_hop": 1})
+    assert shown[0].qid in progress and progress[shown[0].qid]["status"] == "edited"
 
 
-def test_a_category_that_runs_out_is_filled_by_the_others(
+def test_shortfall_slots_go_to_the_others_in_proportion_to_their_targets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     few = {**FULL, "unanswerable": 1, "numeric_computation": 2}
     cands = _candidates(tmp_path / "candidates.jsonl", few)
-    progress, _ = _review(tmp_path, monkeypatch, ["a"] * 200, target=150)
+    progress, shown, out = _review(tmp_path, monkeypatch, ["a"] * 300, target=150)
     v = verified_by_category(cands, progress)
-    assert sum(v.values()) == 150
-    assert v["unanswerable"] == 1 and v["numeric_computation"] == 2
+    assert len(shown) == 150 and sum(v.values()) == 150  # never more than the target
+    # 13 + 7 = 20 slots over text/table/chart/multi-hop by 30/37/38/22 (largest remainder)
+    assert v == Counter({"text_lookup": 35, "table_lookup": 43, "chart_reading": 44,
+                         "multi_hop": 25, "numeric_computation": 2, "unanswerable": 1})  # fmt: skip
+    assert "shortfall: numeric_computation ran out at 2/15" in out
+    assert "unanswerable ran out at 1/8" in out
+    assert "text_lookup +5, table_lookup +6, chart_reading +6, multi_hop +3" in out
     assert next_for_quota(cands, progress, plan_counts(150), set()) is None
+
+
+def test_the_shortfall_rule_alone() -> None:
+    cands = [
+        CandidateRecord(qid=f"c{i}", question="q?", answer="1", answer_type="string",
+                        category=cat, gold_doc_id="D")  # type: ignore[arg-type]
+        for i, cat in enumerate(["text_lookup"] * 40 + ["table_lookup"] * 40 + ["unanswerable"])
+    ]  # fmt: skip
+    quotas = {"text_lookup": 10, "table_lookup": 10, "unanswerable": 4}
+    progress = {"c80": {"status": "rejected"}}  # the only unanswerable candidate
+    eff, short = effective_quotas(cands, progress, quotas)
+    assert short == {"unanswerable": 4} and eff == {
+        "text_lookup": 12, "table_lookup": 12, "unanswerable": 0}  # fmt: skip
+    assert sum(eff.values()) == 24
 
 
 def test_without_a_target_the_order_is_unchanged(

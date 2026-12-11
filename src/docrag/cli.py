@@ -422,7 +422,8 @@ def eval_review(
     """Human review of candidates (rich TUI)."""
     from docrag.eval.review_cli import run_review
 
-    run_review(candidates, goldset, reviewer, target=target)
+    seed = load_config(DEFAULT_BASE_CONFIG).run.seed
+    run_review(candidates, goldset, reviewer, target=target, seed=seed)
 
 
 @app.command("embed-all")

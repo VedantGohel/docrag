@@ -9,17 +9,23 @@ can be interrupted and resumed. The goldset (``data/eval/goldset.jsonl``) is reg
 the progress file on every save: accepted + edited candidates, with ``verified_by`` set.
 
 With a ``target`` (``docrag eval-review --target 150``) the review fills per-category quotas,
-the target split by the planned mix (``plan_counts``), instead of going through the candidates
-in file order (which is grouped by category): the next candidate always comes from the category
-furthest below its quota, a category at its quota is not offered again, and the review stops at
-``target`` verified questions. An edited question counts for the category it was edited to. If
-a category runs out of candidates below its quota, the others fill the gap.
+the target split by the planned mix (``plan_counts``: 30/37/38/22/15/8 for 150), instead of going
+through the candidates in file order (which is grouped by category). Categories are interleaved
+at random, seeded (``run.seed``) and weighted by the slots each still needs; within a category
+the order is a seeded shuffle. A category at its quota is not offered again, and the review
+stops at ``target`` verified questions, never more. An edited question counts for the category
+it was edited to. Shortfall rule: a category that runs out of candidates below its quota keeps
+what it has, and its unfilled slots go to the categories that still have candidates, in
+proportion to their targets; the review says so when it happens. Per-category progress is
+printed after every decision.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import random
 import subprocess
 import sys
 from collections import Counter
@@ -201,35 +207,83 @@ def verified_by_category(
     )
 
 
+def _shuffled(cands: list[CandidateRecord], seed: int) -> list[CandidateRecord]:
+    """A seeded order that depends only on the seed and each qid (the same in every session)."""
+    return sorted(cands, key=lambda c: hashlib.sha256(f"{seed}:{c.qid}".encode()).hexdigest())
+
+
+def _undecided(c: CandidateRecord, progress: dict[str, dict[str, Any]]) -> bool:
+    return progress.get(c.qid, {}).get("status") in (None, "skipped")
+
+
+def effective_quotas(
+    candidates: list[CandidateRecord],
+    progress: dict[str, dict[str, Any]],
+    quotas: dict[str, int],
+) -> tuple[dict[str, int], dict[str, int]]:
+    """The quotas after the shortfall rule, and the slots each exhausted category gave up.
+
+    A category with no undecided candidate left below its quota keeps what it has verified;
+    its unfilled slots go to the categories that still have undecided candidates, in proportion
+    to their targets (largest remainder, ties in the planned order), repeated if a receiving
+    category runs out too. The quotas never sum to more than the target."""
+    verified = verified_by_category(candidates, progress)
+    undecided = Counter(c.category for c in candidates if _undecided(c, progress))
+    q = dict(quotas)
+    short: dict[str, int] = {}
+    order = list(quotas)
+    while True:
+        out = [k for k in order if k not in short and undecided[k] == 0 and verified[k] < q[k]]
+        if not out:
+            break
+        gap = 0
+        for k in out:
+            short[k] = q[k] - verified[k]
+            gap += short[k]
+            q[k] = verified[k]
+        takers = [k for k in order if k not in short and undecided[k] > 0]
+        if not takers:
+            break  # nothing left to review anywhere: the target cannot be met
+        weight = sum(quotas[k] for k in takers)
+        shares = {k: gap * quotas[k] / weight for k in takers}
+        extra = {k: int(shares[k]) for k in takers}
+        rest = gap - sum(extra.values())
+        for k in sorted(takers, key=lambda k: (-(shares[k] - extra[k]), order.index(k)))[:rest]:
+            extra[k] += 1
+        for k in takers:
+            q[k] += extra[k]
+    return q, short
+
+
 def next_for_quota(
     candidates: list[CandidateRecord],
     progress: dict[str, dict[str, Any]],
     quotas: dict[str, int],
     offered: set[str],
+    seed: int = 42,
 ) -> CandidateRecord | None:
     """The next candidate to review under per-category ``quotas`` (None once their sum is
-    verified, or nothing is left): the first undecided one, in file order, of the category
-    furthest below its quota as a share of it. ``offered`` holds candidates already shown in
-    this session, so a skipped one is not shown again until the next session."""
+    verified, or nothing is left to offer). The category is drawn at random, weighted by the
+    slots it still needs (:func:`effective_quotas`), from a generator seeded by ``seed`` and the
+    number of decisions so far, so the order is reproducible and a resumed review continues as
+    an uninterrupted one would; within a category, candidates come in a seeded shuffle, never in
+    file order. ``offered`` holds candidates already shown in this session, so a skipped one is
+    not shown again until the next session."""
     verified = verified_by_category(candidates, progress)
     if sum(verified.values()) >= sum(quotas.values()):
         return None
+    eff, _ = effective_quotas(candidates, progress, quotas)
     pending: dict[str, list[CandidateRecord]] = {}
-    for c in candidates:
-        if c.qid not in offered and progress.get(c.qid, {}).get("status") in (None, "skipped"):
+    for c in _shuffled(candidates, seed):
+        if c.qid not in offered and _undecided(c, progress):
             pending.setdefault(c.category, []).append(c)
-    if not pending:
+    order = list(quotas)
+    open_ = [k for k in order if pending.get(k) and verified[k] < eff.get(k, 0)]
+    if not open_:
         return None
-    below = [cat for cat in pending if verified[cat] < quotas.get(cat, 0)]
-    order = list(TARGET_MIX)
-
-    def need(cat: str) -> tuple[float, int]:
-        q = quotas.get(cat, 0)
-        share = (q - verified[cat]) / q if q else -float(verified[cat])
-        return (share, -(order.index(cat) if cat in order else len(order)))
-
-    # every category below its quota is out of candidates: the others fill the gap
-    cat = max(below or list(pending), key=need)
+    decided = sum(1 for c in candidates if not _undecided(c, progress))
+    rng = random.Random(f"{seed}:{decided}")
+    cat = rng.choices(open_, weights=[eff[k] - verified[k] for k in open_])[0]
     return pending[cat][0]
 
 
@@ -237,8 +291,25 @@ def quota_line(
     candidates: list[CandidateRecord], progress: dict[str, dict[str, Any]], quotas: dict[str, int]
 ) -> str:
     v = verified_by_category(candidates, progress)
-    parts = ", ".join(f"{cat} {v[cat]}/{q}" for cat, q in quotas.items())
+    eff, _ = effective_quotas(candidates, progress, quotas)
+    parts = ", ".join(f"{cat} {v[cat]}/{eff[cat]}" for cat in quotas)
     return f"verified {sum(v.values())}/{sum(quotas.values())}: {parts}"
+
+
+def shortfall_notice(
+    candidates: list[CandidateRecord], progress: dict[str, dict[str, Any]], quotas: dict[str, int]
+) -> str | None:
+    """What the shortfall rule changed, or None while every category has candidates left."""
+    eff, short = effective_quotas(candidates, progress, quotas)
+    if not short:
+        return None
+    gone = ", ".join(f"{k} ran out at {eff[k]}/{quotas[k]}" for k in short)
+    moved = ", ".join(f"{k} +{eff[k] - quotas[k]}" for k in quotas if eff[k] > quotas[k])
+    n = sum(short.values())
+    return (
+        f"shortfall: {gone}; {'its' if len(short) == 1 else 'their'} {n} unfilled slot(s) go to "
+        f"{moved or 'no category (none has candidates left)'}, in proportion to the targets"
+    )
 
 
 def summarize(candidates: list[CandidateRecord], progress: dict[str, dict[str, Any]]) -> None:
@@ -274,6 +345,7 @@ def run_review(
     opener: Callable[[Path], None] | None = None,
     dpi: int | None = None,
     target: int | None = None,
+    seed: int = 42,
 ) -> dict[str, dict[str, Any]]:
     settings = get_settings()
     candidates_path = (
@@ -298,14 +370,19 @@ def run_review(
             yield from pending
             return
         offered: set[str] = set()
-        while (c := next_for_quota(candidates, progress, quotas, offered)) is not None:
+        while (c := next_for_quota(candidates, progress, quotas, offered, seed)) is not None:
             offered.add(c.qid)
             yield c  # its decision is in ``progress`` before the next one is picked
 
+    notice: str | None = None
     if quotas is not None:
         console.print(
-            f"quotas for {target} verified questions: {quota_line(candidates, progress, quotas)}"
+            f"quotas for {target} verified questions (seed {seed}): "
+            + quota_line(candidates, progress, quotas)
         )
+        notice = shortfall_notice(candidates, progress, quotas)
+        if notice:
+            console.print(f"[yellow]{notice}[/yellow]", markup=True)
     for idx, c in enumerate(queue(), start=1):
         crop = render_review_crop(c, crops_dir, dpi)
         if quotas is None:
@@ -331,7 +408,11 @@ def run_review(
         n = write_goldset(goldset_path, candidates, progress)
         console.print(f"[dim]saved: {status}; goldset now has {n} records[/dim]")
         if quotas is not None:
-            console.print(f"[dim]{quota_line(candidates, progress, quotas)}[/dim]")
+            console.print(quota_line(candidates, progress, quotas), markup=False)
+            now = shortfall_notice(candidates, progress, quotas)
+            if now and now != notice:
+                console.print(f"[yellow]{now}[/yellow]", markup=True)
+            notice = now
     if quotas is not None:
         done = sum(verified_by_category(candidates, progress).values()) >= sum(quotas.values())
         console.print(

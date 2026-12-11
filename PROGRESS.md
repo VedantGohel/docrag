@@ -474,6 +474,18 @@ Profile name: `cpu_api` (see `results/env.json`).
   `docrag kaggle upload e_resume` stages the cache and the complete filings (dataset docrag-e-resume);
   `docrag kaggle push E --resume` attaches it, and the runner puts them back before the steps, so every paid
   reply is replayed, not bought again.
+- **D46 (why Session E's first run hit the 12-hour limit; 2026-12-11)** Its saved output (notebook version 4,
+  kept by Kaggle at the cancel) shows check-models, the enrichment (60/60 filings, 4,708 table summaries,
+  177 figure readings, 2.1 h, 4,801 paid calls) and the naive-baseline parse (60/60, 27 s) all finished by
+  22:55 UTC. The candidate step never started: the notebook stopped reading the runner's stdout 14 minutes
+  in, the 64 KiB pipe filled 16 s into step 3, and the runner hung inside `print()` for 9.6 h (the step
+  logs hold 63,758 bytes; Kaggle's traceback ends in `print(line, flush=True)`). Session 0 printed 1.6 MB the
+  same way without trouble, so the cause of the stalled reader is unknown; the runner no longer depends on
+  it: step output goes to the step logs (flushed per line) and to the console through a bounded queue whose
+  lines are dropped when nobody reads, steps run unbuffered, and the deadline stop works with a dead console.
+  **Billing:** Gemini's OpenAI-compatible endpoint leaves thinking tokens out of `completion_tokens` but
+  counts them in `total_tokens` and bills them as output; E's ledger had $0.36 for Gemini against ~$0.70 in
+  the console. Output tokens are now recorded as max(completion, total - prompt) (unchanged for Mistral).
 
 ## Phase log
 

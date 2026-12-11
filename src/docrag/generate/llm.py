@@ -708,7 +708,7 @@ class LLMClient:
             cached = int(getattr(u.prompt_tokens_details, "cached_tokens", 0) or 0)
         usage = Usage(
             input_tokens=int(u.prompt_tokens or 0) if u else 0,
-            output_tokens=int(u.completion_tokens or 0) if u else 0,
+            output_tokens=billed_output_tokens(u),
             cache_read_tokens=cached,
         )
         return LLMResponse(text=text, usage=usage, stop_reason=choice.finish_reason)
@@ -793,6 +793,21 @@ def _retry_after(e: Any) -> float | None:
     except (TypeError, ValueError):
         return None  # an HTTP-date form: fall back to the body hint / exponential backoff
     return None
+
+
+def billed_output_tokens(u: Any) -> int:
+    """Output tokens as billed: ``completion_tokens``, or ``total_tokens - prompt_tokens`` when
+    that is larger. Gemini's OpenAI-compatible endpoint leaves thinking tokens out of
+    ``completion_tokens`` but counts them in ``total_tokens`` and bills them as output (Session
+    E's ledger had about half of the Gemini spend the console showed); for Mistral the total is
+    exactly prompt + completion, so nothing changes."""
+    if u is None:
+        return 0
+    completion = int(getattr(u, "completion_tokens", 0) or 0)
+    total = getattr(u, "total_tokens", None)
+    if total is None:
+        return completion
+    return max(completion, int(total) - int(getattr(u, "prompt_tokens", 0) or 0))
 
 
 def _content_text(content: Any) -> str:

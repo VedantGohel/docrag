@@ -1038,6 +1038,14 @@ def kaggle_fetch(
             "parsed filings, ledgers (merged here), logs",
         ),
     ] = False,
+    version: Annotated[
+        int | None,
+        typer.Option(
+            min=1,
+            help="Notebook version to read (a run cancelled at the 12-hour limit is not the "
+            "latest run the Kaggle CLI serves)",
+        ),
+    ] = None,
 ) -> None:
     """Download the session's summaries (sizes shown first) and merge its ledgers into this
     laptop's, so the spend ceilings stay global. ``--review`` fetches the review pack instead."""
@@ -1046,7 +1054,7 @@ def kaggle_fetch(
 
     if large or review or partial:  # the summaries alone are small; list before a big one
         try:
-            files = list_outputs(session)
+            files = list_outputs(session, version=version)
             console.print(
                 f"session {session} outputs: {len(files)} files, {_sizes(files)}", markup=False
             )
@@ -1062,7 +1070,9 @@ def kaggle_fetch(
                 f"{_mb(manifest.get('bytes', 0))}",
                 markup=False,
             )
-    res = fetch(session, large=large, review=review, overwrite=overwrite, partial=partial)
+    res = fetch(
+        session, large=large, review=review, overwrite=overwrite, partial=partial, version=version
+    )
     n, size = res["files"]
     console.print(f"downloaded {n} files ({_mb(size)}) to {res['dest']}", markup=False)
     if res.get("partial"):

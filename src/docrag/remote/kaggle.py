@@ -415,12 +415,13 @@ def status(session: str, cfg: RemoteConfig | None = None) -> str:
 
 
 def list_outputs(
-    session: str, cfg: RemoteConfig | None = None, max_pages: int = 100
+    session: str, cfg: RemoteConfig | None = None, max_pages: int = 100, version: int | None = None
 ) -> list[dict[str, Any]]:
-    """Output files of the session's latest run, 200 per call (the CLI's maximum). The CLI
-    (2.2.x) reports base names only and no reliable size: ``bytes`` is None unless it does."""
+    """Output files of the session's latest run (or of notebook ``version``), 200 per call
+    (the CLI's maximum). The CLI (2.2.x) reports base names only and no reliable size:
+    ``bytes`` is None unless it does."""
     cfg = cfg or load_remote_config()
-    ref = f"{username()}/{cfg.session(session).slug}"
+    ref = f"{username()}/{cfg.session(session).slug}" + (f"/{version}" if version else "")
     files: list[dict[str, Any]] = []
     token: str | None = None
     for _ in range(max_pages):
@@ -469,18 +470,21 @@ def fetch(
     review: bool = False,
     overwrite: bool = False,
     partial: bool = False,
+    version: int | None = None,
 ) -> dict[str, Any]:
     """Download the session's summary files (all outputs with ``large``) and merge its
     ledgers into the laptop's, so the spend ceilings stay global. ``review`` downloads only
     the review pack and installs it into the data directory (``install_review_pack``).
     ``partial`` downloads what a stopped or cancelled run left that a rerun can build on
     (``PARTIAL_PATTERN``); with no ``ledgers.json`` its ledgers are read from its cache
-    directory and merged all the same."""
+    directory and merged all the same. ``version`` reads that notebook version's output: a
+    run cancelled at Kaggle's 12-hour limit is not the "latest run" the CLI serves by default
+    (Session E's first run is version 4)."""
     from docrag.ledgers import export_ledgers_from, import_ledgers
 
     cfg = cfg or load_remote_config()
     s = cfg.session(session)
-    ref = f"{username()}/{s.slug}"
+    ref = f"{username()}/{s.slug}" + (f"/{version}" if version else "")
     dest = staging_root() / "outputs" / session
     dest.mkdir(parents=True, exist_ok=True)
     # 200 per listing call (the CLI's maximum; its default of 20 means ~325 calls for

@@ -87,8 +87,9 @@ def test_partial_fetch_merges_the_spend_and_stages_only_what_a_rerun_needs(
     monkeypatch.setattr(kg, "run", fake)
 
     before = get_tracker().total_usd
-    res = kg.fetch("E", partial=True)
+    res = kg.fetch("E", partial=True, version=4)
     call = next(c for c in fake.calls if c[:2] == ["kernels", "output"])
+    assert call[2] == "someone/docrag-se-enrich/4"  # the cancelled version, not the latest
     assert call[call.index("--file-pattern") + 1] == kg.PARTIAL_PATTERN
     # a cancelled run wrote no ledgers.json: its spend is read from its ledger and merged
     assert res["ledgers"]["from"] == E_ORIGIN

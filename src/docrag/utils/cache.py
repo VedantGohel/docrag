@@ -76,11 +76,17 @@ class ContentCache:
         self.stats = CacheStats()
         self._lock = threading.Lock()
 
-    def get(self, namespace: str, key: str) -> Any | None:
+    def get(self, namespace: str, key: str, count: bool = True) -> Any | None:
+        """The cached value or None; ``count=False`` leaves the hit/miss stats alone (the
+        caller reports the lookup's outcome once with :meth:`count`)."""
         val = self._cache.get(f"{namespace}:{key}")
-        with self._lock:
-            self.stats.bump(namespace, hit=val is not None)
+        if count:
+            self.count(namespace, hit=val is not None)
         return val
+
+    def count(self, namespace: str, hit: bool) -> None:
+        with self._lock:
+            self.stats.bump(namespace, hit=hit)
 
     def set(self, namespace: str, key: str, value: Any) -> None:
         self._cache.set(f"{namespace}:{key}", value)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+import threading
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -54,6 +55,7 @@ from docrag.schemas import (
 from docrag.utils.budget import check_deadline
 from docrag.utils.cost import SpendCeilingExceeded, get_tracker
 from docrag.utils.logging import get_console, get_logger, new_request_id
+from docrag.utils.parallel import parallel_map
 from docrag.utils.usage import QuotaStop
 
 log = get_logger(__name__)
@@ -237,16 +239,37 @@ def ensure_indexes(
     return meta, vmeta
 
 
-def answer_one(gold: GoldRecord, retriever: Retriever, answerer: Answerer) -> QueryResult:
+def answer_one(
+    gold: GoldRecord,
+    retriever: Retriever,
+    answerer: Answerer,
+    local_lock: threading.Lock | None = None,
+) -> QueryResult:
+    """Retrieve and answer one question.
+
+    ``local_lock`` (parallel runs): the local retrieval (GPU models, indexes) runs under it,
+    one question at a time; the API calls before and after it run concurrently.
+    """
     new_request_id()
     t0 = time.perf_counter()
-    ro = retriever.retrieve(gold.question)
+    queries, t_usage = retriever.transformer.transform(gold.question)
+    lock_wait = 0.0
+    if local_lock is None:
+        ro = retriever.search(gold.question, queries, t_usage)
+    else:
+        t1 = time.perf_counter()
+        with local_lock:
+            lock_wait = time.perf_counter() - t1
+            ro = retriever.search(gold.question, queries, t_usage)
     answer, used = answerer.answer(gold.question, ro.items)
     usage = ro.usage + answer.usage
-    # End-to-end latency of the pipeline itself: time slept for free-tier rate limits is
-    # excluded, and a call replayed from the content cache counts with its original duration,
-    # so a run resumed after a quota stop reports the same latencies as an uninterrupted one.
-    latency = (time.perf_counter() - t0) * 1000.0 - usage.wait_ms + usage.replayed_latency_ms
+    # End-to-end latency of the pipeline itself: time slept for rate limits, provider slots
+    # and (parallel runs) the local-retrieval lock is excluded, and a call replayed from the
+    # content cache counts with its original duration, so a resumed or parallel run reports
+    # the same kind of latencies as an uninterrupted sequential one.
+    latency = (
+        (time.perf_counter() - t0 - lock_wait) * 1000.0 - usage.wait_ms + usage.replayed_latency_ms
+    )
     rep = verify_citations(answer, used, gold.gold_elements)
     return QueryResult(
         qid=gold.qid,
@@ -269,7 +292,9 @@ def run_eval(
     goldset: Sequence[GoldRecord] | None = None,
     arm_factor: str | None = None,
     db_path: Path | None = None,
+    workers: int | None = None,
 ) -> RunSummary:
+    """Evaluate one config over the goldset; ``workers`` overrides ``eval.workers``."""
     cfg.assert_eval_families()
     gold = list(goldset) if goldset is not None else load_goldset(cfg.eval.goldset)
     if max_questions:
@@ -294,36 +319,51 @@ def run_eval(
     retriever = build_retriever(cfg, stub=stub)
     answerer = Answerer(cfg, retriever, stub=stub)
     judge = Judge(cfg, stub=stub)
-    scores: list[QuestionScore] = []
+    n_workers = workers if workers is not None else cfg.eval.workers
     log.info(
-        "run %s (%s): %d questions, pipeline %s",
+        "run %s (%s): %d questions, pipeline %s, %d worker(s)",
         cfg.run.name,
         cfg.run_hash(),
         len(gold),
         cfg.pipeline,
+        n_workers,
     )
-    for i, g in enumerate(gold, start=1):
-        try:
-            res = answer_one(g, retriever, answerer)
-            scores.append(score_question(g, res, judge, cfg))
-        except QuotaStop:
-            # Nothing is written for a half-finished run; finished calls are in the content
-            # cache, so the rerun replays them and continues from this question.
-            log.warning(
-                "run %s stopped at question %d/%d (quota); no row written to the results DB",
-                cfg.run.name,
-                i,
-                len(gold),
-            )
-            raise
-        if i % 25 == 0 or i == len(gold):
-            log.info(
-                "  %d/%d  acc so far=%.3f  spent=$%.3f",
-                i,
-                len(gold),
-                mean([None if s.correct is None else float(s.correct) for s in scores]),
-                get_tracker().total_usd,
-            )
+    local_lock = threading.Lock() if n_workers > 1 else None
+    finished: list[QuestionScore] = []
+    progress = threading.Lock()
+
+    def one(g: GoldRecord) -> QuestionScore:
+        # A stop here loses nothing that cost money: every finished call is in the content
+        # cache and the rerun replays it.
+        check_deadline(f"run {cfg.run.name}")
+        res = answer_one(g, retriever, answerer, local_lock)
+        s = score_question(g, res, judge, cfg)
+        with progress:
+            finished.append(s)
+            n = len(finished)
+            if n % 25 == 0 or n == len(gold):
+                log.info(
+                    "  %d/%d  acc so far=%.3f  spent=$%.3f",
+                    n,
+                    len(gold),
+                    mean([None if x.correct is None else float(x.correct) for x in finished]),
+                    get_tracker().total_usd,
+                )
+        return s
+
+    try:
+        # Scores come back in goldset order, whatever order the questions finished in.
+        scores = parallel_map(one, gold, n_workers)
+    except QuotaStop:
+        # Nothing is written for a half-finished run; finished calls are in the content
+        # cache, so the rerun replays them and continues where this one stopped.
+        log.warning(
+            "run %s stopped after %d/%d questions (quota); no row written to the results DB",
+            cfg.run.name,
+            len(finished),
+            len(gold),
+        )
+        raise
     metrics, per_cat = aggregate(scores, cfg.eval.k_values)
     index_bytes = int(meta.get("index_bytes", 0)) + int((vmeta or {}).get("index_bytes", 0))
     ingest_s = float(meta.get("build_seconds", 0.0)) + float(
@@ -416,6 +456,7 @@ def run_ablations(
     stub: bool = False,
     dry_run: bool = False,
     force: bool = False,
+    workers: int | None = None,
 ) -> list[RunSummary]:
     inline: dict[str, Any] = {"corpus.limit": limit} if limit else {}
     base_cfg = load_config(base, inline={**inline, "run.arm_kind": "base"})
@@ -462,7 +503,12 @@ def run_ablations(
         try:
             out.append(
                 run_eval(
-                    cfg, max_questions=max_questions, stub=stub, goldset=gold, arm_factor=factor
+                    cfg,
+                    max_questions=max_questions,
+                    stub=stub,
+                    goldset=gold,
+                    arm_factor=factor,
+                    workers=workers,
                 )
             )
         except SpendCeilingExceeded:

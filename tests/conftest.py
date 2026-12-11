@@ -50,6 +50,7 @@ def fake_time(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
     import time
 
     import docrag.generate.llm as llm
+    import docrag.utils.parallel as parallel
     import docrag.utils.usage as usage
     from tests.fakes import FakeTime
 
@@ -57,6 +58,8 @@ def fake_time(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
     monkeypatch.setattr(usage, "_now", ft.now)
     monkeypatch.setattr(usage, "_sleep", ft.sleep)
     monkeypatch.setattr(llm, "_sleep", ft.sleep)
+    monkeypatch.setattr(parallel, "_now", ft.now)
+    monkeypatch.setattr(parallel, "_sleep", ft.sleep)
     return ft
 
 

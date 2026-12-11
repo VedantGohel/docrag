@@ -443,6 +443,25 @@ Profile name: `cpu_api` (see `results/env.json`).
   Chromium, saves results/demo/demo.png; one generator call). The time budget (10.5 h) is checked between index
   builds and between runs, never inside a run. A rerun restores the earlier runs from the optional resume
   dataset (`fetch B --large`, `upload resume`, `push B --resume` (started from the editor)), so `ablate` skips them.
+- **D44 (parallel API calls; 2026-12-11, before Session B)** Session E's sequential calls took ~5.5 s each, so B's
+  ~5,400 calls alone would take 8-10 h. `eval.workers` (or `run`/`ablate --workers N`) evaluates N questions
+  at once; 1 stays strictly sequential. Per question: the query transform (API), the local retrieval (indexes,
+  embedders, reranker, GPU) under a lock, one question at a time, then the answer and the judge (API). Results
+  are the same for any N and N is not in the run hash: scores come back in goldset order, every call is
+  temperature 0 and content-cached, and identical requests in flight are sent once (the others replay the reply
+  like a sequential run's cache hit). Latency excludes waits for rate limits, provider slots and the retrieval
+  lock. **Provider gates:** at most `limits.max_concurrency` requests in flight per provider account
+  (`limits.concurrency_group`, default the family; all models of a group must agree). A per-minute 429 halves
+  the group's current limit and pauses the whole group for the Retry-After; successes raise it again (+1 per
+  window of successes) up to the maximum. rps / rpm / tpm and the daily quotas stay with the existing
+  process-safe sliding-window limiter. A 402 closes the gate: nothing more of that account is sent, and the run
+  stops cleanly (exit 3). **Spend:** before a request is sent its worst-case cost (UTF-8 bytes of the text as
+  input tokens, `limits.image_tokens_max` per image, the full output cap) is reserved against the global and
+  family ceilings; the real cost is recorded after the reply and the reservation dropped. A request that would
+  not fit waits for the requests in flight to settle and is otherwise refused unsent, so spend never crosses a
+  ceiling (before, the crossing call was made, cached and then the run stopped). Retries keep their one
+  reservation and only a served reply is recorded, so nothing is charged twice. The time budget is now also
+  checked before each question: a stop inside a run loses only local work, every paid call is cached.
 
 ## Phase log
 

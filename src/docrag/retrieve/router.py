@@ -97,8 +97,13 @@ class Retriever:
         return [it.model_copy(update={"rank": i + 1}) for i, it in enumerate(candidates[:top_k])]
 
     def retrieve(self, question: str) -> RetrievalOutput:
-        cfg = self.cfg
         queries, usage = self.transformer.transform(question)
+        return self.search(question, queries, usage)
+
+    def search(self, question: str, queries: list[str], usage: Usage) -> RetrievalOutput:
+        """The local part of :meth:`retrieve` (indexes, embedders, reranker; no API call):
+        parallel evaluation runs it for one question at a time."""
+        cfg = self.cfg
         if cfg.pipeline == "A":
             cands = self._text_candidates(queries)
             return RetrievalOutput(

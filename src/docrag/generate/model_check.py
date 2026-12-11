@@ -319,10 +319,12 @@ def check_models(
 
     def make(m: LLMModelConfig) -> LLMClient:
         # A check reports, it does not wait: no 429 retries, so the call cap is the number of
-        # real requests.
-        return factory(
-            m.model_copy(update={"limits": m.limits.model_copy(update={"max_retries": 0})})
+        # real requests. Each model is probed on its own: a refusal of one model must not stop
+        # the probes of the others (as the shared provider gate of a run would).
+        limits = m.limits.model_copy(
+            update={"max_retries": 0, "concurrency_group": f"check/{m.usage_key}"}
         )
+        return factory(m.model_copy(update={"limits": limits}))
 
     reports = distinct_models(cfg)
     result = CheckResult(models=reports, available={})

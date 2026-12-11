@@ -14,6 +14,7 @@ never from code.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,9 @@ import diskcache
 
 from docrag.config import LLMModelConfig, get_settings
 from docrag.schemas import Usage
+from docrag.utils.logging import get_logger
+
+log = get_logger(__name__)
 
 _LEGACY_SPEND_KEY = "spend_microusd_total"
 _LEGACY_CALLS_KEY = "api_calls_total"
@@ -34,6 +38,15 @@ UNKNOWN_FAMILY = "unknown"
 
 class SpendCeilingExceeded(RuntimeError):
     """Raised when cumulative API spend would exceed a configured ceiling."""
+
+
+@dataclass(frozen=True)
+class Reservation:
+    """Worst-case cost of one request, held against the ceilings while it is in flight."""
+
+    id: int
+    family: str
+    micro: int
 
 
 @dataclass(frozen=True)
@@ -103,6 +116,11 @@ class SpendTracker:
         self._lock = threading.Lock()
         self._session_usd = 0.0
         self._session_calls = 0
+        # In-flight reservations of this process (threads), by family, in micro-USD.
+        self._reserved: dict[str, int] = {}
+        self._reservations: dict[int, Reservation] = {}
+        self._next_reservation = 0
+        self._settled = threading.Condition(threading.Lock())
         self._migrate_legacy()
 
     def _migrate_legacy(self) -> None:
@@ -213,6 +231,88 @@ class SpendTracker:
                 f"${cap:.2f} (DOCRAG_SPEND_CEILING_BY_FAMILY_USD); aborting."
             )
         return total
+
+    # -- reservations (parallel calls) --------------------------------------------------
+    @property
+    def reserved_usd(self) -> float:
+        """Worst-case cost of the requests in flight in this process."""
+        with self._settled:
+            return sum(self._reserved.values()) / _MICRO
+
+    def _refusal(self, micro: int, family: str, what: str) -> tuple[str, bool] | None:
+        """Why reserving ``micro`` more would break a ceiling, and whether waiting for the
+        requests in flight could make room (they usually settle below their reservation)."""
+        held = sum(self._reserved.values())
+        spent = self._sum(_SPEND)
+        limits: list[tuple[str | None, float, int, int]] = [(None, self.ceiling_usd, spent, held)]
+        cap = self.family_ceilings_usd.get(family)
+        if cap is not None:
+            limits.append(
+                (family, cap, self._sum(_SPEND, family=family), self._reserved.get(family, 0))
+            )
+        for fam, ceiling, used, in_flight in limits:
+            limit = round(ceiling * _MICRO)
+            if used + in_flight + micro <= limit:
+                continue
+            name = f"the {fam} ceiling" if fam else "the ceiling"
+            return (
+                f"{what}: worst case ${micro / _MICRO:.4f} + in flight ${in_flight / _MICRO:.4f} "
+                f"+ spent ${used / _MICRO:.4f} would exceed {name} ${ceiling:.2f}",
+                used + micro <= limit and in_flight > 0,
+            )
+        return None
+
+    def reserve(
+        self, usd: float, family: str | None = None, what: str = "the next request"
+    ) -> Reservation:
+        """Hold a request's worst-case cost against the ceilings BEFORE it is sent.
+
+        Waits while requests in flight could still make room; raises
+        :class:`SpendCeilingExceeded` (nothing sent) when the request cannot fit. Every
+        reservation ends with :meth:`settle` (the request was served) or :meth:`release`.
+        """
+        family = family or UNKNOWN_FAMILY
+        micro = max(0, math.ceil(usd * _MICRO))
+        with self._settled:
+            while True:
+                refusal = self._refusal(micro, family, what)
+                if refusal is None:
+                    self._next_reservation += 1
+                    r = Reservation(self._next_reservation, family, micro)
+                    self._reservations[r.id] = r
+                    self._reserved[family] = self._reserved.get(family, 0) + micro
+                    return r
+                reason, may_fit = refusal
+                if not may_fit:
+                    raise SpendCeilingExceeded(f"{reason}; stopping before sending it")
+                self._settled.wait(timeout=5.0)
+
+    def release(self, r: Reservation) -> None:
+        """Drop a reservation whose request was not served (nothing is billed)."""
+        with self._settled:
+            if self._reservations.pop(r.id, None) is not None:
+                self._reserved[r.family] -= r.micro
+                if not self._reserved[r.family]:
+                    del self._reserved[r.family]
+            self._settled.notify_all()
+
+    def settle(self, r: Reservation, usage: Usage) -> float:
+        """Record a served request's real cost, then drop its reservation.
+
+        Recorded first, so the cost is never invisible to other threads in between. Raises
+        :class:`SpendCeilingExceeded` like :meth:`record` if the real cost came out above
+        the reservation and crossed a ceiling."""
+        if round(usage.cost_usd * _MICRO) > r.micro:
+            log.warning(
+                "%s request cost $%.6f, above its reservation $%.6f",
+                r.family,
+                usage.cost_usd,
+                r.micro / _MICRO,
+            )
+        try:
+            return self.record(usage, family=r.family)
+        finally:
+            self.release(r)
 
     def merge_counters(self, counters: dict[str, int]) -> dict[str, int]:
         """Fold counters from another ledger in (e.g. a Kaggle session's): per counter, keep

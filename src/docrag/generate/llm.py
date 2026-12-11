@@ -36,6 +36,7 @@ from docrag.schemas import Usage
 from docrag.utils.cache import ContentCache, content_key, get_cache
 from docrag.utils.cost import SpendTracker, get_tracker, price
 from docrag.utils.logging import get_logger
+from docrag.utils.parallel import ProviderGate, gate_for, reset_gates
 from docrag.utils.usage import (
     BillingStop,
     RateLimiter,
@@ -163,6 +164,13 @@ class LLMClient:
         self._limiter = limiter
         self._client: Any = None
         self._lock = threading.Lock()
+        self._flights: dict[tuple[str, str], threading.Event] = {}
+        self._flights_lock = threading.Lock()
+
+    @property
+    def gate(self) -> ProviderGate:
+        """Concurrency gate of this model's provider account (shared by its models)."""
+        return gate_for(self.cfg.concurrency_group, self.cfg.limits.max_concurrency)
 
     @property
     def limiter(self) -> RateLimiter:
@@ -201,55 +209,131 @@ class LLMClient:
             self.cfg.reasoning_reserve_tokens,
             self.prompt_version,
         )
-        if use_cache:
-            hit = self.cache.get(namespace, key)
+        if not use_cache:
+            return self._miss(
+                messages, system, schema, json_schema, max_tokens, temperature, namespace, None
+            )
+        # Single flight: identical requests in flight at the same time (parallel workers) are
+        # sent once; the others wait and replay the reply from the cache, exactly like a
+        # sequential run that meets the same request twice.
+        # Each call counts once in the cache stats (a hit if it was replayed), like in a
+        # sequential run, however many times it looked.
+        flight = (namespace, key)
+        waited = 0.0
+        while True:
+            hit = self.cache.get(namespace, key, count=False)
             if hit is not None:
-                latency = float(hit.get("latency_ms", 0.0))
-                resp = LLMResponse(
-                    text=hit["text"],
-                    usage=Usage(
-                        model=self.cfg.model,
-                        cached=True,
-                        input_tokens=int(hit.get("input_tokens", 0)),
-                        output_tokens=int(hit.get("output_tokens", 0)),
-                        cost_usd=float(hit.get("cost_usd", 0.0)),
-                        latency_ms=latency,
-                        replayed_latency_ms=latency,
-                    ),
-                    stop_reason=hit.get("stop_reason"),
-                    cached=True,
+                self.cache.count(namespace, hit=True)
+                return self._replay(hit, schema, waited)
+            with self._flights_lock:
+                done = self._flights.get(flight)
+                leader = done is None
+                if leader:
+                    done = self._flights[flight] = threading.Event()
+            assert done is not None
+            if not leader:
+                t0 = time.perf_counter()
+                done.wait()  # then: a cache hit, or (the leader failed) try ourselves
+                waited += time.perf_counter() - t0
+                continue
+            try:
+                # The previous leader may have cached the reply between our lookup and our
+                # registration: look once more before paying for it.
+                hit = self.cache.get(namespace, key, count=False)
+                if hit is not None:
+                    self.cache.count(namespace, hit=True)
+                    return self._replay(hit, schema, waited)
+                self.cache.count(namespace, hit=False)
+                resp = self._miss(
+                    messages, system, schema, json_schema, max_tokens, temperature, namespace, key
                 )
-                resp.parsed = _parse(schema, resp.text) if schema else None
+                resp.usage.wait_ms += waited * 1000.0
                 return resp
-        resp = self._call_with_limits(messages, system, json_schema, max_tokens, temperature)
-        resp.usage.cost_usd = price(
-            self.cfg,
-            resp.usage.input_tokens,
-            resp.usage.output_tokens,
-            resp.usage.cache_read_tokens,
+            finally:
+                with self._flights_lock:
+                    self._flights.pop(flight, None)
+                done.set()
+
+    def _replay(
+        self,
+        hit: dict[str, Any],
+        schema: type[BaseModel] | dict[str, Any] | None,
+        waited_s: float = 0.0,
+    ) -> LLMResponse:
+        """A cached reply: no cost to us, its original cost and latency are reported."""
+        latency = float(hit.get("latency_ms", 0.0))
+        resp = LLMResponse(
+            text=hit["text"],
+            usage=Usage(
+                model=self.cfg.model,
+                cached=True,
+                input_tokens=int(hit.get("input_tokens", 0)),
+                output_tokens=int(hit.get("output_tokens", 0)),
+                cost_usd=float(hit.get("cost_usd", 0.0)),
+                latency_ms=latency,
+                wait_ms=waited_s * 1000.0,
+                replayed_latency_ms=latency,
+            ),
+            stop_reason=hit.get("stop_reason"),
+            cached=True,
         )
-        resp.usage.model = self.cfg.model
+        resp.parsed = _parse(schema, resp.text) if schema else None
+        return resp
+
+    def _miss(
+        self,
+        messages: Sequence[Message],
+        system: str | None,
+        schema: type[BaseModel] | dict[str, Any] | None,
+        json_schema: dict[str, Any] | None,
+        max_tokens: int,
+        temperature: float | None,
+        namespace: str,
+        key: str | None,
+    ) -> LLMResponse:
+        """One paid request: reserve its worst-case cost, send it, cache it, settle the cost.
+
+        ``key`` is the content-cache key (``None``: do not cache)."""
+        reservation = self.tracker.reserve(
+            self._worst_case_usd(messages, system, json_schema, max_tokens),
+            family=self.cfg.family,
+            what=f"{self.cfg.model} '{namespace}' request",
+        )
+        try:
+            resp = self._call_with_limits(messages, system, json_schema, max_tokens, temperature)
+        except BaseException:
+            self.tracker.release(reservation)  # not served: nothing billed, nothing recorded
+            raise
         parse_error: ValueError | None = None
         try:
-            resp.parsed = _parse(schema, resp.text) if schema else None
-        except ValueError as e:  # invalid JSON or schema mismatch: never cache an unusable reply
-            parse_error = e
-        if use_cache and parse_error is None:
-            # Cached BEFORE the spend check below, so a reply that was paid for is never lost
-            # when it is the call that crosses the ceiling.
-            self.cache.set(
-                namespace,
-                key,
-                {
-                    "text": resp.text,
-                    "stop_reason": resp.stop_reason,
-                    "input_tokens": resp.usage.input_tokens,
-                    "output_tokens": resp.usage.output_tokens,
-                    "cost_usd": resp.usage.cost_usd,
-                    "latency_ms": resp.usage.latency_ms,
-                },
+            resp.usage.cost_usd = price(
+                self.cfg,
+                resp.usage.input_tokens,
+                resp.usage.output_tokens,
+                resp.usage.cache_read_tokens,
             )
-        self.tracker.record(resp.usage, family=self.cfg.family)
+            resp.usage.model = self.cfg.model
+            try:
+                resp.parsed = _parse(schema, resp.text) if schema else None
+            except ValueError as e:  # invalid JSON or schema mismatch: never cache it
+                parse_error = e
+            if key is not None and parse_error is None:
+                # Cached BEFORE the cost is settled, so a reply that was paid for is never
+                # lost, even if settling it stops the run.
+                self.cache.set(
+                    namespace,
+                    key,
+                    {
+                        "text": resp.text,
+                        "stop_reason": resp.stop_reason,
+                        "input_tokens": resp.usage.input_tokens,
+                        "output_tokens": resp.usage.output_tokens,
+                        "cost_usd": resp.usage.cost_usd,
+                        "latency_ms": resp.usage.latency_ms,
+                    },
+                )
+        finally:
+            self.tracker.settle(reservation, resp.usage)  # exactly once per served request
         if parse_error is not None:
             raise LLMError(
                 f"{self.cfg.model} returned an unusable '{namespace}' reply "
@@ -301,35 +385,88 @@ class LLMClient:
         """
         if self.cfg.provider == "stub":
             return self._call(messages, system, json_schema, max_tokens, temperature)
-        limiter, lim = self.limiter, self.cfg.limits
+        limiter, lim, gate = self.limiter, self.cfg.limits, self.gate
         est = self._estimate_tokens(messages, system, max_tokens)
         waited = 0.0
         attempt = 0
         while True:
-            request_id, w = limiter.acquire(est)
+            # A slot of the provider account first (concurrency, and the pause after a 429),
+            # then room in this model's rate limits. Both waits are excluded from latency.
+            waited += gate.acquire()
+            try:
+                request_id, w = limiter.acquire(est)
+            except BaseException:
+                gate.release(ok=False)  # nothing was sent
+                raise
             waited += w
             t0 = time.perf_counter()
             try:
                 resp = self._call(messages, system, json_schema, max_tokens, temperature)
             except ProviderRateLimited as e:
+                gate.release(ok=False)
                 attempt += 1
-                delay = self._delay_after_429(e, attempt)
+                delay = self._delay_after_429(e, attempt)  # raises on a quota / repeated 429
+                log.warning(
+                    "%s: retry %d/%d in %.1f s", self.cfg.model, attempt, lim.max_retries, delay
+                )
+                gate.rate_limited(delay)  # the next acquire sleeps it off, for the whole group
+                continue
             except ProviderUnavailable as e:
+                gate.release(ok=False)  # not a rate-limit signal: the limit stays as it is
                 attempt += 1
                 if attempt > lim.max_retries:
                     raise LLMError(f"{e} (gave up after {lim.max_retries} retries)") from e
                 delay = self._backoff(attempt)
                 log.warning("%s: %s", self.cfg.model, e)
-            else:
-                resp.usage.latency_ms = (time.perf_counter() - t0) * 1000.0
-                resp.usage.wait_ms = waited * 1000.0
-                limiter.settle(request_id, resp.usage.input_tokens, resp.usage.output_tokens)
-                return resp
-            log.warning(
-                "%s: retry %d/%d in %.1f s", self.cfg.model, attempt, lim.max_retries, delay
-            )
-            _sleep(delay)
-            waited += delay
+                log.warning(
+                    "%s: retry %d/%d in %.1f s", self.cfg.model, attempt, lim.max_retries, delay
+                )
+                _sleep(delay)
+                waited += delay
+                continue
+            except BillingStop as e:
+                # Closed BEFORE the slot is freed, so no waiting request slips through.
+                gate.stop(e)  # credit or budget gone: nothing else of this account is sent
+                gate.release(ok=False)
+                raise
+            except BaseException:
+                gate.release(ok=False)
+                raise
+            gate.release(ok=True)
+            resp.usage.latency_ms = (time.perf_counter() - t0) * 1000.0
+            resp.usage.wait_ms = waited * 1000.0
+            limiter.settle(request_id, resp.usage.input_tokens, resp.usage.output_tokens)
+            return resp
+
+    def _worst_case_usd(
+        self,
+        messages: Sequence[Message],
+        system: str | None,
+        json_schema: dict[str, Any] | None,
+        max_tokens: int,
+    ) -> float:
+        """Upper bound of a request's cost, reserved against the spend ceilings before sending.
+
+        Input: the UTF-8 bytes of every text (a token is at least one byte), the schema and
+        the instruction that may carry it, a per-message allowance for the chat template, and
+        ``limits.image_tokens_max`` per image. Output: the token cap the request is sent with.
+        """
+        lim = self.cfg.limits
+        n_bytes = len((system or "").encode("utf-8"))
+        images = 0
+        for m in messages:
+            for p in m.parts:
+                if isinstance(p, TextPart):
+                    n_bytes += len(p.text.encode("utf-8"))
+                else:
+                    images += 1
+        if json_schema is not None:
+            n_bytes += len(json.dumps(json_schema)) + 1024
+        input_tokens = n_bytes + 64 * (len(messages) + 1) + images * lim.image_tokens_max
+        output_tokens = max_tokens + self.cfg.reasoning_reserve_tokens
+        if self.cfg.thinking == "budget" and self.cfg.thinking_budget:
+            output_tokens = max(output_tokens, self.cfg.thinking_budget + 512)
+        return price(self.cfg, input_tokens, output_tokens)
 
     def _backoff(self, attempt: int) -> float:
         lim = self.cfg.limits
@@ -836,5 +973,7 @@ def get_llm(cfg: LLMModelConfig, prompt_version: str = "v1", stub: bool = False)
 
 
 def reset_llm_clients() -> None:
+    """Drop the cached clients and the provider gates (their limits and any billing stop)."""
     with _clients_lock:
         _clients.clear()
+    reset_gates()

@@ -350,14 +350,19 @@ def test_spend_ceiling_still_stops_the_paid_stack(
     cfg = load_config(PAID_BASE_CONFIG).models.llm("question_generator")  # gpt-5-mini, priced
     assert cfg.input_price_per_m > 0
     fake = FakeOpenAI()
-    tracker = SpendTracker(ledger_dir=tmp_path / "spend", ceiling_usd=0.00008)
+    probe = LLMClient(cfg, cache=ContentCache(directory=tmp_path / "p"))
+    worst = probe._worst_case_usd([Message.user("one")], None, None, cfg.max_tokens)
+    # room for one request's worst case, but not for a second one on top of the first's cost
+    tracker = SpendTracker(ledger_dir=tmp_path / "spend", ceiling_usd=worst + 0.00003)
     client = LLMClient(cfg, cache=ContentCache(directory=tmp_path / "c"), tracker=tracker)
     monkeypatch.setattr(client, "_get_openai_client", lambda: fake)
     first = client.complete([Message.user("one")])
     assert first.usage.cost_usd == pytest.approx(100 * 0.25e-6 + 20 * 2e-6)  # $0.000065
-    with pytest.raises(SpendCeilingExceeded):
+    with pytest.raises(SpendCeilingExceeded, match="stopping before sending it"):
         client.complete([Message.user("two")])
-    assert len(fake.requests) == 2
-    # the reply that crossed the ceiling was paid for, so it was cached before the stop
-    assert client.complete([Message.user("two")]).cached and len(fake.requests) == 2
+    # the request that could have crossed the ceiling was never sent: no overshoot
+    assert len(fake.requests) == 1 and tracker.total_usd <= tracker.ceiling_usd
+    assert tracker.reserved_usd == 0
+    # what was paid for stays cached and replays for free
+    assert client.complete([Message.user("one")]).cached and len(fake.requests) == 1
     tracker.close()

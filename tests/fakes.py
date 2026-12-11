@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
@@ -82,16 +83,19 @@ class FakeTime:
     def __init__(self, start: float) -> None:
         self.t = start
         self.sleeps: list[float] = []
+        self._lock = threading.Lock()  # worker threads sleep on it concurrently
 
     def now(self) -> float:
         return self.t
 
     def sleep(self, seconds: float) -> None:
-        self.sleeps.append(seconds)
-        self.t += max(0.0, seconds)
+        with self._lock:
+            self.sleeps.append(seconds)
+            self.t += max(0.0, seconds)
 
     def advance(self, seconds: float) -> None:
-        self.t += seconds
+        with self._lock:
+            self.t += seconds
 
 
 def rate_limit_error(body: dict[str, Any], headers: dict[str, str] | None = None) -> Exception:

@@ -412,6 +412,10 @@ class EvalConfig(StrictModel):
     question_generator: str = "question_generator"
     k_values: list[int] = Field(default_factory=lambda: [1, 3, 5, 10])
     numeric_default_tolerance: float = Field(0.01, ge=0.0)
+    # Questions evaluated at once. 1 = strictly sequential. Results are the same for any value
+    # (not part of the run hash); API calls are bounded per provider by the models'
+    # limits.max_concurrency and rate limits, local retrieval (GPU) runs one question at a time.
+    workers: int = Field(1, ge=1)
 
 
 class RateLimitConfig(StrictModel):
@@ -453,6 +457,17 @@ class RateLimitConfig(StrictModel):
     # Token estimates used to pace tpm BEFORE the provider reports real usage
     chars_per_token_estimate: float = Field(4.0, gt=0)
     image_tokens_estimate: int = Field(1000, ge=0)
+    # Parallel calls (``eval.workers`` > 1). At most ``max_concurrency`` requests are in flight
+    # at once per concurrency group: the provider account, i.e. the model's family unless
+    # ``concurrency_group`` says otherwise. Every model of a group must agree on the number.
+    # A per-minute 429 halves the group's current limit and pauses the whole group for the
+    # Retry-After; successes raise it again by one step per window, up to this maximum.
+    max_concurrency: int = Field(1, ge=1)
+    concurrency_group: str | None = None
+    # Spend reservations: before a request is sent, its worst-case cost is reserved against the
+    # spend ceilings. Input tokens are bounded by the UTF-8 bytes of the text (a token is at
+    # least one byte) plus this many tokens per image; output by the request's token cap.
+    image_tokens_max: int = Field(6000, ge=0)
 
     @field_validator("daily_reset_time")
     @classmethod
@@ -541,6 +556,11 @@ class LLMModelConfig(StrictModel):
         """Key of this model's quota bucket and usage-ledger rows (``family/model``)."""
         return f"{self.family}/{self.model}"
 
+    @property
+    def concurrency_group(self) -> str:
+        """Provider account whose in-flight requests share ``limits.max_concurrency``."""
+        return self.limits.concurrency_group or self.family
+
 
 class EmbedderModelConfig(StrictModel):
     hf_id: str
@@ -589,6 +609,16 @@ class ModelsConfig(StrictModel):
                     extra[key] = LLMModelConfig.model_validate(val)
                 except Exception as e:
                     raise ValueError(f"models.{key}: invalid LLM entry: {e}") from e
+        groups: dict[str, tuple[str, int]] = {}
+        for key in sorted(extra):
+            m = extra[key]
+            group = m.concurrency_group
+            first = groups.setdefault(group, (key, m.limits.max_concurrency))
+            if first[1] != m.limits.max_concurrency:
+                raise ValueError(
+                    f"models.{key} and models.{first[0]} share the concurrency group '{group}' "
+                    f"but set limits.max_concurrency to {m.limits.max_concurrency} and {first[1]}"
+                )
         return self
 
     def llm(self, key: str) -> LLMModelConfig:
@@ -713,6 +743,7 @@ class PipelineConfig(StrictModel):
         d["run"] = {k: v for k, v in d["run"].items() if k not in NON_FUNCTIONAL_RUN_FIELDS}
         for role in self.models.llm_keys():  # rate limits pace calls; they never change results
             d["models"][role].pop("limits", None)
+        d["eval"].pop("workers", None)  # how many questions run at once, not what they return
         d.pop("planning", None)  # quota-plan assumptions; the pipeline never reads them
         d.pop("offload", None)  # where embeddings are computed, not what they are
         return d

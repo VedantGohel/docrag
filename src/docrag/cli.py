@@ -51,6 +51,15 @@ ArmOpt = Annotated[
 ]
 BaseOpt = Annotated[Path, typer.Option("--base", help="Base config YAML.")]
 LimitOpt = Annotated[int | None, typer.Option("--limit", "-n", help="Process at most N documents.")]
+WorkersOpt = Annotated[
+    int | None,
+    typer.Option(
+        "--workers",
+        min=1,
+        help="Questions evaluated at once (default: eval.workers). Results are the same for "
+        "any value; API calls stay within each provider's limits.max_concurrency.",
+    ),
+]
 SetOpt = Annotated[
     list[str] | None,
     typer.Option("--set", "-s", help="Inline override key=value (dotted keys, YAML values)."),
@@ -526,12 +535,13 @@ def run(
     set_: SetOpt = None,
     max_questions: Annotated[int | None, typer.Option(help="Evaluate at most N questions")] = None,
     stub: Annotated[bool, typer.Option(help="Use the stub LLM (no API calls)")] = False,
+    workers: WorkersOpt = None,
 ) -> None:
     """Run one full evaluation for a config and write a row to results/runs.duckdb."""
     from docrag.eval.runner import run_eval
 
     cfg = _resolve(arm, base, set_, limit)
-    summary = run_eval(cfg, max_questions=max_questions, stub=stub)
+    summary = run_eval(cfg, max_questions=max_questions, stub=stub, workers=workers)
     console.print_json(json.dumps({"run_hash": summary.run_hash, "metrics": summary.metrics}))
 
 
@@ -543,12 +553,19 @@ def ablate(
     max_questions: Annotated[int | None, typer.Option()] = None,
     stub: Annotated[bool, typer.Option(help="Use the stub LLM (no API calls)")] = False,
     dry_run: Annotated[bool, typer.Option(help="Only project cost and validate arms")] = False,
+    workers: WorkersOpt = None,
 ) -> None:
     """Run every ablation arm (one factor at a time) plus base and baseline."""
     from docrag.eval.runner import run_ablations
 
     run_ablations(
-        base, only=only, limit=limit, max_questions=max_questions, stub=stub, dry_run=dry_run
+        base,
+        only=only,
+        limit=limit,
+        max_questions=max_questions,
+        stub=stub,
+        dry_run=dry_run,
+        workers=workers,
     )
 
 

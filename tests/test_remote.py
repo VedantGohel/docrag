@@ -7,6 +7,9 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -482,3 +485,63 @@ def test_a_prepared_notebook_leaves_out_missing_datasets_and_is_not_the_push(
     push_call = [c for c in fake.calls if c[:2] == ["kernels", "push"]][-1]
     assert "--no-run" in push_call and "NvidiaTeslaT4" in push_call
     assert not _remote_session("B")["pushed"]  # docrag next still asks for the real push
+
+
+class _UnreadConsole:
+    """A notebook console nobody reads any more: every write blocks (until released)."""
+
+    def __init__(self) -> None:
+        self.release = threading.Event()
+
+    def write(self, text: str) -> int:
+        self.release.wait()
+        return len(text)
+
+    def flush(self) -> None:
+        pass
+
+
+def test_a_console_nobody_reads_never_blocks_the_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Session E's first run hung 9.6 h inside print() once its console stopped being read:
+    steps now run to the end, every line is in the step logs, console lines are dropped."""
+    import os
+
+    console = _UnreadConsole()
+    monkeypatch.setattr(runner, "_echo", runner.Echo(stream=console, maxsize=5))
+    code = "import sys\nfor i in range(3000): print('line', i, 'x' * 60)\n"
+    monkeypatch.setattr(runner, "step_command", lambda args: [sys.executable, "-c", code])
+    t0 = time.time()
+    res = runner.run_steps(_two_step_session(), dict(os.environ), tmp_path / "logs")
+    try:
+        assert time.time() - t0 < 60
+        assert [(r["status"], r["exit_code"]) for r in res] == [("ok", 0), ("ok", 0)]
+        for log in ("step01.log", "step02.log"):  # > 200 KB each, far past a 64 KiB pipe
+            lines = (tmp_path / "logs" / log).read_text(encoding="utf-8").splitlines()
+            assert len(lines) == 3000 and lines[-1].startswith("line 2999")
+        assert runner._echo is not None and runner._echo.dropped > 5000
+    finally:
+        console.release.set()
+
+
+def test_the_deadline_still_stops_a_step_when_the_console_is_not_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import os
+
+    console = _UnreadConsole()
+    monkeypatch.setattr(runner, "_echo", runner.Echo(stream=console, maxsize=5))
+    code = "import time\nfor i in range(500): print('line', i)\ntime.sleep(60)\n"
+    monkeypatch.setattr(runner, "step_command", lambda args: [sys.executable, "-c", code])
+    monkeypatch.setattr(runner, "STOP_GRACE_S", 10.0)
+    env = {**os.environ, "DOCRAG_DEADLINE_TS": str(time.time() + 2.0)}
+    t0 = time.time()
+    try:
+        res = runner.run_steps(_two_step_session(), env, tmp_path / "logs")
+        assert time.time() - t0 < 30
+        assert [(r["status"], r["exit_code"]) for r in res] == [("stopped: time budget", 4)]
+        assert len((tmp_path / "logs" / "step01.log").read_text().splitlines()) == 500
+        assert not (tmp_path / "logs" / "step02.log").exists()
+    finally:
+        console.release.set()

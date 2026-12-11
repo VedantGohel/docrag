@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import shutil
 import signal
@@ -196,6 +197,59 @@ def restore_results(src: Path, work: Path) -> list[str]:
     return restored
 
 
+class Echo:
+    """The session's console (the notebook's stdout), never waited for.
+
+    Lines go through a bounded queue to a daemon thread that writes them. When nothing reads
+    the console any more, the thread blocks and lines are dropped (and counted) instead of
+    blocking the runner: in Session E's first run (2026-12-10) the reader stopped after 14
+    minutes, the 64 KiB pipe filled and the runner hung inside print() for 9.6 hours, past
+    every deadline. The step logs in the output always get every line.
+    """
+
+    def __init__(self, stream: Any = None, maxsize: int = 10_000) -> None:
+        self._queue: queue.Queue[str] = queue.Queue(maxsize)
+        self._stream = stream
+        self.dropped = 0
+        threading.Thread(target=self._write, name="docrag-echo", daemon=True).start()
+
+    def _write(self) -> None:
+        while True:
+            line = self._queue.get()
+            try:
+                stream = self._stream or sys.stdout
+                stream.write(line)
+                stream.flush()
+            except Exception:  # a closed console must not end the session
+                pass
+            finally:
+                self._queue.task_done()
+
+    def __call__(self, text: str) -> None:
+        try:
+            self._queue.put_nowait(text)
+        except queue.Full:
+            self.dropped += 1
+
+    def drain(self, timeout: float = 10.0) -> bool:
+        """Wait up to ``timeout`` s for the queued lines to be written (True if they were)."""
+        end = time.time() + timeout
+        while self._queue.unfinished_tasks and time.time() < end:
+            time.sleep(0.05)
+        return not self._queue.unfinished_tasks
+
+
+_echo: Echo | None = None
+
+
+def echo(text: str = "", end: str = "\n") -> None:
+    """``print`` for the runner: to the console without ever blocking (see :class:`Echo`)."""
+    global _echo
+    if _echo is None:
+        _echo = Echo()
+    _echo(text + end)
+
+
 def _writable(root: Path) -> None:
     """Copies from /kaggle/input keep its file modes; the cache must be writable."""
     for p in [root, *root.rglob("*")]:
@@ -250,7 +304,7 @@ def _stop_at_deadline(proc: subprocess.Popen[str], stopped: threading.Event) -> 
     if proc.poll() is not None:
         return
     stopped.set()
-    print("=== time budget used up: stopping the step", flush=True)
+    echo("=== time budget used up: stopping the step")
     try:
         if os.name == "posix":
             proc.send_signal(signal.SIGINT)
@@ -289,15 +343,15 @@ def run_steps(s: SessionConfig, env: dict[str, str], logs: Path) -> list[dict[st
                     "seconds": 0,
                 }
             )
-            print(f"\n=== step {i}/{len(s.steps)}: {label}: skipped (time budget)", flush=True)
+            echo(f"\n=== step {i}/{len(s.steps)}: {label}: skipped (time budget)")
             break
-        print(f"\n=== step {i}/{len(s.steps)}: {label}", flush=True)
+        echo(f"\n=== step {i}/{len(s.steps)}: {label}")
         t0 = time.time()
         stopped = threading.Event()
         with open(logs / f"step{i:02d}.log", "w", encoding="utf-8") as log:
             proc = subprocess.Popen(
                 step_command(list(args)),
-                env=env,
+                env={**env, "PYTHONUNBUFFERED": "1"},  # a stopped step keeps its last lines
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -312,8 +366,9 @@ def run_steps(s: SessionConfig, env: dict[str, str], logs: Path) -> list[dict[st
             assert proc.stdout is not None
             ceiling = False
             for line in proc.stdout:
-                print(line, end="", flush=True)
                 log.write(line)
+                log.flush()  # a session cut off at any moment keeps every line so far
+                echo(line, end="")
                 ceiling = ceiling or line.startswith("STOPPED:")
             code = proc.wait()
             if timer is not None:
@@ -324,7 +379,7 @@ def run_steps(s: SessionConfig, env: dict[str, str], logs: Path) -> list[dict[st
         results.append(
             {"step": label, "exit_code": code, "status": status, "seconds": round(time.time() - t0)}
         )
-        print(f"=== {label}: {status} in {results[-1]['seconds']} s", flush=True)
+        echo(f"=== {label}: {status} in {results[-1]['seconds']} s")
         if code != 0:
             break
     return results
@@ -496,7 +551,7 @@ def main(
         raw = find_dir(input_root, cfg.datasets["raw"].slug, "manifest.json")
         if raw is None:
             raise FileNotFoundError("the docrag-raw dataset is not attached to this notebook")
-        print(f"raw filings placed: {place_raw(raw, repo)}", flush=True)
+        echo(f"raw filings placed: {place_raw(raw, repo)}")
     sources = {}
     for src in s.sources:
         out = find_dir(input_root, cfg.sessions[src].slug, "summary.json")
@@ -507,7 +562,7 @@ def main(
         sources[src] = out
         if data_root is not None:
             ensure_space(tree_bytes(out / "data"), data_root)
-        print(f"session {src}: copied {mount_source(out, work, data_root)}", flush=True)
+        echo(f"session {src}: copied {mount_source(out, work, data_root)}")
     extra: dict[str, Any] = {}
     if "eval" in s.datasets:
         ev = find_dir(input_root, cfg.datasets["eval"].slug, "goldset.jsonl")
@@ -517,28 +572,32 @@ def main(
 
         goldset = load_config().eval.goldset
         extra["eval"] = place_eval(ev, repo, Path(env["DOCRAG_DATA_DIR"]), goldset)
-        print(f"eval set placed: {extra['eval']}", flush=True)
+        echo(f"eval set placed: {extra['eval']}")
     if s.resume_dataset is not None:
         res = find_dir(input_root, cfg.datasets[s.resume_dataset].slug)
         if res is not None and (res / "results").is_dir():
             extra["resumed"] = restore_results(res, work)
-            print(f"earlier results restored: {extra['resumed']}", flush=True)
+            echo(f"earlier results restored: {extra['resumed']}")
         if res is not None and ((res / "cache").is_dir() or (res / "processed").is_dir()):
             extra["resumed_cache"] = restore_cache(res, Path(env["DOCRAG_DATA_DIR"]))
-            print(f"earlier cache restored: {extra['resumed_cache']}", flush=True)
-    print(f"disk: {disk_use({'output': work, 'scratch': data_root or work})}", flush=True)
+            echo(f"earlier cache restored: {extra['resumed_cache']}")
+    echo(f"disk: {disk_use({'output': work, 'scratch': data_root or work})}")
     from docrag.ledgers import import_ledgers
 
     if state_dir is not None:
-        print(f"laptop ledgers: {import_ledgers(state_dir / 'ledgers.json')}", flush=True)
+        echo(f"laptop ledgers: {import_ledgers(state_dir / 'ledgers.json')}")
     for src, out in sources.items():
         if (out / "ledgers.json").exists():
-            print(f"session {src} ledgers: {import_ledgers(out / 'ledgers.json')}", flush=True)
+            echo(f"session {src} ledgers: {import_ledgers(out / 'ledgers.json')}")
     steps = run_steps(s, env, work / "results" / "logs" / f"session-{session}")
+    extra["console_lines_dropped"] = _echo.dropped if _echo is not None else 0
     summary = collect_summary(session, s, steps, origin, started, work, repo, data_root, extra)
     (work / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     (work / "summary.md").write_text(render_summary_md(summary), encoding="utf-8")
-    print(render_summary_md(summary), flush=True)
+    echo(render_summary_md(summary))
+    if _echo is not None and not _echo.drain():
+        # the console is not read: the summary and logs are in the output all the same
+        (work / "console_dropped.txt").write_text(f"{_echo.dropped}\n", encoding="utf-8")
     return summary
 
 

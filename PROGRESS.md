@@ -476,7 +476,8 @@ Profile name: `cpu_api` (see `results/env.json`).
   reply is replayed, not bought again.
 - **D46 (why Session E's first run hit the 12-hour limit; 2026-12-11)** Its saved output (notebook version 4,
   kept by Kaggle at the cancel) shows check-models, the enrichment (60/60 filings, 4,708 table summaries,
-  177 figure readings, 2.1 h, 4,801 paid calls) and the naive-baseline parse (60/60, 27 s) all finished by
+  177 figure readings, 2.1 h, 4,801 paid calls: 1.6 s each, not the ~5.5 s estimated in D44) and the
+  naive-baseline parse (60/60, 27 s) all finished by
   22:55 UTC. The candidate step never started: the notebook stopped reading the runner's stdout 14 minutes
   in, the 64 KiB pipe filled 16 s into step 3, and the runner hung inside `print()` for 9.6 h (the step
   logs hold 63,758 bytes; Kaggle's traceback ends in `print(line, flush=True)`). Session 0 printed 1.6 MB the

@@ -190,6 +190,7 @@ the breakdown.
 | `docrag ablate [--dry-run]` | all arms, one factor at a time, with spend projection |
 | `docrag judge-validate` | human labels vs LLM judge → Cohen's kappa |
 | `docrag chart-label` | chart ground truth → VLM hallucination rate by chart type |
+| `docrag chart-axis-score` | axis-read chart values vs the filing's own table (no API calls) |
 | `docrag report` | regenerate `results/tables` and `results/figures` deterministically |
 | `docrag serve` | FastAPI service + demo |
 

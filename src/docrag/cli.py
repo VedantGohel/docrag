@@ -668,11 +668,46 @@ def chart_label(
     set_: SetOpt = None,
 ) -> None:
     """Hand-label ground truth for sampled charts and compute VLM hallucination rates by chart type."""
-    from docrag.eval.chart_labels import run_labeling, write_results
+    from docrag.eval.chart_labels import AXIS_READ, hand_verified, run_labeling, write_results
 
     cfg = _resolve(None, base, set_)
     labels = run_labeling(cfg, n=n, labeler=labeler)
     console.print(f"wrote {write_results(labels, tol=tolerance)}")
+    left_out = sorted(k for k, lab in labels.items() if not hand_verified(lab))
+    if left_out:
+        console.print(
+            f"left out of every metric ({AXIS_READ}): {len(left_out)} entries: "
+            + ", ".join(left_out),
+            markup=False,
+        )
+
+
+@app.command("chart-axis-score")
+def chart_axis_score(
+    tolerance: Annotated[float, typer.Option(help="Relative tolerance for 'within_tol'")] = 0.02,
+    window: Annotated[int, typer.Option(help="Pages either side to look for the table")] = 2,
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    set_: SetOpt = None,
+) -> None:
+    """Score the VLM's axis-read chart values against the filing's own table ($0, no API calls)."""
+    from docrag.eval.axis_read import is_axis_read, score_axis_read, summarise, write_axis_tables
+    from docrag.ingest.pipeline import load_parsed_corpus
+
+    cfg = _resolve(None, base, set_)
+    docs = load_parsed_corpus(cfg)
+    ids = sorted(e.element_id for d in docs for e in d.elements if is_axis_read(e))
+    results = score_axis_read(docs, ids, window)
+    s = summarise(results, tolerance)
+    paths = write_axis_tables(results, tolerance, get_settings().results_dir / "tables")
+    console.print(
+        f"{s['charts_axis_read']} axis-read charts: {s['charts_scored']} scored, "
+        f"{s['values_scored']} values, {s['pct_within_tol']}% within {tolerance:.0%}, "
+        f"mean {s['mean_abs_rel_err']}, max {s['max_abs_rel_err']}; "
+        f"{s['charts_unmeasured']} unmeasured",
+        markup=False,
+    )
+    for p in paths:
+        console.print(f"wrote {p}", markup=False)
 
 
 @app.command("check-models")

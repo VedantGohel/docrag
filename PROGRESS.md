@@ -514,6 +514,19 @@ Profile name: `cpu_api` (see `results/env.json`).
   below its quota keeps what it has verified, and its unfilled slots go to the categories that still
   have candidates, in proportion to their targets (largest remainder, ties in the planned order),
   announced in the review.
+- **D49 (axis-read charts scored against the filing's table; 2026-12-11)** Of the 123 charts the VLM
+  read, 70 print their values and 53 do not (the VLM marks values it read off the axis with `~`; 50 are
+  cumulative-return graphs). The 40-chart hand check had 6 such line charts, whose "truth" holds the
+  VLM's own estimates: they are marked `"verification": "not hand-verified (axis-read)"` in
+  `data/eval/chart_labels.json` (backup `chart_labels.backup-2026-12-11.json`) and every chart-label
+  metric leaves them out; the gate still counts 40 labeled entries. `docrag chart-axis-score` ($0, no
+  API calls) scores the `~` values against the return table the filing prints beside the graph: a
+  table within 2 pages that starts at the chart's base period (so a five-year graph never takes the
+  ten-year table), periods matched by year and month, series by name or, where the crop has no legend
+  and the VLM named lines by style, by the legend printed on the page (`LEGEND_MAPS`: J&J x6, Cisco
+  x2, UnitedHealth 2023); base points (100) left out. `compare_tables` keyed rows by label alone, so a
+  repeated label (one "2024" row per stacked bar) kept only its last row: 60 of the 372 hand-checked
+  values went uncounted (none wrong); rows are now keyed by label and occurrence.
 
 ## Phase log
 

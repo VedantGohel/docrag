@@ -74,7 +74,7 @@ sessions:
     required_secrets: [MISTRAL_API_KEY, GEMINI_API_KEY]
     steps:
       - [check-models]
-      - [ingest]
+      - [ingest, --workers, "8"]     # 8 tables/figures at once; calls bounded per provider (D45)
       - [ingest, --arm, naive_baseline]
       - [eval-candidates]
       - [review-pack]                # data/review_pack/: `docrag kaggle fetch E --review`

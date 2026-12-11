@@ -462,6 +462,18 @@ Profile name: `cpu_api` (see `results/env.json`).
   ceiling (before, the crossing call was made, cached and then the run stopped). Retries keep their one
   reservation and only a served reply is recorded, so nothing is charged twice. The time budget is now also
   checked before each question: a stop inside a run loses only local work, every paid call is cached.
+- **D45 (Session E rerun; 2026-12-11)** Session E's first run made its ~4,866 enrichment calls one at a time and
+  ran into Kaggle's 12-hour limit: its time budget was never enforced (only the index, sweep and embedding steps
+  checked it). Now (1) the runner stops a step still running at the deadline (interrupt, then terminate, then
+  kill) and skips the rest, so the summary and output are always written; (2) `ingest.workers` (or
+  `ingest --workers N`) enriches the tables and figures of a filing N calls at a time, within each provider's
+  `limits.max_concurrency`; results are assigned in element order, so the parsed filings, cache keys and
+  requests are the same for any N, which is in no signature; each call checks the time budget; (3) a stopped
+  or cancelled E can be rerun from what it left: `docrag kaggle fetch E --partial` downloads its content cache,
+  parsed filings and logs and merges its spend into the laptop's ledger even without a `ledgers.json`;
+  `docrag kaggle upload e_resume` stages the cache and the complete filings (dataset docrag-e-resume);
+  `docrag kaggle push E --resume` attaches it, and the runner puts them back before the steps, so every paid
+  reply is replayed, not bought again.
 
 ## Phase log
 

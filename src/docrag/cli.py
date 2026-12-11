@@ -886,12 +886,12 @@ def spend_estimate(
     tr = get_tracker()
     try:
         changed = tr.record_estimate(family, usd, label)
-    except ValueError as e:
-        raise typer.BadParameter(str(e)) from e
-    for e in estimate_entries(tr.counters()):
-        if e["label"] == label.strip() and e["family"] == family.strip():
+    except ValueError as err:
+        raise typer.BadParameter(str(err)) from err
+    for entry in estimate_entries(tr.counters()):
+        if entry["label"] == label.strip() and entry["family"] == family.strip():
             what = "recorded" if changed else "unchanged (already recorded at this amount or more)"
-            console.print(f"{family}: {estimate_text(e)} - {what}", markup=False)
+            console.print(f"{family}: {estimate_text(entry)} - {what}", markup=False)
     console.print(f"spend now ${tr.total_usd:.4f}; {family} ${tr.family_usd(family):.4f}")
 
 

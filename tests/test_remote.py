@@ -219,10 +219,16 @@ class FakeCLI:
         if args[:2] == ["datasets", "status"]:
             code = 0 if args[2] in self.existing else 1
             out = "ready" if code == 0 else "404"
-        elif args[:2] == ["datasets", "create"]:
-            self.existing.add(
-                json.loads((Path(args[3]) / "dataset-metadata.json").read_text())["id"]
-            )
+        elif args[:2] in (["datasets", "create"], ["datasets", "version"]):
+            folder = Path(args[args.index("-p") + 1])
+            # the real CLI skips sub-folders unless told otherwise ("--dir-mode skip"): a dataset
+            # of folders only is then never created, and nothing says so (docrag-e-resume,
+            # 2026-12-11)
+            if any(d.is_dir() for d in folder.iterdir()):
+                mode = args[args.index("-r") + 1] if "-r" in args else "skip"
+                assert mode in ("zip", "tar"), f"the CLI would skip the folders of {folder}"
+            if args[1] == "create":
+                self.existing.add(json.loads((folder / "dataset-metadata.json").read_text())["id"])
         elif args[:2] == ["kernels", "files"]:  # two pages, as CLI 2.2.x prints them
             if "--page-token" not in args:
                 out = "Next Page Token = abc\n" + json.dumps(

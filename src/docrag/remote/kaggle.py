@@ -245,13 +245,19 @@ def dataset_exists(ref: str) -> bool:
     return run(["datasets", "status", ref], timeout=300).returncode == 0
 
 
+# Sub-folders go up as zip archives, which Kaggle unpacks into the same paths (the CLI's
+# default, "skip", leaves them out without a word: docrag-e-resume, all folders, was never
+# created on 2026-12-11); files are kept as they are, never converted to CSV.
+UPLOAD_MODE = ["-r", "zip", "-t"]
+
+
 def upload_dataset(folder: Path, ref: str, message: str) -> str:
     """Create the private dataset, or add a version if it exists. Returns what was done."""
     if dataset_exists(ref):
-        res = run(["datasets", "version", "-p", str(folder), "-m", message, "-q"])
+        res = run(["datasets", "version", "-p", str(folder), "-m", message, "-q", *UPLOAD_MODE])
         action = "new version"
     else:
-        res = run(["datasets", "create", "-p", str(folder), "-q"])
+        res = run(["datasets", "create", "-p", str(folder), "-q", *UPLOAD_MODE])
         action = "created (private)"
     if res.returncode != 0:
         raise KaggleError(f"dataset {ref}: {res.stdout.strip()} {res.stderr.strip()}".strip())

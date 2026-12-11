@@ -202,8 +202,10 @@ def enrich(
         assert tables is not None
         return tables.summarize(el)
 
-    for (el, png), (out, cost, cached) in zip(jobs, parallel_map(one, jobs, workers), strict=True):
-        if png is not None:
+    for (el, crop_png), (out, cost, cached) in zip(
+        jobs, parallel_map(one, jobs, workers), strict=True
+    ):
+        if crop_png is not None:
             assert isinstance(out, FigureData)
             el.figure = out
             stats["figures"] += 1

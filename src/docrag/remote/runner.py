@@ -24,8 +24,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -206,18 +208,80 @@ def step_status(code: int, ceiling_line: bool) -> str:
     return "failed"
 
 
+STOP_GRACE_S = 120.0  # after the interrupt, before the step is terminated (then killed)
+
+
+def step_command(args: list[str]) -> list[str]:
+    """The command of one step (a seam for tests)."""
+    return [sys.executable, "-m", "docrag", *args]
+
+
+def _stop_at_deadline(proc: subprocess.Popen[str], stopped: threading.Event) -> None:
+    """The time budget is used up: interrupt the step (KeyboardInterrupt in the child, so
+    files being written are closed), then terminate and kill it if it does not exit. Paid
+    API replies are cached as they arrive, so stopping a step mid-way loses no money."""
+    if proc.poll() is not None:
+        return
+    stopped.set()
+    print("=== time budget used up: stopping the step", flush=True)
+    try:
+        if os.name == "posix":
+            proc.send_signal(signal.SIGINT)
+        else:
+            proc.terminate()
+        proc.wait(timeout=STOP_GRACE_S)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    except OSError:
+        pass  # it exited in the meantime
+
+
 def run_steps(s: SessionConfig, env: dict[str, str], logs: Path) -> list[dict[str, Any]]:
+    """Run the session's steps in order; the first that does not succeed stops the session.
+
+    With a time budget (``DOCRAG_DEADLINE_TS``) a step still running at the deadline is
+    stopped and later steps are skipped, whether or not the step checks the budget itself,
+    so the session always ends in time to save its output (Kaggle's hard limit would lose it).
+    """
     logs.mkdir(parents=True, exist_ok=True)
+    raw_deadline = env.get("DOCRAG_DEADLINE_TS")
+    deadline = float(raw_deadline) if raw_deadline else None
     results: list[dict[str, Any]] = []
     for i, args in enumerate(s.steps, start=1):
-        cmd = [sys.executable, "-m", "docrag", *args]
         label = "docrag " + " ".join(args)
+        if deadline is not None and time.time() >= deadline:
+            results.append(
+                {
+                    "step": label,
+                    "exit_code": TIME_STOP_CODE,
+                    "status": "skipped: time budget",
+                    "seconds": 0,
+                }
+            )
+            print(f"\n=== step {i}/{len(s.steps)}: {label}: skipped (time budget)", flush=True)
+            break
         print(f"\n=== step {i}/{len(s.steps)}: {label}", flush=True)
         t0 = time.time()
+        stopped = threading.Event()
         with open(logs / f"step{i:02d}.log", "w", encoding="utf-8") as log:
             proc = subprocess.Popen(
-                cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+                step_command(list(args)),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
             )
+            timer = None
+            if deadline is not None:
+                timer = threading.Timer(
+                    max(0.0, deadline - time.time()), _stop_at_deadline, (proc, stopped)
+                )
+                timer.daemon = True
+                timer.start()
             assert proc.stdout is not None
             ceiling = False
             for line in proc.stdout:
@@ -225,6 +289,10 @@ def run_steps(s: SessionConfig, env: dict[str, str], logs: Path) -> list[dict[st
                 log.write(line)
                 ceiling = ceiling or line.startswith("STOPPED:")
             code = proc.wait()
+            if timer is not None:
+                timer.cancel()
+        if stopped.is_set():
+            code = TIME_STOP_CODE
         status = step_status(code, ceiling)
         results.append(
             {"step": label, "exit_code": code, "status": status, "seconds": round(time.time() - t0)}

@@ -296,6 +296,66 @@ def test_output_listing_and_summary_only_fetch(monkeypatch: pytest.MonkeyPatch) 
     assert "--file-pattern" not in [c for c in fake.calls if c[:2] == ["kernels", "output"]][-1]
 
 
+def _two_step_session() -> Any:
+    return load_remote_config().session("E").model_copy(update={"steps": [["first"], ["second"]]})
+
+
+def test_a_step_still_running_at_the_deadline_is_stopped_and_the_rest_skipped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """E's steps never check the time budget themselves: the runner stops them, so the session
+    ends before Kaggle's hard limit (which would lose the output)."""
+    import os
+    import sys
+    import time
+
+    script = "import time\nprint('working', flush=True)\ntime.sleep(60)\n"
+    started: list[list[str]] = []
+
+    def command(args: list[str]) -> list[str]:
+        started.append(args)
+        return [sys.executable, "-c", script]
+
+    monkeypatch.setattr(runner, "step_command", command)
+    monkeypatch.setattr(runner, "STOP_GRACE_S", 10.0)
+    env = {**os.environ, "DOCRAG_DEADLINE_TS": str(time.time() + 2.0)}
+    t0 = time.time()
+    res = runner.run_steps(_two_step_session(), env, tmp_path / "logs")
+    assert time.time() - t0 < 30
+    assert [(r["step"], r["status"], r["exit_code"]) for r in res] == [
+        ("docrag first", "stopped: time budget", 4)
+    ]
+    assert started == [["first"]]  # the second step never started
+    assert "working" in (tmp_path / "logs" / "step01.log").read_text(encoding="utf-8")
+
+
+def test_steps_are_skipped_once_the_deadline_has_passed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import os
+    import time
+
+    monkeypatch.setattr(runner, "step_command", lambda args: pytest.fail("must not start"))
+    env = {**os.environ, "DOCRAG_DEADLINE_TS": str(time.time() - 1)}
+    res = runner.run_steps(_two_step_session(), env, tmp_path / "logs")
+    assert [(r["status"], r["exit_code"]) for r in res] == [("skipped: time budget", 4)]
+
+
+def test_steps_that_finish_in_time_are_not_touched(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import os
+    import sys
+    import time
+
+    monkeypatch.setattr(
+        runner, "step_command", lambda args: [sys.executable, "-c", "print('done')"]
+    )
+    env = {**os.environ, "DOCRAG_DEADLINE_TS": str(time.time() + 120)}
+    res = runner.run_steps(_two_step_session(), env, tmp_path / "logs")
+    assert [(r["status"], r["exit_code"]) for r in res] == [("ok", 0), ("ok", 0)]
+
+
 def test_exit_codes_are_reported_honestly() -> None:
     assert runner.step_status(0, False) == "ok"
     assert runner.step_status(3, False) == "stopped: quota or billing"

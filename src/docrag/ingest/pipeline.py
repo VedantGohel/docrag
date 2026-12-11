@@ -15,6 +15,7 @@ the enrichment is *used* at chunking time.
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -63,8 +64,12 @@ def parsed_path(cfg: PipelineConfig, doc_id: str, stub: bool = False) -> Path:
 
 
 def _save(path: Path, parsed: ParsedDocument) -> Path:
+    """Written to a temporary file and moved into place: a step stopped mid-write (time
+    budget) never leaves a truncated file that would count as parsed."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(parsed.model_dump(mode="json")), encoding="utf-8")
+    tmp = path.with_name(f"{path.name}.partial")
+    tmp.write_text(json.dumps(parsed.model_dump(mode="json")), encoding="utf-8")
+    os.replace(tmp, path)
     return path
 
 

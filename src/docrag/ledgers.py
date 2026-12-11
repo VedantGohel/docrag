@@ -52,6 +52,48 @@ def export_ledgers(path: Path | None = None) -> dict[str, Any]:
     return state
 
 
+def export_ledgers_from(
+    cache_dir: Path, origin_prefix: str, path: Path | None = None
+) -> dict[str, Any]:
+    """The ledgers a run left in its cache directory, as :func:`export_ledgers` would have
+    written them (a cancelled session writes no ``ledgers.json``): its spend counters (every
+    origin it knew) and its usage under its own origin, the latest ``origin_prefix*`` origin
+    in its counters."""
+    tracker = SpendTracker(
+        ledger_dir=cache_dir / "spend", ceiling_usd=float("inf"), family_ceilings_usd={}
+    )
+    try:
+        counters = tracker.counters()
+        origins = sorted(
+            {k.split("|")[1] for k in counters if k.split("|")[1].startswith(origin_prefix)}
+        )
+        origin = origins[-1] if origins else f"{origin_prefix}unknown"
+        state: dict[str, Any] = {
+            "format": FORMAT,
+            "origin": origin,
+            "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "spend": counters,
+            "spend_usd": round(tracker.total_usd, 6),
+            "spend_by_family_usd": {k: round(v, 6) for k, v in tracker.by_family().items()},
+            "usage": [],
+            "stops": [],
+        }
+    finally:
+        tracker._cache.close()
+    store_path = cache_dir / "usage" / "usage.sqlite3"
+    if store_path.exists():
+        store = UsageStore(store_path)
+        try:
+            state["usage"] = store.export_rows(origin)
+            state["stops"] = [list(s) for s in store.stops()]
+        finally:
+            store.close()
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    return state
+
+
 def import_ledgers(source: Path | dict[str, Any]) -> dict[str, Any]:
     """Merge an exported state into this machine's ledgers. Returns what changed."""
     state = (

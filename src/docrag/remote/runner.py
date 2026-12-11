@@ -196,6 +196,33 @@ def restore_results(src: Path, work: Path) -> list[str]:
     return restored
 
 
+def _writable(root: Path) -> None:
+    """Copies from /kaggle/input keep its file modes; the cache must be writable."""
+    for p in [root, *root.rglob("*")]:
+        p.chmod(p.stat().st_mode | 0o200)
+
+
+def restore_cache(src: Path, data_dir: Path) -> dict[str, int]:
+    """What a stopped Session E left (the e_resume dataset): its content cache replaces the
+    copy from the sources (it started from that copy, so it holds all of it) and the filings
+    it finished parsing are put back, so the rerun replays instead of paying again."""
+    restored: dict[str, int] = {}
+    content = src / "cache" / "content"
+    if content.is_dir():
+        dest = data_dir / "cache" / "content"
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(content, dest)
+        _writable(dest)
+        restored["cache_files"] = sum(1 for p in dest.rglob("*") if p.is_file())
+    parsed = src / "processed" / "parsed"
+    if parsed.is_dir():
+        shutil.copytree(parsed, data_dir / "processed" / "parsed", dirs_exist_ok=True)
+        _writable(data_dir / "processed" / "parsed")
+        restored["parsed_files"] = sum(1 for _ in parsed.glob("*/*.json"))
+    return restored
+
+
 def step_status(code: int, ceiling_line: bool) -> str:
     if code == 0:
         return "ok"
@@ -491,11 +518,14 @@ def main(
         goldset = load_config().eval.goldset
         extra["eval"] = place_eval(ev, repo, Path(env["DOCRAG_DATA_DIR"]), goldset)
         print(f"eval set placed: {extra['eval']}", flush=True)
-    if "resume" in cfg.datasets:
-        res = find_dir(input_root, cfg.datasets["resume"].slug, "results")
-        if res is not None:
+    if s.resume_dataset is not None:
+        res = find_dir(input_root, cfg.datasets[s.resume_dataset].slug)
+        if res is not None and (res / "results").is_dir():
             extra["resumed"] = restore_results(res, work)
             print(f"earlier results restored: {extra['resumed']}", flush=True)
+        if res is not None and ((res / "cache").is_dir() or (res / "processed").is_dir()):
+            extra["resumed_cache"] = restore_cache(res, Path(env["DOCRAG_DATA_DIR"]))
+            print(f"earlier cache restored: {extra['resumed_cache']}", flush=True)
     print(f"disk: {disk_use({'output': work, 'scratch': data_root or work})}", flush=True)
     from docrag.ledgers import import_ledgers
 

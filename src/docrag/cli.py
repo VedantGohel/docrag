@@ -912,15 +912,17 @@ def kaggle_upload(
         str,
         typer.Argument(
             help="eval: the verified goldset and chart labels (dataset docrag-eval, before "
-            "Session B); resume: Session B's fetched results (docrag-b-resume, for a rerun)"
+            "Session B); resume: Session B's fetched results (docrag-b-resume, for a rerun); "
+            "e_resume: what a stopped Session E left (docrag-e-resume, after `docrag kaggle "
+            "fetch E --partial`)"
         ),
     ],
 ) -> None:
     """Create or update a private dataset for Session B (reads local files, never changes them)."""
     from docrag.remote.kaggle import upload
 
-    if kind not in ("eval", "resume"):
-        raise typer.BadParameter("eval or resume")
+    if kind not in ("eval", "resume", "e_resume"):
+        raise typer.BadParameter("eval, resume or e_resume")
     rec = upload(kind)
     console.print(
         f"{rec['dataset']}: {rec['action']}, {rec['files']} files, {_mb(rec['bytes'])}; ready",
@@ -949,8 +951,8 @@ def kaggle_push(
     resume: Annotated[
         bool,
         typer.Option(
-            help="Also attach the resume dataset (`docrag kaggle upload resume`): a rerun of "
-            "Session B then skips the runs it finished before"
+            help="Also attach the session's resume dataset (`docrag kaggle upload resume` for "
+            "B, `upload e_resume` for E): the rerun skips what the earlier run finished"
         ),
     ] = False,
     prepare: Annotated[
@@ -1028,13 +1030,21 @@ def kaggle_fetch(
     overwrite: Annotated[
         bool, typer.Option(help="With --review: replace different local files (kept as .bak)")
     ] = False,
+    partial: Annotated[
+        bool,
+        typer.Option(
+            "--partial",
+            help="Download what a stopped or cancelled run left for a rerun: content cache, "
+            "parsed filings, ledgers (merged here), logs",
+        ),
+    ] = False,
 ) -> None:
     """Download the session's summaries (sizes shown first) and merge its ledgers into this
     laptop's, so the spend ceilings stay global. ``--review`` fetches the review pack instead."""
     from docrag.offload.common import read_json
     from docrag.remote.kaggle import REVIEW_PREFIX, KaggleError, fetch, list_outputs, staging_root
 
-    if large or review:  # the summaries alone are small; list before a big download
+    if large or review or partial:  # the summaries alone are small; list before a big one
         try:
             files = list_outputs(session)
             console.print(
@@ -1052,9 +1062,11 @@ def kaggle_fetch(
                 f"{_mb(manifest.get('bytes', 0))}",
                 markup=False,
             )
-    res = fetch(session, large=large, review=review, overwrite=overwrite)
+    res = fetch(session, large=large, review=review, overwrite=overwrite, partial=partial)
     n, size = res["files"]
     console.print(f"downloaded {n} files ({_mb(size)}) to {res['dest']}", markup=False)
+    if res.get("partial"):
+        console.print_json(json.dumps(res["partial"]))
     if res.get("review_pack"):
         rp = res["review_pack"]
         console.print(

@@ -41,6 +41,13 @@ datasets:
     title: DocRAG B resume
     # Session B's fetched runs.duckdb and per-run files (`docrag kaggle upload resume`); attached
     # only with `docrag kaggle push B --resume` (then started from the editor), so a rerun skips the finished runs
+  e_resume:
+    slug: docrag-e-resume
+    title: DocRAG E resume
+    # what a stopped or cancelled Session E left (`docrag kaggle fetch E --partial`, then
+    # `docrag kaggle upload e_resume`): its content cache (every paid reply) and the filings it
+    # finished enriching; attached only with `docrag kaggle push E --resume`, so the rerun
+    # replays those calls instead of paying for them again. Never its ledgers (merged on fetch).
 
 sessions:
   "0":
@@ -75,6 +82,7 @@ sessions:
     summary_files: [summary.json, summary.md, ledgers.json, data/cache/check_models.json, results/tables/quota_plan.md, data/review_pack/review_pack.json]
     expected_hours: 4.0
     time_budget_hours: 11.0
+    resume_dataset: e_resume
 
   A:
     slug: docrag-sa-embed
@@ -111,4 +119,5 @@ sessions:
       - [demo-screenshot, --install]
     summary_files: [summary.json, summary.md, ledgers.json, results/runs.duckdb, results/tables/runs_overview.md, results/tables/runs_overview.csv, results/tables/ablations_by_factor.md, results/tables/systems.md, results/tables/chart_hallucination.md, results/demo/demo.png, results/demo/demo.json]
     expected_hours: 6.0
+    resume_dataset: resume
     time_budget_hours: 10.5       # checked between index builds and before every question (D44)

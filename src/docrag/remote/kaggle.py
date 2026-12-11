@@ -24,6 +24,12 @@ from docrag.remote.notebook import kernel_metadata, render_session_notebook
 from docrag.remote.sessions import RemoteConfig, load_remote_config
 
 LICENSE = [{"name": "CC0-1.0"}]  # SEC filings are public; the datasets stay private anyway
+# What a stopped or cancelled session left that a rerun can build on (`fetch --partial`): the
+# summary and logs if any, the ledgers, the content cache and the parsed filings
+PARTIAL_PATTERN = (
+    r"^(summary\.json|summary\.md|ledgers\.json|results/logs/"
+    r"|data/cache/(content|spend|usage)/|data/processed/parsed/)"
+)
 REVIEW_PREFIX = "data/review_pack/"  # `docrag review-pack` output inside a session's output
 
 
@@ -156,11 +162,75 @@ def stage_resume(cfg: RemoteConfig, user: str, session: str = "B") -> Path:
     return out
 
 
+def stage_e_resume(cfg: RemoteConfig, user: str, session: str = "E") -> Path:
+    """What a stopped or cancelled Session E left (``docrag kaggle fetch E --partial``): its
+    content cache, which holds every paid reply, and the filings it finished parsing. A filing
+    cut off mid-write is left out (the rerun parses it again, replaying its calls). Never the
+    ledgers: those were merged into the laptop's on fetch and travel in the state dataset."""
+    from docrag.schemas import ParsedDocument
+
+    d = cfg.datasets["e_resume"]
+    src = staging_root() / "outputs" / session / "data"
+    content = src / "cache" / "content"
+    if not (content / "cache.db").exists():
+        raise FileNotFoundError(
+            f"{content / 'cache.db'} is missing: run `docrag kaggle fetch {session} --partial` "
+            "first"
+        )
+    out = staging_root() / "datasets" / d.slug
+    if out.exists():
+        shutil.rmtree(out)
+    shutil.copytree(content, out / "cache" / "content")
+    for f in sorted((src / "processed" / "parsed").glob("*/*.json")):
+        if f.parent.name.endswith("-stub") or f.name == "ingest_report.json":
+            continue  # stub parses come from Session 0; the report is rewritten by the rerun
+        try:
+            ParsedDocument.model_validate_json(f.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        dest = out / "processed" / "parsed" / f.parent.name / f.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, dest)
+    write_json(out / "dataset-metadata.json", _dataset_metadata(d.title, f"{user}/{d.slug}"))
+    return out
+
+
+def partial_contents(dest: Path) -> dict[str, Any]:
+    """What a fetched partial output holds: cached replies by namespace, parsed filings by
+    parse directory, and whether the summary and ledgers were written."""
+    import diskcache
+
+    out: dict[str, Any] = {
+        "summary": (dest / "summary.json").exists(),
+        "ledgers_json": (dest / "ledgers.json").exists(),
+        "cache_entries": {},
+        "parsed": {},
+    }
+    content = dest / "data" / "cache" / "content"
+    if (content / "cache.db").exists():
+        cache = diskcache.Cache(str(content))
+        try:
+            counts: dict[str, int] = {}
+            for k in cache.iterkeys():
+                ns = str(k).split(":", 1)[0]
+                counts[ns] = counts.get(ns, 0) + 1
+            out["cache_entries"] = dict(sorted(counts.items()))
+        finally:
+            cache.close()
+    for d in sorted((dest / "data" / "processed" / "parsed").glob("*")):
+        if d.is_dir():
+            out["parsed"][d.name] = sum(
+                1 for f in d.glob("*.json") if f.name != "ingest_report.json"
+            )
+    return out
+
+
 def upload(kind: str, cfg: RemoteConfig | None = None) -> dict[str, Any]:
-    """Stage and upload the eval set (``eval``) or Session B's resume results (``resume``)."""
+    """Stage and upload the eval set (``eval``), Session B's resume results (``resume``) or
+    what a stopped Session E left (``e_resume``)."""
     cfg = cfg or load_remote_config()
     user = username()
-    stage = {"eval": stage_eval, "resume": stage_resume}[kind]
+    stage = {"eval": stage_eval, "resume": stage_resume, "e_resume": stage_e_resume}[kind]
     folder = stage(cfg, user)
     ref = f"{user}/{cfg.datasets[kind].slug}"
     action = upload_dataset(folder, ref, f"{kind} {time.strftime('%Y-%m-%d %H:%M')}")
@@ -271,7 +341,8 @@ def push(
     """Re-version the state dataset (laptop ledgers), then push the session notebook.
     ``start=False`` saves it without running (to attach the Kaggle Secrets first);
     ``accelerator`` replaces the configured GPU (e.g. a fallback when the T4 queue is long);
-    ``resume`` also attaches the resume dataset (``docrag kaggle upload resume``);
+    ``resume`` also attaches the session's resume dataset (B: ``docrag kaggle upload resume``,
+    E: ``docrag kaggle upload e_resume``);
     ``prepare`` creates the notebook early (never run) so its secrets and settings can be set
     in the editor ahead of time: datasets that do not exist yet (the eval set) are left out,
     and ``docrag next`` does not count it as the session's push."""
@@ -288,7 +359,9 @@ def push(
         )
     user = username()
     commit = pushed_commit()
-    extra = ("resume",) if resume else ()
+    if resume and s.resume_dataset is None:
+        raise KaggleError(f"session {session} has no resume dataset (configs/kaggle.yaml)")
+    extra = (s.resume_dataset,) if resume and s.resume_dataset else ()
     skipped: list[str] = []
     for d in [*s.datasets, *extra]:
         if d == "state":
@@ -395,11 +468,15 @@ def fetch(
     cfg: RemoteConfig | None = None,
     review: bool = False,
     overwrite: bool = False,
+    partial: bool = False,
 ) -> dict[str, Any]:
     """Download the session's summary files (all outputs with ``large``) and merge its
     ledgers into the laptop's, so the spend ceilings stay global. ``review`` downloads only
-    the review pack and installs it into the data directory (``install_review_pack``)."""
-    from docrag.ledgers import import_ledgers
+    the review pack and installs it into the data directory (``install_review_pack``).
+    ``partial`` downloads what a stopped or cancelled run left that a rerun can build on
+    (``PARTIAL_PATTERN``); with no ``ledgers.json`` its ledgers are read from its cache
+    directory and merged all the same."""
+    from docrag.ledgers import export_ledgers_from, import_ledgers
 
     cfg = cfg or load_remote_config()
     s = cfg.session(session)
@@ -411,6 +488,8 @@ def fetch(
     args = ["kernels", "output", ref, "-p", str(dest), "-o", "-q", "--page-size", "200"]
     if review:
         args += ["--file-pattern", "^" + re.escape(REVIEW_PREFIX)]
+    elif partial:
+        args += ["--file-pattern", PARTIAL_PATTERN]
     elif not large:
         args += ["--file-pattern", "^(" + "|".join(re.escape(f) for f in s.summary_files) + ")$"]
     res = run(args, timeout=7200)
@@ -426,5 +505,12 @@ def fetch(
         result["review_pack"] = install_review_pack(pack, overwrite=overwrite)
     if (dest / "ledgers.json").exists():
         result["ledgers"] = import_ledgers(dest / "ledgers.json")
+    elif partial and (dest / "data" / "cache" / "spend").is_dir():
+        state = export_ledgers_from(
+            dest / "data" / "cache", f"kaggle-{session}-", dest / "ledgers.from-cache.json"
+        )
+        result["ledgers"] = import_ledgers(state)
+    if partial:
+        result["partial"] = partial_contents(dest)
     result["summary"] = read_json(dest / "summary.json")
     return result

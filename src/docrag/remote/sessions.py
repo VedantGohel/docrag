@@ -42,6 +42,10 @@ class SessionConfig(StrictModel):
     # only results/, the summary and the ledgers are kept (Session B's indexes would not fit
     # in Kaggle's 20 GB output)
     scratch: bool = False
+    # The dataset `docrag kaggle push <session> --resume` attaches, so a rerun continues where
+    # an earlier run stopped: B's finished runs (resume), E's content cache and enriched
+    # filings (e_resume)
+    resume_dataset: str | None = None
 
 
 class RemoteConfig(StrictModel):
@@ -72,6 +76,8 @@ def load_remote_config(path: Path = REMOTE_CONFIG) -> RemoteConfig:
         for src in s.sources:
             if src not in cfg.sessions or src == name:
                 raise ValueError(f"session {name}: unknown source session {src!r}")
+        if s.resume_dataset is not None and s.resume_dataset not in cfg.datasets:
+            raise ValueError(f"session {name}: unknown resume dataset {s.resume_dataset!r}")
         for sec in s.required_secrets:
             if sec not in cfg.secrets:
                 raise ValueError(f"session {name}: secret {sec!r} is not in `secrets`")

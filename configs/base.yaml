@@ -163,21 +163,22 @@ models:
     image_max_side: null               # callers already cap images at vision.image_max_side
     max_images: 8                      # CONFIRM in Mistral docs/console (per-request image cap)
     max_image_bytes: 10000000          # CONFIRM (10 MB per image)
-    # Limits, PER MODEL. Mistral documents only requests per second and tokens per minute and does
-    # not publish the numbers: these are the commonly reported lowest-tier values. CONFIRM ALL of
-    # them at https://admin.mistral.ai/plateforme/limits
+    # Limits, PER MODEL, from the rate-limit headers of Mistral's own replies (check-models,
+    # 2026-12-11): mistral-small-2603 sent x-ratelimit-limit-req-minute: 100 and
+    # x-ratelimit-limit-tokens-minute: 100000 (it counts input + output tokens: query cost 441 =
+    # 363 in + 78 out). Mistral Large has its own (see generator_alt).
     limits: &mistral_paid_limits
-      rps: 1                           # CONFIRM  requests per second
-      rpm: null
+      rps: null                        # no per-second header; the per-minute limits below apply
+      rpm: 100                         # x-ratelimit-limit-req-minute
       rpd: null                        # no daily request limit
-      tpm: 500000                      # CONFIRM  tokens per minute
+      tpm: 100000                      # x-ratelimit-limit-tokens-minute
       tpd: null
       tpmo: null                       # no monthly token limit; budgets and credits answer HTTP 402
       # HTTP 402 Payment Required (docs.mistral.ai/resources/error-glossary): out of credits (code
       # 2308), API budget exhausted (2303), a monthly or per-key spending limit (2300, 2309-2313).
       # A clean stop, never retried.
       billing_stop_status_codes: [402]
-      confirmed: false                 # set to true after checking the numbers in the console
+      confirmed: true                  # from Mistral's rate-limit headers, 2026-12-11
       paid: true                       # pay-as-you-go: served calls are billed at the prices above
       daily_reset_time: "00:00"
       daily_reset_tz: UTC              # CONFIRM  the monthly quota is assumed to reset on the 1st, UTC
@@ -186,8 +187,7 @@ models:
       backoff_max_s: 60.0
       max_wait_s: 120.0
       # Parallel calls (eval.workers > 1, D44): at most this many Mistral requests in flight for the
-      # whole account (every Mistral model agrees on it). At ~5.5 s per call (Session E) and 1
-      # request/s, about 6 in flight keep the rate limit busy.
+      # whole account (every Mistral model agrees on it); rpm / tpm above do the pacing.
       max_concurrency: 6
       daily_quota_patterns: []
       # 429s that do not clear by retrying ("a monthly limit or a limit of 0", e.g. Free mode)
@@ -215,6 +215,12 @@ models:
     # answer budget that every answerer shares (generation.max_output_tokens).
     reasoning_effort: low
     reasoning_reserve_tokens: 2048
+    # Its own limits, from the rate-limit headers of its reply (check-models, 2026-12-11):
+    # x-ratelimit-limit-req-minute: 1000, x-ratelimit-limit-tokens-minute: 15000000
+    limits:
+      <<: *mistral_paid_limits
+      rpm: 1000
+      tpm: 15000000
 
   # ---- Gemini Flash-Lite: chart VLM, question generator, judge ----
   # Gemini, PAID tier (prepaid credit; PROGRESS.md D38). Prices from the official pricing page

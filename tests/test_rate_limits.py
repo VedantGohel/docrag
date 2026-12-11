@@ -63,7 +63,9 @@ def test_free_stack_has_limits_for_every_role_and_the_paid_stack_has_none() -> N
     assert g.rpm is not None and g.paid and g.billing_stop_status_codes == [402]
     assert g.rpd is not None and g.tpm is not None
     m = cfg.models.llm("answerer").limits
-    assert m.rps == 1 and m.rpd is None and m.tpm is not None
+    # from Mistral's rate-limit headers: per-minute requests and tokens, nothing per second
+    assert m.rps is None and m.rpm is not None and m.rpd is None and m.tpm is not None
+    assert m.confirmed and g.confirmed
     assert m.billing_stop_status_codes == [402]
     paid = load_config(PAID_BASE_CONFIG)
     assert not any(paid.models.llm(r).limits.has_limits for r in paid.models.llm_keys())

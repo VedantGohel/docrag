@@ -26,9 +26,9 @@ def _inline(confirmed: bool = False) -> dict[str, Any]:
         "corpus.manifest": (settings.raw_dir / "manifest.json").as_posix(),
         "eval.goldset": (settings.eval_dir / "goldset.jsonl").as_posix(),
     }
-    if confirmed:
-        for role in load_config(DEFAULT_BASE_CONFIG).models.llm_keys():
-            inline[f"models.{role}.limits.confirmed"] = True
+    # Explicit either way, so the "confirm the limits" step is tested whatever base.yaml says.
+    for role in load_config(DEFAULT_BASE_CONFIG).models.llm_keys():
+        inline[f"models.{role}.limits.confirmed"] = confirmed
     return inline
 
 

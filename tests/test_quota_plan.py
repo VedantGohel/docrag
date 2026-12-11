@@ -132,7 +132,13 @@ def test_rendered_plan(parsed_doc: ParsedDocument, tmp_path: Path) -> None:
         assert heading in md, heading
     days = phase_days(plan.loads, PHASE_ENRICH) + phase_days(plan.loads, PHASE_SWEEP)
     assert f"**Bottom line: {days} quota days**" in md
-    assert "Limits not confirmed" in md and "| **no** |" in md
+    # base.yaml's limits are all confirmed (AI Studio, Mistral's headers); an unconfirmed one
+    # is flagged
+    assert "Limits not confirmed" not in md
+    for role in ("answerer", "table_llm", "transform_llm"):
+        cfg.models.llm(role).limits.confirmed = False
+    flagged = render_plan(build_plan(cfg, collect_corpus_stats(cfg), DEFAULT_BASE_CONFIG))
+    assert "Limits not confirmed" in flagged and "| **no** |" in flagged
     for stage in (
         "enrichment: figure readings",
         "enrichment: table summaries",

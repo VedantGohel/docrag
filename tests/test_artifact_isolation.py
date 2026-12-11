@@ -31,8 +31,9 @@ def test_index_signature_follows_the_enrichment_models() -> None:
     base = load_config(DEFAULT_BASE_CONFIG)
     other_vlm = load_config(
         DEFAULT_BASE_CONFIG,
-        inline={
-            f"models.{r}.model": "another-vlm" for r in ("chart_vlm", "question_generator", "judge")
+        inline={  # Flash and Flash-Lite have their own limits: each gets its own new id
+            "models.chart_vlm.model": "another-vlm",
+            **{f"models.{r}.model": "another-lite" for r in ("question_generator", "judge")},
         },
     )
     assert other_vlm.parse_signature() != base.parse_signature()

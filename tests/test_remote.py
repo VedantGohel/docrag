@@ -541,7 +541,9 @@ def test_the_deadline_still_stops_a_step_when_the_console_is_not_read(
         res = runner.run_steps(_two_step_session(), env, tmp_path / "logs")
         assert time.time() - t0 < 30
         assert [(r["status"], r["exit_code"]) for r in res] == [("stopped: time budget", 4)]
-        assert len((tmp_path / "logs" / "step01.log").read_text().splitlines()) == 500
+        # every line the step printed is logged (then, on Linux, its KeyboardInterrupt traceback)
+        logged = (tmp_path / "logs" / "step01.log").read_text().splitlines()
+        assert logged[:500] == [f"line {i}" for i in range(500)]
         assert not (tmp_path / "logs" / "step02.log").exists()
     finally:
         console.release.set()

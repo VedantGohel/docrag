@@ -166,6 +166,9 @@ class LLMClient:
         self._lock = threading.Lock()
         self._flights: dict[tuple[str, str], threading.Event] = {}
         self._flights_lock = threading.Lock()
+        self.rate_limit_headers: dict[
+            str, str
+        ] = {}  # of the latest reply, if the provider sends any
 
     @property
     def gate(self) -> ProviderGate:
@@ -468,6 +471,23 @@ class LLMClient:
             output_tokens = max(output_tokens, self.cfg.thinking_budget + 512)
         return price(self.cfg, input_tokens, output_tokens)
 
+    def _note_rate_limit_headers(self, headers: Any) -> None:
+        """Keep the provider's rate-limit headers of the latest reply (``rate_limit_headers``)
+        and log them once per client: providers that do not publish their limits (Mistral)
+        report them here."""
+        try:
+            found = {
+                str(k).lower(): str(v) for k, v in headers.items() if "ratelimit" in str(k).lower()
+            }
+        except AttributeError:
+            return
+        if not found:
+            return
+        first = not self.rate_limit_headers
+        self.rate_limit_headers = found
+        if first:
+            log.info("%s rate-limit headers: %s", self.cfg.model, found)
+
     def _backoff(self, attempt: int) -> float:
         lim = self.cfg.limits
         return float(min(lim.backoff_max_s, lim.backoff_initial_s * 2 ** (attempt - 1)))
@@ -656,8 +676,14 @@ class LLMClient:
 
         client = self._get_openai_client()
         kwargs = self._openai_request(messages, system, json_schema, max_tokens, temperature)
+        raw_api = getattr(client.chat.completions, "with_raw_response", None)
         try:
-            resp = client.chat.completions.create(**kwargs)
+            if raw_api is None:  # test fakes
+                resp = client.chat.completions.create(**kwargs)
+            else:  # same request; the raw response also carries the provider's headers
+                raw = raw_api.create(**kwargs)
+                self._note_rate_limit_headers(raw.headers)
+                resp = raw.parse()
         except openai.RateLimitError as e:
             raise ProviderRateLimited(
                 f"{self.cfg.model} HTTP 429: {e.message}", _error_body(e), _retry_after(e)

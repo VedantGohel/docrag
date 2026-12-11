@@ -528,3 +528,65 @@ def test_throughput_gain_of_a_whole_run(
     seq, par = timings[1][0], timings[8][0]
     print(f"\nwhole run: sequential {seq:.2f} s, 8 workers {par:.2f} s: {seq / par:.1f}x")
     assert seq / par >= 3.0
+
+
+# ---------------------------------------------------------------------------------------
+# Rate-limit headers (the real openai SDK over a mock transport: no network)
+# ---------------------------------------------------------------------------------------
+
+
+def _sdk_client(monkeypatch: pytest.MonkeyPatch, handler: Callable[[Any], Any]) -> LLMClient:
+    import httpx
+    import openai
+
+    sdk = openai.OpenAI(
+        api_key="test",
+        base_url="https://provider.test/v1",
+        max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    client = LLMClient(_model("answerer", rps=None, tpm=None))
+    monkeypatch.setattr(client, "_get_openai_client", lambda: sdk)
+    return client
+
+
+def test_rate_limit_headers_are_kept_and_errors_still_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    body = {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "mistral-small-2603",
+        "choices": [
+            {"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}
+        ],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+    }
+    headers = {"x-ratelimit-limit-tokens-minute": "500000", "X-RateLimit-Remaining-Req": "5"}
+    status = {"code": 200}
+
+    def handler(request: Any) -> Any:
+        if status["code"] == 200:
+            return httpx.Response(200, json=body, headers=headers)
+        if status["code"] == 429:
+            return httpx.Response(429, json={"message": "slow down"}, headers={"retry-after": "3"})
+        return httpx.Response(402, json={"message": "Out of credits"})
+
+    client = _sdk_client(monkeypatch, handler)
+    r = client.complete([Message.user("hello")])
+    assert r.text == "hi" and (r.usage.input_tokens, r.usage.output_tokens) == (5, 2)
+    assert client.rate_limit_headers == {
+        "x-ratelimit-limit-tokens-minute": "500000",
+        "x-ratelimit-remaining-req": "5",
+    }
+
+    from docrag.generate.llm import ProviderRateLimited
+
+    status["code"] = 429
+    with pytest.raises(ProviderRateLimited) as rl:
+        client._openai([Message.user("again")], None, None, 16, None)
+    assert rl.value.retry_after == 3.0
+    status["code"] = 402
+    with pytest.raises(BillingStop):
+        client.complete([Message.user("and again")])

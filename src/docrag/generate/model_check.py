@@ -395,6 +395,12 @@ def check_models(
                         f"text ({what}): {r.usage.input_tokens} in / {r.usage.output_tokens} out "
                         f"tokens, stop {r.stop_reason}" + (" = CUT OFF" if cut_off else "")
                     )
+                    headers = getattr(client, "rate_limit_headers", None) or {}
+                    if headers:
+                        rep.notes.append(
+                            "rate-limit headers: "
+                            + ", ".join(f"{k}={v}" for k, v in headers.items())
+                        )
                 except Exception as e:
                     rep.text_ok = False
                     status = _status_of(e)

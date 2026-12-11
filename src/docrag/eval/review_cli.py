@@ -228,7 +228,7 @@ def effective_quotas(
     to their targets (largest remainder, ties in the planned order), repeated if a receiving
     category runs out too. The quotas never sum to more than the target."""
     verified = verified_by_category(candidates, progress)
-    undecided = Counter(c.category for c in candidates if _undecided(c, progress))
+    undecided = Counter(str(c.category) for c in candidates if _undecided(c, progress))
     q = dict(quotas)
     short: dict[str, int] = {}
     order = list(quotas)

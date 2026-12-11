@@ -60,6 +60,16 @@ WorkersOpt = Annotated[
         "any value; API calls stay within each provider's limits.max_concurrency.",
     ),
 ]
+IngestWorkersOpt = Annotated[
+    int | None,
+    typer.Option(
+        "--workers",
+        min=1,
+        help="Table summaries and figure readings made at once (default: ingest.workers). "
+        "Results are the same for any value; API calls stay within each provider's "
+        "limits.max_concurrency.",
+    ),
+]
 SetOpt = Annotated[
     list[str] | None,
     typer.Option("--set", "-s", help="Inline override key=value (dotted keys, YAML values)."),
@@ -231,12 +241,13 @@ def ingest(
     set_: SetOpt = None,
     stub: Annotated[bool, typer.Option(help="Use the stub LLM/VLM (no API calls)")] = False,
     force: Annotated[bool, typer.Option(help="Re-parse even if cached")] = False,
+    workers: IngestWorkersOpt = None,
 ) -> None:
     """Parse the corpus (render, layout, tables, figures) into typed elements."""
     from docrag.ingest.pipeline import ingest_corpus
 
     cfg = _resolve(arm, base, set_, limit)
-    ingest_corpus(cfg, stub=stub, force=force)
+    ingest_corpus(cfg, stub=stub, force=force, workers=workers)
 
 
 @app.command()

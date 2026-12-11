@@ -182,9 +182,17 @@ def parallel_map[T, R](fn: Callable[[T], R], items: Sequence[T], workers: int) -
                 errors.append((time.monotonic(), i, e))
             stop.set()
 
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="docrag-worker") as ex:
+    ex = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="docrag-worker")
+    try:
         for f in [ex.submit(run, i) for i in range(len(items))]:
             f.result()
+    except BaseException:
+        # Interrupted in the calling thread (the session runner's deadline stop sends SIGINT):
+        # items not yet started are dropped and only the running ones finish.
+        stop.set()
+        ex.shutdown(wait=True, cancel_futures=True)
+        raise
+    ex.shutdown(wait=True)
     if errors:
         errors.sort(key=lambda e: e[0])
         first = errors[0]

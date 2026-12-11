@@ -31,10 +31,12 @@ from docrag.ingest.layout import parse_layout
 from docrag.ingest.render import page_image_path, render_document
 from docrag.ingest.tables import TableSummarizer
 from docrag.ingest.textrepair import repair_parsed
-from docrag.schemas import Document, ElementType, ParsedDocument
+from docrag.schemas import Document, Element, ElementType, FigureData, ParsedDocument
+from docrag.utils.budget import TimeBudgetStop, check_deadline
 from docrag.utils.cache import get_cache
 from docrag.utils.cost import get_tracker
 from docrag.utils.logging import get_console, get_logger
+from docrag.utils.parallel import parallel_map
 from docrag.utils.usage import QuotaStop
 
 log = get_logger(__name__)
@@ -160,8 +162,15 @@ def enrich(
     cfg: PipelineConfig,
     figures: FigureExtractor | None,
     tables: TableSummarizer | None,
+    workers: int = 1,
 ) -> dict[str, Any]:
-    """Stage 2: VLM figure readings + table summaries, in place. Every call is cached."""
+    """Stage 2: VLM figure readings + table summaries, in place. Every call is cached.
+
+    The calls of one document run on up to ``workers`` threads (each provider's
+    ``limits.max_concurrency`` bounds what is in flight); results are assigned in element
+    order, so the parsed document is the same for any ``workers``. Each call checks the
+    session's time budget before it starts.
+    """
     stats: dict[str, Any] = {
         "figures": 0,
         "figures_skipped_small": 0,
@@ -170,6 +179,7 @@ def enrich(
         "tables_cached": 0,
         "cost_usd": 0.0,
     }
+    jobs: list[tuple[Element, bytes | None]] = []  # (element, figure crop or None for a table)
     for el in parsed.elements:
         if el.type == ElementType.FIGURE and figures is not None:
             crop = resolve_crop(el)
@@ -179,17 +189,31 @@ def enrich(
             if crop_area_px(crop) < cfg.ingest.min_figure_area_px:
                 stats["figures_skipped_small"] += 1
                 continue
-            fig, cost, cached = figures.extract(png, el.caption_text)
-            el.figure = fig
+            jobs.append((el, png))
+        elif el.type == ElementType.TABLE and tables is not None and tables.wants(el):
+            jobs.append((el, None))
+
+    def one(job: tuple[Element, bytes | None]) -> tuple[FigureData | str, float, bool]:
+        el, png = job
+        check_deadline("enrichment")
+        if png is not None:
+            assert figures is not None
+            return figures.extract(png, el.caption_text)
+        assert tables is not None
+        return tables.summarize(el)
+
+    for (el, png), (out, cost, cached) in zip(jobs, parallel_map(one, jobs, workers), strict=True):
+        if png is not None:
+            assert isinstance(out, FigureData)
+            el.figure = out
             stats["figures"] += 1
             stats["figures_cached"] += int(cached)
-            stats["cost_usd"] += cost
-        elif el.type == ElementType.TABLE and tables is not None and tables.wants(el):
-            summary, cost, cached = tables.summarize(el)
-            el.table_summary = summary
+        else:
+            assert isinstance(out, str)
+            el.table_summary = out
             stats["tables_summarized"] += 1
             stats["tables_cached"] += int(cached)
-            stats["cost_usd"] += cost
+        stats["cost_usd"] += cost
     return stats
 
 
@@ -200,6 +224,7 @@ def ingest_document(
     tables: TableSummarizer | None,
     stub: bool = False,
     force: bool = False,
+    workers: int = 1,
 ) -> tuple[ParsedDocument, dict[str, Any]]:
     path = parsed_path(cfg, doc.doc_id, stub)
     if path.exists() and not force:
@@ -212,14 +237,16 @@ def ingest_document(
         # On the in-memory copy only: the layout cache on disk is never rewritten.
         stats["elements_text_repaired"] = repair_parsed(parsed)
     if cfg.ingest.parser != "pymupdf_text":
-        stats.update(enrich(parsed, cfg, figures, tables))
+        stats.update(enrich(parsed, cfg, figures, tables, workers))
     parsed.parse_signature = cfg.parse_signature()
     _save(path, parsed)
     stats["total_s"] = round(time.time() - t0, 1)
     return parsed, stats
 
 
-def ingest_corpus(cfg: PipelineConfig, stub: bool = False, force: bool = False) -> dict[str, Any]:
+def ingest_corpus(
+    cfg: PipelineConfig, stub: bool = False, force: bool = False, workers: int | None = None
+) -> dict[str, Any]:
     docs = corpus_documents(cfg)
     pending = rerender_pending([d.doc_id for d in docs])
     if pending:
@@ -238,22 +265,26 @@ def ingest_corpus(cfg: PipelineConfig, stub: bool = False, force: bool = False) 
     enriching = cfg.ingest.parser == "docling"
     figures = FigureExtractor(cfg, stub=stub) if enriching else None
     tables = TableSummarizer(cfg, stub=stub) if enriching else None
+    n_workers = workers or cfg.ingest.workers
     counts: dict[str, int] = {}
     n_pages = 0
     n_cached_docs = 0
     per_doc: list[dict[str, Any]] = []
     log.info(
-        "ingest: %d docs, parser=%s, layout=%s, parse=%s%s",
+        "ingest: %d docs, parser=%s, layout=%s, parse=%s%s, workers=%d",
         len(docs),
         cfg.ingest.parser,
         cfg.layout_signature(),
         cfg.parse_signature(),
         "-stub" if stub else "",
+        n_workers,
     )
     for i, doc in enumerate(docs, start=1):
         try:
-            parsed, stats = ingest_document(doc, cfg, figures, tables, stub=stub, force=force)
-        except QuotaStop:
+            parsed, stats = ingest_document(
+                doc, cfg, figures, tables, stub=stub, force=force, workers=n_workers
+            )
+        except (QuotaStop, TimeBudgetStop):
             # Documents are saved one by one and every finished call is in the content cache:
             # the rerun skips complete documents and replays this one's finished calls.
             log.warning(
@@ -295,6 +326,7 @@ def ingest_corpus(cfg: PipelineConfig, stub: bool = False, force: bool = False) 
         "wall_seconds": round(wall, 1),
         "cost_usd": round(tracker.total_usd - spent_before, 4),
         "stub": stub,
+        "workers": n_workers,
         "per_doc": per_doc,
         "data_dir": str(settings.processed_dir),
     }

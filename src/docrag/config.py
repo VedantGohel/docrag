@@ -272,6 +272,10 @@ class IngestConfig(StrictModel):
     # Undo UTF-8-rendered-as-Windows-1252 damage when the cached layout parse is loaded
     # (see ingest/textrepair.py). Part of the parse signature, not of the layout signature.
     repair_mojibake: bool = True
+    # Tables and figures enriched at once (D45). Not part of any signature: the same calls are
+    # made and cached under the same keys for any value; each provider's
+    # limits.max_concurrency still bounds what is in flight.
+    workers: int = Field(1, ge=1)
 
 
 class ChunkingConfig(StrictModel):
@@ -744,6 +748,7 @@ class PipelineConfig(StrictModel):
         for role in self.models.llm_keys():  # rate limits pace calls; they never change results
             d["models"][role].pop("limits", None)
         d["eval"].pop("workers", None)  # how many questions run at once, not what they return
+        d["ingest"].pop("workers", None)  # how many enrichment calls run at once, likewise
         d.pop("planning", None)  # quota-plan assumptions; the pipeline never reads them
         d.pop("offload", None)  # where embeddings are computed, not what they are
         return d

@@ -500,6 +500,20 @@ Profile name: `cpu_api` (see `results/env.json`).
   (`--dir-mode skip`) without a word, so docrag-e-resume (folders only) was never created; datasets now go up
   with `-r zip -t` (Kaggle unpacks the archives into the same paths, as docrag-e-resume shows:
   `cache/content/cache.db`, `processed/parsed/<sig>/<doc>.json`), and the test fake refuses folders without it.
+- **D48 (goldset review quotas; 2026-12-11)** `eval-candidates` wrote 259 candidates grouped by
+  category (text 52, table 64, chart 65, multi-hop 39, numeric 26, unanswerable 13), so a review in
+  file order stopped at 150 would have no multi-hop, numeric or unanswerable questions, and Gate 2's
+  budget rule passes only up to ~164 verified questions (Mistral binds: $6.21 worst case vs $6.17
+  allowed at 165). `docrag eval-review --target 150` therefore fills quotas of **30 text lookup, 37
+  table lookup, 38 chart reading, 22 multi-hop, 15 numeric computation, 8 unanswerable**
+  (`plan_counts(150)`): categories are drawn at random, **seeded by `run.seed` = 42** and the number of
+  decisions so far, weighted by the slots each still needs; within a category the order is a seeded
+  shuffle (sha256 of seed and qid); a category at its quota is not offered again; the review stops at
+  150 verified, never more; an edit counts for the category it was edited to; per-category progress
+  is printed after every decision. **Shortfall rule:** a category with no undecided candidate left
+  below its quota keeps what it has verified, and its unfilled slots go to the categories that still
+  have candidates, in proportion to their targets (largest remainder, ties in the planned order),
+  announced in the review.
 
 ## Phase log
 

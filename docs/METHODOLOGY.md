@@ -72,11 +72,14 @@ pages, elements, notes), reject, skip, quit. Progress is saved after every decis
 `data/eval/goldset.jsonl` is regenerated from accepted + edited candidates with `verified_by`.
 `docrag eval-review --target 150` fills per-category quotas (the target split by the planned
 mix: 30 text lookup, 37 table lookup, 38 chart reading, 22 multi-hop, 15 numeric computation,
-8 unanswerable): the next candidate comes from the category furthest below its quota, a category
-at its quota is not offered again, and the review stops at the target. The candidates file is
-grouped by category, so stopping early in file order would leave out the later categories; the
-sweep is costed for the verified count, so verifying far more than planned would not fit the
-budget either.
+8 unanswerable) instead of walking the candidates file, which is grouped by category: categories
+are interleaved at random (seed `run.seed` = 42, weighted by the slots each still needs, so a
+resumed review continues as an uninterrupted one), candidates within a category come in a seeded
+shuffle, a category at its quota is not offered again, and the review stops at 150 verified,
+never more. Shortfall rule: a category that runs out of candidates below its quota keeps what it
+has, and its unfilled slots go to the categories that still have candidates, in proportion to
+their targets (largest remainder); the review announces it. The sweep is costed for the verified
+count, so verifying far more than planned would not fit the budget (PROGRESS.md D48).
 
 Final goldset composition: **[TBD]** (per category, per answer type, per difficulty; see
 `docs/DATASHEET.md`).

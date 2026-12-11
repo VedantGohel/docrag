@@ -185,7 +185,7 @@ the breakdown.
 | `docrag corpus-stats` | real corpus statistics from the cached layout parse → `results/tables/corpus_stats.{csv,md}` |
 | `docrag quota-plan` | calls, tokens and quota days per stage under the configured free-tier limits → `results/tables/quota_plan.md` |
 | `docrag eval-candidates` | propose ~260 Q/A candidates with the different-family generator |
-| `docrag eval-review` | human verification TUI → `data/eval/goldset.jsonl` |
+| `docrag eval-review [--target N]` | human verification TUI → `data/eval/goldset.jsonl`; `--target` verifies N questions in the planned category mix, then stops |
 | `docrag run [--arm A]` | one evaluation run → row in `results/runs.duckdb` |
 | `docrag ablate [--dry-run]` | all arms, one factor at a time, with spend projection |
 | `docrag judge-validate` | human labels vs LLM judge → Cohen's kappa |

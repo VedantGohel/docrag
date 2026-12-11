@@ -70,6 +70,13 @@ multi_hop 15%, numeric_computation 10%, unanswerable 5%. Target after review: 15
 system image viewer. Decisions: accept, edit (answer, type, tolerance, category, difficulty,
 pages, elements, notes), reject, skip, quit. Progress is saved after every decision;
 `data/eval/goldset.jsonl` is regenerated from accepted + edited candidates with `verified_by`.
+`docrag eval-review --target 150` fills per-category quotas (the target split by the planned
+mix: 30 text lookup, 37 table lookup, 38 chart reading, 22 multi-hop, 15 numeric computation,
+8 unanswerable): the next candidate comes from the category furthest below its quota, a category
+at its quota is not offered again, and the review stops at the target. The candidates file is
+grouped by category, so stopping early in file order would leave out the later categories; the
+sweep is costed for the verified count, so verifying far more than planned would not fit the
+budget either.
 
 Final goldset composition: **[TBD]** (per category, per answer type, per difficulty; see
 `docs/DATASHEET.md`).

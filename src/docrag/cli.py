@@ -410,11 +410,19 @@ def eval_review(
     candidates: Annotated[Path, typer.Option()] = Path("data/eval/candidates.jsonl"),
     goldset: Annotated[Path, typer.Option()] = Path("data/eval/goldset.jsonl"),
     reviewer: Annotated[str, typer.Option(help="Your name/handle for verified_by")] = "human",
+    target: Annotated[
+        int | None,
+        typer.Option(
+            min=1,
+            help="Verify this many questions in the planned category mix, then stop (the "
+            "candidates come interleaved by category; a category at its quota is not offered)",
+        ),
+    ] = None,
 ) -> None:
     """Human review of candidates (rich TUI)."""
     from docrag.eval.review_cli import run_review
 
-    run_review(candidates, goldset, reviewer)
+    run_review(candidates, goldset, reviewer, target=target)
 
 
 @app.command("embed-all")

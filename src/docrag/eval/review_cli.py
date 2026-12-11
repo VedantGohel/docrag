@@ -7,6 +7,13 @@ and waits for a decision: [a]ccept, [e]dit, [r]eject, [s]kip, [q]uit.
 Progress is written to ``data/eval/review_progress.json`` after every decision, so the review
 can be interrupted and resumed. The goldset (``data/eval/goldset.jsonl``) is regenerated from
 the progress file on every save: accepted + edited candidates, with ``verified_by`` set.
+
+With a ``target`` (``docrag eval-review --target 150``) the review fills per-category quotas,
+the target split by the planned mix (``plan_counts``), instead of going through the candidates
+in file order (which is grouped by category): the next candidate always comes from the category
+furthest below its quota, a category at its quota is not offered again, and the review stops at
+``target`` verified questions. An edited question counts for the category it was edited to. If
+a category runs out of candidates below its quota, the others fill the gap.
 """
 
 from __future__ import annotations
@@ -16,7 +23,7 @@ import os
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +33,7 @@ from rich.prompt import Prompt
 from rich.table import Table
 
 from docrag.config import REPO_ROOT, get_settings
-from docrag.eval.generate_candidates import TARGET_MIX
+from docrag.eval.generate_candidates import TARGET_MIX, plan_counts
 from docrag.ingest.render import page_image_path
 from docrag.schemas import CandidateRecord, GoldRecord
 from docrag.utils.logging import get_console
@@ -179,6 +186,61 @@ def _edit(c: CandidateRecord, ask: Callable[..., str]) -> dict[str, Any]:
     return rec
 
 
+def _category(c: CandidateRecord, progress: dict[str, dict[str, Any]]) -> str:
+    """The candidate's category after review (an edit can change it)."""
+    return str(progress.get(c.qid, {}).get("record", {}).get("category") or c.category)
+
+
+def verified_by_category(
+    candidates: list[CandidateRecord], progress: dict[str, dict[str, Any]]
+) -> Counter[str]:
+    return Counter(
+        _category(c, progress)
+        for c in candidates
+        if progress.get(c.qid, {}).get("status") in ("accepted", "edited")
+    )
+
+
+def next_for_quota(
+    candidates: list[CandidateRecord],
+    progress: dict[str, dict[str, Any]],
+    quotas: dict[str, int],
+    offered: set[str],
+) -> CandidateRecord | None:
+    """The next candidate to review under per-category ``quotas`` (None once their sum is
+    verified, or nothing is left): the first undecided one, in file order, of the category
+    furthest below its quota as a share of it. ``offered`` holds candidates already shown in
+    this session, so a skipped one is not shown again until the next session."""
+    verified = verified_by_category(candidates, progress)
+    if sum(verified.values()) >= sum(quotas.values()):
+        return None
+    pending: dict[str, list[CandidateRecord]] = {}
+    for c in candidates:
+        if c.qid not in offered and progress.get(c.qid, {}).get("status") in (None, "skipped"):
+            pending.setdefault(c.category, []).append(c)
+    if not pending:
+        return None
+    below = [cat for cat in pending if verified[cat] < quotas.get(cat, 0)]
+    order = list(TARGET_MIX)
+
+    def need(cat: str) -> tuple[float, int]:
+        q = quotas.get(cat, 0)
+        share = (q - verified[cat]) / q if q else -float(verified[cat])
+        return (share, -(order.index(cat) if cat in order else len(order)))
+
+    # every category below its quota is out of candidates: the others fill the gap
+    cat = max(below or list(pending), key=need)
+    return pending[cat][0]
+
+
+def quota_line(
+    candidates: list[CandidateRecord], progress: dict[str, dict[str, Any]], quotas: dict[str, int]
+) -> str:
+    v = verified_by_category(candidates, progress)
+    parts = ", ".join(f"{cat} {v[cat]}/{q}" for cat, q in quotas.items())
+    return f"verified {sum(v.values())}/{sum(quotas.values())}: {parts}"
+
+
 def summarize(candidates: list[CandidateRecord], progress: dict[str, dict[str, Any]]) -> None:
     t = Table(title="Review progress")
     t.add_column("category")
@@ -211,6 +273,7 @@ def run_review(
     ask: Callable[..., str] | None = None,
     opener: Callable[[Path], None] | None = None,
     dpi: int | None = None,
+    target: int | None = None,
 ) -> dict[str, dict[str, Any]]:
     settings = get_settings()
     candidates_path = (
@@ -225,12 +288,32 @@ def run_review(
     candidates = load_candidates(candidates_path)
     progress = load_progress(progress_path)
     pending = [c for c in candidates if progress.get(c.qid, {}).get("status") in (None, "skipped")]
+    quotas = plan_counts(target) if target else None
     console.print(
         f"{len(candidates)} candidates, {len(pending)} pending. Keys: [a]ccept [e]dit [r]eject [s]kip [q]uit"
     )
-    for idx, c in enumerate(pending, start=1):
+
+    def queue() -> Iterator[CandidateRecord]:
+        if quotas is None:
+            yield from pending
+            return
+        offered: set[str] = set()
+        while (c := next_for_quota(candidates, progress, quotas, offered)) is not None:
+            offered.add(c.qid)
+            yield c  # its decision is in ``progress`` before the next one is picked
+
+    if quotas is not None:
+        console.print(
+            f"quotas for {target} verified questions: {quota_line(candidates, progress, quotas)}"
+        )
+    for idx, c in enumerate(queue(), start=1):
         crop = render_review_crop(c, crops_dir, dpi)
-        _show(c, idx, len(pending), crop)
+        if quotas is None:
+            _show(c, idx, len(pending), crop)
+        else:
+            _show(
+                c, sum(verified_by_category(candidates, progress).values()) + 1, target or 0, crop
+            )
         if crop is not None:
             opener(crop)
         key = ask("decision", choices=list(ACTIONS), default="a").strip().lower()
@@ -247,6 +330,14 @@ def run_review(
         save_progress(progress_path, progress)
         n = write_goldset(goldset_path, candidates, progress)
         console.print(f"[dim]saved: {status}; goldset now has {n} records[/dim]")
+        if quotas is not None:
+            console.print(f"[dim]{quota_line(candidates, progress, quotas)}[/dim]")
+    if quotas is not None:
+        done = sum(verified_by_category(candidates, progress).values()) >= sum(quotas.values())
+        console.print(
+            ("target reached: " if done else "stopped before the target: ")
+            + quota_line(candidates, progress, quotas)
+        )
     summarize(candidates, progress)
     n = write_goldset(goldset_path, candidates, progress)
     console.print(f"goldset: {n} verified records -> {goldset_path}")

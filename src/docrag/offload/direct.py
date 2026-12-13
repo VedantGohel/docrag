@@ -506,13 +506,14 @@ def vision_bench(
             if np.isfinite(b).all()
         ]
         agreement = float(np.mean(page_cos)) if page_cos else None
+    # what every later GPU use of each embedder runs with (docrag.index.vision_runtime, which
+    # derives it from "runs" again when it reads this file)
+    selected = select(runs)
     report = {
         "pages": [f"{d} p{p}" for d, p, _ in pages],
         "total_pages": total_pages,
         "runs": runs,
-        # what every later GPU use of each embedder runs with (docrag.index.vision_runtime,
-        # which derives it from "runs" again when it reads this file)
-        "selected": select(runs),
+        "selected": selected,
         "colqwen_fp16_vs_fp32_mean_patch_cosine": agreement,
     }
     out = _tables()
@@ -535,10 +536,7 @@ def vision_bench(
     lines += [
         "",
         "Selected for every later GPU use (float32 first, then the fastest working): "
-        + (
-            "; ".join(f"{name}: {s['candidate']}" for name, s in report["selected"].items())
-            or "none"
-        )
+        + ("; ".join(f"{name}: {s['candidate']}" for name, s in selected.items()) or "none")
         + ".",
     ]
     if agreement is not None:

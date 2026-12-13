@@ -3,8 +3,11 @@ Session B without asking, checked from files on this laptop (read-only).
 
 * the goldset has at least ``planning.goldset_size`` verified questions, and the chart labels
   are done;
-* Sessions 0, E and A completed, and Session A's GPU-vs-CPU check passed (cosine >=
-  ``offload.min_cosine``) with no NaN/inf vectors;
+* Sessions 0, E and A completed (a session counts as complete when a later one that
+  ``completes`` it, A2 for A, ran every step it left undone), and Session A's GPU-vs-CPU check
+  passed (cosine >= ``offload.min_cosine``; float16 page vectors >= ``offload.min_cosine_half``)
+  with no NaN/inf vectors, read from A2's output where A2 ran, and vision-bench found a working
+  GPU configuration for every page embedder used;
 * no unresolved error: no recorded quota or billing stop, every model check usable;
 * the sweep's worst-case projection (``docrag quota-plan``, with the real goldset size) fits the
   remaining balance of every provider with ``planning.gate_headroom`` to spare. Remaining =
@@ -42,6 +45,47 @@ def _outputs(session: str) -> Path:
     return get_settings().data_dir / "kaggle" / "outputs" / session
 
 
+def _completers(session: str) -> list[str]:
+    """Sessions that run what ``session`` left undone (``completes`` in configs/kaggle.yaml)."""
+    from docrag.remote.sessions import load_remote_config
+
+    cfg = load_remote_config()
+    return [name for name, s in cfg.sessions.items() if s.completes == session]
+
+
+def _session_done(session: str) -> tuple[bool, str]:
+    """Complete itself, or every step it did not finish was run, successfully, by a later
+    session that completes it (Session A's ColQwen2.5 steps by A2)."""
+    from docrag.next_step import _remote_session
+    from docrag.remote.sessions import load_remote_config
+
+    st = _remote_session(session)
+    if st["complete"]:
+        return True, "complete"
+    summary = st["summary"]
+    if not summary:
+        return False, "not complete (or not fetched)"
+    configured = ["docrag " + " ".join(a) for a in load_remote_config().session(session).steps]
+    ok = {r["step"] for r in summary.get("steps", []) if r.get("status") == "ok"}
+    undone = [step for step in configured if step not in ok]
+    for later in _completers(session):
+        lt = _remote_session(later)
+        later_ok = {
+            r["step"] for r in (lt["summary"] or {}).get("steps", []) if r.get("status") == "ok"
+        }
+        if lt["complete"] and all(step in later_ok for step in undone):
+            return True, f"complete with session {later} (it ran: {', '.join(undone)})"
+    return False, "not complete: " + ", ".join(undone) + " not run successfully" + (
+        f" (by {', '.join(_completers(session))} either)" if _completers(session) else ""
+    )
+
+
+def _a_tables() -> list[Path]:
+    """Session A's result tables, then those of the sessions completing it (theirs win: they
+    started from A's and add to them)."""
+    return [_outputs(s) / "results" / "tables" for s in ("A", *_completers("A"))]
+
+
 def _check(name: str, ok: bool, detail: str) -> dict[str, Any]:
     return {"check": name, "ok": bool(ok), "detail": detail}
 
@@ -60,11 +104,16 @@ def _verified(cfg: PipelineConfig) -> int:
 
 
 def _validation(names: list[str]) -> tuple[bool, str]:
-    """Session A's GPU-vs-CPU checks for these (text embedders or page embedders)."""
-    tables = _outputs("A") / "results" / "tables"
-    val = _read(tables / "embed_validation.json") or {}
-    checks = val.get("checks") or {}
-    bench = (_read(tables / "vision_bench.json") or {}).get("runs") or []
+    """Session A's GPU-vs-CPU checks for these (text embedders or page embedders), and for a
+    page embedder a working GPU configuration in the benchmark (the one its vectors used)."""
+    from docrag.index.vision_runtime import select
+
+    checks: dict[str, Any] = {}
+    bench: list[dict[str, Any]] = []
+    for tables in _a_tables():
+        checks.update((_read(tables / "embed_validation.json") or {}).get("checks") or {})
+        bench = (_read(tables / "vision_bench.json") or {}).get("runs") or bench
+    selected = select(bench)
     missing, failed = [], []
     for name in names:
         prefix = f"text {name} " if name in TEXT_EMBEDDERS else f"pages {name}"
@@ -74,10 +123,13 @@ def _validation(names: list[str]) -> tuple[bool, str]:
         elif not all(c.get("passed") is True for c in found):
             worst = min((c.get("min") or 0.0) for c in found)
             failed.append(f"{name} (min cosine {worst:.6f})")
-        for r in bench:
-            fp32 = r.get("embedder") == name and r.get("cuda_dtype") == "float32"
-            if fp32 and (r.get("nonfinite_pages") or r.get("status") not in ("ok", None)):
-                failed.append(f"{name} benchmark: {r.get('status')}")
+        tried = [r for r in bench if r.get("embedder") == name]
+        if tried and name not in selected:
+            failed.append(
+                f"{name} benchmark: no working GPU configuration ("
+                + "; ".join(str(r.get("status")) for r in tried)
+                + ")"
+            )
     ok = not missing and not failed
     detail = (
         "passed"
@@ -156,7 +208,6 @@ def run_gate(
     inline: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from docrag.eval.quota_plan import arm_cost_by_family
-    from docrag.next_step import _remote_session
     from docrag.status import spend_status
     from docrag.utils.usage import get_usage_store
 
@@ -186,14 +237,8 @@ def run_gate(
         )
     )
     for s in ("0", "E", "A"):
-        st = _remote_session(s)
-        checks.append(
-            _check(
-                f"session {s}",
-                st["complete"],
-                "complete" if st["complete"] else "not complete (or not fetched)",
-            )
-        )
+        done, detail = _session_done(s)
+        checks.append(_check(f"session {s}", done, detail))
     val_ok, val_detail = _validation([*TEXT_EMBEDDERS, cfg.vision.embedder])
     checks.append(_check("Session A validation", val_ok, val_detail))
 

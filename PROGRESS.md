@@ -527,6 +527,47 @@ Profile name: `cpu_api` (see `results/env.json`).
   x2, UnitedHealth 2023); base points (100) left out. `compare_tables` keyed rows by label alone, so a
   repeated label (one "2024" row per stacked bar) kept only its last row: 60 of the 372 hand-checked
   values went uncounted (none wrong); rows are now keyed by label and occurrence.
+- **D50 (filing-scoped goldset questions; 2026-12-11)** Retrieval searches all 60 filings (no
+  filter by document), and retrieval metrics count only chunks from the question's gold filing;
+  but the question generator was told the company and year without being asked to name them, so
+  only 48 of the 259 candidates name the company (21 name both company and fiscal year; 88 name
+  neither, e.g. "the corporation"), which leaves them ambiguous across 21 companies and three
+  overlapping years. Every goldset question is therefore written as `In <Company>'s fiscal <year>
+  Form 10-K: <question>` (`docrag.eval.scope`): one fixed prefix for every question and pipeline,
+  added when `goldset.jsonl` is written (never twice) and shown in the review; `candidates.jsonl`
+  is unchanged. The year is the fiscal year in the document id, which matches the period end on
+  the cover page of all 60 filings (e.g. WMT_2025 = year ended January 31, 2025). A fact printed
+  in two filings (a 2023 figure in the 2023 and the 2024 10-K) counts for retrieval only when
+  retrieved from the gold filing; the answer is judged on its value, wherever it came from; a
+  citation of the other filing counts as grounded but not as a gold hit. The review also shows,
+  for unanswerable candidates, the filing's PDF path and the elements with the most keyword hits
+  (D49 is on results-draft).
+- **D51 (ColQwen2.5 runs as vision-bench selected it; Session A2; 2026-12-13)** Session A (2026-12-11,
+  2 x T4, d70683a, 6.5 h) finished 4 of its 5 steps: the text embeddings of all 13 indexes, the
+  benchmark, ColSmol for all 6,447 pages (6,344 distinct images; byte-identical pages share a vector)
+  and the GPU-vs-CPU check (text min cosine 0.9999999, ColSmol pages 1.0). Its ColQwen2.5 page step
+  failed after 44 s: it ran the configured float32 spread over both T4s, the candidate the benchmark
+  had already seen fail ("Expected all tensors to be on the same device"), while float16 on one T4
+  worked (0.876 s/page, 1.57 h for the corpus, no NaN/inf). Now every GPU use of a page embedder
+  (its page embeddings, the vision index, the queries) runs with the candidate vision-bench selected
+  (`docrag.index.vision_runtime`: float32 first, as it matches the CPU reference, then the fastest
+  working one); an embedder the benchmark ran with no working candidate is refused before any model
+  loads; one it never ran keeps its configured values; on the CPU everything stays float32. float16
+  vectors are cached apart (`vemb:<model>@float16`), so they never mix with float32 ones. Their check
+  recomputes the 5 sampled pages on the CPU in float32: no NaN/inf, and the lowest per-page mean patch
+  cosine at least `offload.min_cosine_half` = **0.995** (proposed; float32 vectors keep 0.9999); the
+  worst single patch is reported too. **Session A2** (docrag-sa2-colqwen) mounts A's output and runs
+  only A's two unfinished steps (ColQwen2.5 pages, their check); pages already cached are skipped, so
+  a rerun resumes. **Session B** mounts A and A2; A's data comes with A2's output (A2 started from a
+  copy of it and kept it), so it is not copied twice; the runner never reads a source's `complete`
+  flag. The gate counts A complete once A2 (`completes: A`) ran every step A left undone, reads the
+  checks from A2's output, and fails a page embedder only if the benchmark found no working GPU
+  configuration for it.
+- **D52 (the owner's review protocol; 2026-12-13)** In `docrag eval-review` the owner **rejects**
+  candidates that ask for page numbers or that cannot be made specific; **edits** "the page / the
+  table / the chart" wording into a specific reference when the fix is obvious; **rejects**
+  "unanswerable" candidates whose answer is in the filing (no reclassification into another
+  category); and **accepts** only after checking the answer against the evidence shown.
 
 ## Phase log
 

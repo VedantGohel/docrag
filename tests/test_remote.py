@@ -33,6 +33,10 @@ def test_sessions_config_is_valid() -> None:
     assert ["corpus-stats"] in s0.steps
     e = cfg.session("E")
     assert not e.gpu and e.sources == ["0"]
+    a2 = cfg.session("A2")  # Session A's two unfinished ColQwen2.5 steps, from A's output
+    assert a2.gpu and a2.sources == ["A"] and a2.completes == "A" and not a2.required_secrets
+    assert a2.steps == cfg.session("A").steps[-2:]
+    assert cfg.session("B").sources == ["A", "A2"]
     assert set(e.required_secrets) == {"MISTRAL_API_KEY", "GEMINI_API_KEY"}
     with pytest.raises(KeyError, match="unknown session"):
         cfg.session("Z")
@@ -161,14 +165,21 @@ def test_sources_are_copied_without_their_ledgers(tmp_path: Path) -> None:
 
 def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path) -> None:
     """Session B: data and cache on scratch, results in the output, the eval set where the
-    config reads it, the resume dataset's runs restored."""
+    config reads it, the resume dataset's runs restored. Session A (marked incomplete: its
+    ColQwen2.5 step failed) and A2 are both mounted; A's data comes with A2's output, which
+    started from a copy of it, so it is not copied twice."""
     repo, inputs = tmp_path / "repo", tmp_path / "input"
     work, scratch = tmp_path / "working", tmp_path / "scratch"
     files = {
-        "docrag-sa-embed/summary.json": "{}",
+        "docrag-sa-embed/summary.json": '{"complete": false}',
         "docrag-sa-embed/data/cache/content/cache.db": "vectors",
         "docrag-sa-embed/data/cache/spend/cache.db": "ledger",
+        "docrag-sa-embed/data/only-in-a.txt": "never copied from A",
         "docrag-sa-embed/results/tables/embed_validation.md": "ok",
+        "docrag-sa2-colqwen/summary.json": '{"complete": true}',
+        "docrag-sa2-colqwen/data/cache/content/cache.db": "vectors + colqwen",
+        "docrag-sa2-colqwen/data/cache/spend/cache.db": "ledger",
+        "docrag-sa2-colqwen/results/tables/embed_validation.md": "ok + colqwen",
         "docrag-eval/goldset.jsonl": '{"qid": "q1"}\n{"qid": "q2"}\n',
         "docrag-eval/chart_labels.json": '{"c1": {}}',
         "docrag-b-resume/results/runs.duckdb": "db",
@@ -184,7 +195,10 @@ def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path) -> None:
     get_settings.cache_clear()
 
     assert summary["complete"]
-    assert (scratch / "data/cache/content/cache.db").exists()
+    assert runner.carried_sources(cfg, s) == {"A": "A2"}
+    assert (scratch / "data/cache/content/cache.db").read_text("utf-8") == "vectors + colqwen"
+    assert not (scratch / "data/only-in-a.txt").exists()  # A's data came with A2's output
+    assert (work / "results/tables/embed_validation.md").read_text("utf-8") == "ok + colqwen"
     spend = scratch / "data/cache/spend/cache.db"  # ledgers are merged, never copied
     assert not spend.exists() or spend.read_bytes() != b"ledger"
     assert not (work / "data").exists()  # nothing big in the output
@@ -418,7 +432,7 @@ def test_session_b_needs_the_eval_set_and_attaches_resume_only_when_asked(
     meta = json.loads(meta_path.read_text())
     assert "someone/docrag-eval" in meta["dataset_sources"]
     assert "someone/docrag-b-resume" not in meta["dataset_sources"]
-    assert meta["kernel_sources"] == ["someone/docrag-sa-embed"]
+    assert meta["kernel_sources"] == ["someone/docrag-sa-embed", "someone/docrag-sa2-colqwen"]
     with pytest.raises(kg.KaggleError, match="upload resume"):
         kg.push("B", resume=True)
     fake.existing.add("someone/docrag-b-resume")

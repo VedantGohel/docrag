@@ -128,6 +128,18 @@ def mount_source(src: Path, work: Path, data_root: Path | None = None) -> list[s
     return copied
 
 
+def carried_sources(cfg: RemoteConfig, s: SessionConfig) -> dict[str, str]:
+    """Sources whose data is already inside a later source's output (A inside A2, which copied
+    A in and kept it): each is mounted, its ledgers merged, but its data is not copied twice."""
+    return {
+        earlier: later
+        for later in s.sources
+        if not cfg.sessions[later].scratch  # a scratch session's output holds results/ only
+        for earlier in cfg.sessions[later].sources
+        if earlier in s.sources and earlier != later
+    }
+
+
 def tree_bytes(path: Path) -> int:
     return sum(p.stat().st_size for p in path.rglob("*") if p.is_file()) if path.exists() else 0
 
@@ -563,6 +575,7 @@ def main(
             raise FileNotFoundError("the docrag-raw dataset is not attached to this notebook")
         echo(f"raw filings placed: {place_raw(raw, repo)}")
     sources = {}
+    carried = carried_sources(cfg, s)
     for src in s.sources:
         out = find_dir(input_root, cfg.sessions[src].slug, "summary.json")
         if out is None:
@@ -570,6 +583,9 @@ def main(
                 f"session {src}'s output ({cfg.sessions[src].slug}) is not mounted"
             )
         sources[src] = out
+        if src in carried:
+            echo(f"session {src}: mounted; its data comes with session {carried[src]}'s output")
+            continue
         if data_root is not None:
             ensure_space(tree_bytes(out / "data"), data_root)
         echo(f"session {src}: copied {mount_source(out, work, data_root)}")

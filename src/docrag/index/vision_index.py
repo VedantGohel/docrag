@@ -26,6 +26,7 @@ from docrag.index.store import (
     read_jsonl,
     write_jsonl,
 )
+from docrag.index.vision_runtime import vision_runtime
 from docrag.ingest.layout import clean_text, page_texts
 from docrag.ingest.render import page_image_path, render_document
 from docrag.ingest.textrepair import repair_mojibake
@@ -175,10 +176,17 @@ class HashVisionEmbedder:
         return [self._h.embed_queries([q]) for q in queries]
 
 
-def get_vision_embedder(cfg: PipelineConfig, stub: bool = False) -> VisionEmbedder:
+def get_vision_embedder(
+    cfg: PipelineConfig, stub: bool = False, device: str | None = None
+) -> VisionEmbedder:
+    """The page embedder for indexing and queries; on a GPU in the dtype and placement
+    vision-bench selected, so it finds the vectors Session A cached in that dtype."""
     if stub or cfg.vision_embedder_model.backend == "stub":
         return HashVisionEmbedder(dim=cfg.vision_embedder_model.dim)
-    return ColPaliEmbedder(cfg.vision_embedder_model, batch_size=cfg.vision.batch_size)
+    device = device or resolve_device(get_settings().docrag_device)
+    return ColPaliEmbedder(
+        vision_runtime(cfg, device), batch_size=cfg.vision.batch_size, device=device
+    )
 
 
 # ---------------------------------------------------------------------------------------

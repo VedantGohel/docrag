@@ -103,13 +103,31 @@ sessions:
     expected_hours: 9.0
     time_budget_hours: 11.0
 
+  A2:
+    slug: docrag-sa2-colqwen
+    title: DocRAG SA2 ColQwen
+    what: The ColQwen2.5 page embeddings Session A could not compute (float32 over two T4s failed), for all 60 filings in the dtype and placement vision-bench selected, and their check against CPU float32; everything else comes from Session A's output
+    gpu: true
+    datasets: [raw, state]
+    sources: ["A"]                 # A's data, cache and results are copied in; its output keeps them
+    required_secrets: []
+    completes: A                   # A's two unfinished steps; the gate counts A complete after this
+    steps:
+      - [embed-all, --pages, colqwen2.5]        # skips pages already cached: a rerun resumes
+      - [embed-validate, --only, colqwen2.5]
+    summary_files: [summary.json, summary.md, ledgers.json, results/tables/embed_validation.md, results/tables/embed_validation.json, results/tables/embed_pages_colqwen2.5.json, results/tables/vision_bench.json]
+    expected_hours: 2.5
+    time_budget_hours: 6.0
+
   B:
     slug: docrag-sb-sweep
     title: DocRAG SB Sweep
     what: Every index of the sweep from Session A's cache, the ablation sweep (base, baseline and every arm on the verified goldset, LLM judge included), the report and a demo screenshot
     gpu: true
     datasets: [raw, state, eval]
-    sources: ["A"]                 # A's output carries E's and Session 0's data too
+    # A's output carries E's and Session 0's data; A2's carries A's plus the ColQwen2.5 pages, so
+    # A's data is not copied twice (runner: a source inside a later source's output)
+    sources: ["A", "A2"]
     required_secrets: [MISTRAL_API_KEY, GEMINI_API_KEY]
     scratch: true                  # data, cache and indexes on /tmp; the output is results/ only
     steps:

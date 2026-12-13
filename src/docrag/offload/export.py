@@ -23,11 +23,12 @@ from typing import Any
 
 import numpy as np
 
-from docrag.config import DEFAULT_BASE_CONFIG, PipelineConfig, load_config
+from docrag.config import DEFAULT_BASE_CONFIG, PipelineConfig, get_settings, load_config
 from docrag.index.chunking import Tokenizer, chunk_document, embeddable
-from docrag.index.embedders import embedding_key, embedding_namespace
+from docrag.index.embedders import embedding_key, embedding_namespace, resolve_device
 from docrag.index.index_plan import sweep_configs, text_indexes
 from docrag.index.vision_index import page_key, vision_namespace, vision_subset
+from docrag.index.vision_runtime import effective_dtype, vision_runtime
 from docrag.ingest.pipeline import load_parsed_corpus
 from docrag.ingest.render import page_image_path
 from docrag.offload.common import (
@@ -185,15 +186,19 @@ def collect_pages(
     inline: dict[str, Any] | None = None,
     stub: bool = False,
     cache: ContentCache | None = None,
+    device: str | None = None,
 ) -> tuple[PipelineConfig | None, list[PageRow]]:
-    """Page images of the pipeline B/C document subset whose multivectors are not cached."""
+    """Page images of the pipeline B/C document subset whose multivectors are not cached in
+    the dtype the embedder runs in on ``device`` (on a GPU: the one vision-bench selected)."""
     cache = cache if cache is not None else get_cache()
     vision = [c for _, c in sweep_configs(base, inline) if c.pipeline in ("B", "C")]
     if not vision:
         return None, []
     cfg = vision[0]
-    model_id = cfg.vision_embedder_model.hf_id
-    ns = vision_namespace(model_id, cfg.vision_embedder_model.cuda_dtype)
+    device = device or resolve_device(get_settings().docrag_device)
+    vm = vision_runtime(cfg, device)
+    model_id = vm.hf_id
+    ns = vision_namespace(model_id, effective_dtype(vm, device))
     rows: list[PageRow] = []
     missing_images: list[str] = []
     seen: set[str] = set()

@@ -24,6 +24,14 @@ Every question is shown and written to the goldset with its filing prefix
 searches all 60 filings. For an unanswerable candidate the review also shows the filing's PDF
 path and the elements of that filing with the most keyword hits, so the reviewer can confirm the
 answer is really absent.
+
+``--assist`` (``docrag eval-review --target 150 --assist``) adds the pre-screen
+(``data/eval/prescreen.jsonl``, :mod:`docrag.eval.prescreen`): next to each candidate it shows
+the recommendation (accept / edit / reject), its reasons and evidence (quote or number and page)
+and any proposed edit. The decision is still the reviewer's keypress, typed explicitly: Enter
+alone does nothing in assist mode; ``p`` takes the proposed edit as shown, and ``e`` starts the
+edit prompts from it. The goldset records the reviewer as ``verified_by`` and nothing from the
+pre-screen; the progress file notes what was recommended, for agreement counts.
 """
 
 from __future__ import annotations
@@ -47,6 +55,14 @@ from rich.table import Table
 
 from docrag.config import REPO_ROOT, get_settings
 from docrag.eval.generate_candidates import TARGET_MIX, plan_counts
+from docrag.eval.prescreen import (
+    EDITABLE,
+    PRESCREEN_FILE,
+    PrescreenRecord,
+    load_prescreen,
+    proposed_record,
+    summary_lines,
+)
 from docrag.eval.scope import keyword_hits, pdf_path, scope_question
 from docrag.ingest.render import page_image_path
 from docrag.schemas import CandidateRecord, GoldRecord
@@ -57,6 +73,7 @@ console = get_console()
 
 ACTIONS = {"a": "accepted", "e": "edited", "r": "rejected", "s": "skipped", "q": "quit"}
 KEYS = "[a]ccept [e]dit [r]eject [s]kip [q]uit"
+PROPOSAL_KEY = "p"  # assist mode: take the pre-screen's proposed edit as shown
 
 
 def load_candidates(path: Path) -> list[CandidateRecord]:
@@ -198,29 +215,70 @@ def _show_absence_check(c: CandidateRecord) -> None:
         )
 
 
-def _edit(c: CandidateRecord, ask: Callable[..., str]) -> dict[str, Any]:
+def _show_prescreen(rec: PrescreenRecord | None, c: CandidateRecord) -> None:
+    """The pre-screen's recommendation, reasons, evidence and proposed edit (assist mode)."""
+    if rec is None:
+        console.print("pre-screen: none for this candidate", markup=False)
+        return
+    console.print(f"pre-screen recommends: {rec.recommendation.upper()}", markup=False)
+    for r in rec.reasons:
+        console.print(f"  reason: {r}", markup=False)
+    if rec.flags:
+        console.print(f"  flags: {', '.join(rec.flags)}", markup=False)
+    if rec.near_duplicates:
+        console.print(f"  near-duplicates: {', '.join(rec.near_duplicates)}", markup=False)
+    for e in rec.evidence:
+        page = f"p{e.page}" if e.page is not None else "filing"
+        where = f" ({e.where})" if e.where else ""
+        console.print(f"  evidence {page}{where}: {e.quote}", markup=False)
+    for k, v in (rec.proposed_edit or {}).items():
+        console.print(f"  proposed {k}: {getattr(c, k)!r} -> {v!r}", markup=False)
+    if rec.proposed_edit:
+        console.print(f"  [{PROPOSAL_KEY}] takes the proposed edit as shown", markup=False)
+
+
+def _edit(
+    c: CandidateRecord, ask: Callable[..., str], start: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The edit prompts, each starting from the candidate's value (or ``start``'s, the
+    pre-screen's proposal in assist mode): Enter keeps it."""
+    v = {**{k: getattr(c, k) for k in EDITABLE}, **(start or {})}
     rec: dict[str, Any] = {}
     console.print("[dim]the filing prefix is added to the question automatically[/dim]")
-    rec["question"] = ask("question", default=c.question)
-    rec["answer"] = ask("answer", default=c.answer)
+    rec["question"] = ask("question", default=v["question"])
+    rec["answer"] = ask("answer", default=v["answer"])
     rec["answer_type"] = ask(
         "answer_type",
-        default=c.answer_type,
+        default=v["answer_type"],
         choices=["numeric", "string", "boolean", "unanswerable"],
     )
     tol = ask(
         "tolerance (relative, blank for default)",
-        default="" if c.tolerance is None else str(c.tolerance),
+        default="" if v["tolerance"] is None else str(v["tolerance"]),
     )
     rec["tolerance"] = float(tol) if tol.strip() else None
-    rec["category"] = ask("category", default=c.category, choices=list(TARGET_MIX))
-    rec["difficulty"] = ask("difficulty", default=c.difficulty, choices=["easy", "medium", "hard"])
-    pages = ask("gold_pages (comma separated)", default=",".join(map(str, c.gold_pages)))
+    rec["category"] = ask("category", default=v["category"], choices=list(TARGET_MIX))
+    rec["difficulty"] = ask(
+        "difficulty", default=v["difficulty"], choices=["easy", "medium", "hard"]
+    )
+    pages = ask("gold_pages (comma separated)", default=",".join(map(str, v["gold_pages"])))
     rec["gold_pages"] = [int(x) for x in pages.replace(" ", "").split(",") if x]
-    els = ask("gold_elements (comma separated)", default=",".join(c.gold_elements))
+    els = ask("gold_elements (comma separated)", default=",".join(v["gold_elements"]))
     rec["gold_elements"] = [x.strip() for x in els.split(",") if x.strip()]
-    rec["notes"] = ask("notes", default=c.notes)
+    rec["notes"] = ask("notes", default=v["notes"])
     return rec
+
+
+def _decision(ask: Callable[..., str], keys: list[str], assist: bool) -> str:
+    """The reviewer's key. Assist mode has no default: Enter alone (or any other key) asks
+    again, so every decision is typed."""
+    if not assist:
+        return ask("decision", choices=keys, default="a").strip().lower()
+    while True:
+        key = ask("decision", choices=keys).strip().lower()
+        if key in keys:
+            return key
+        console.print(f"type one of {', '.join(keys)} (Enter alone does nothing)", markup=False)
 
 
 def _category(c: CandidateRecord, progress: dict[str, dict[str, Any]]) -> str:
@@ -377,6 +435,8 @@ def run_review(
     dpi: int | None = None,
     target: int | None = None,
     seed: int = 42,
+    assist: bool = False,
+    prescreen_path: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
     settings = get_settings()
     candidates_path = (
@@ -392,8 +452,23 @@ def run_review(
     progress = load_progress(progress_path)
     pending = [c for c in candidates if progress.get(c.qid, {}).get("status") in (None, "skipped")]
     quotas = plan_counts(target) if target else None
+    recs: dict[str, PrescreenRecord] = {}
+    if assist:
+        prescreen_path = prescreen_path or settings.eval_dir / PRESCREEN_FILE
+        recs = load_prescreen(prescreen_path)
+        if not recs:
+            raise FileNotFoundError(f"--assist needs the pre-screen file {prescreen_path}")
+        console.print(
+            f"assist mode: pre-screen of {len(recs)} candidates ({prescreen_path}); type every "
+            "decision (Enter alone does nothing)",
+            markup=False,
+        )
+        for line in summary_lines(candidates, recs):
+            console.print(f"  pre-screen {line}", markup=False)
     console.print(
-        f"{len(candidates)} candidates, {len(pending)} pending. Keys: {KEYS}", markup=False
+        f"{len(candidates)} candidates, {len(pending)} pending. Keys: {KEYS}"
+        + (f" [{PROPOSAL_KEY}] proposed edit" if assist else ""),
+        markup=False,
     )
 
     def queue() -> Iterator[CandidateRecord]:
@@ -422,18 +497,28 @@ def run_review(
             _show(
                 c, sum(verified_by_category(candidates, progress).values()) + 1, target or 0, crop
             )
+        rec = recs.get(c.qid)
+        if assist:
+            _show_prescreen(rec, c)
         if crop is not None:
             opener(crop)
-        key = ask("decision", choices=list(ACTIONS), default="a").strip().lower()
-        status = ACTIONS.get(key, "skipped")
+        keys = list(ACTIONS) + ([PROPOSAL_KEY] if assist and rec and rec.proposed_edit else [])
+        key = _decision(ask, keys, assist)
+        status = "edited" if key == PROPOSAL_KEY else ACTIONS.get(key, "skipped")
         if status == "quit":
             break
         entry: dict[str, Any] = {"status": status, "verified_by": reviewer}
-        if status == "edited":
-            entry["record"] = _edit(c, ask)
+        if key == PROPOSAL_KEY and rec is not None:
+            entry["record"] = {**proposed_record(c, rec), "verified_by": reviewer}
+        elif status == "edited":
+            start = proposed_record(c, rec) if rec is not None and rec.proposed_edit else None
+            entry["record"] = _edit(c, ask, start)
             entry["record"]["verified_by"] = reviewer
         elif status == "accepted":
             entry["record"] = {"verified_by": reviewer}
+        if assist:  # what was recommended (agreement counts); never copied into the goldset
+            entry["prescreen"] = rec.recommendation if rec else None
+            entry["took_proposal"] = key == PROPOSAL_KEY
         progress[c.qid] = entry
         save_progress(progress_path, progress)
         n = write_goldset(goldset_path, candidates, progress)

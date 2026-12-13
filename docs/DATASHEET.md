@@ -29,7 +29,8 @@ Following the "Datasheets for Datasets" structure (Gebru et al.). File:
   "Corpus" below. The PDFs are re-creatable from EDGAR with `docrag acquire` and are not part
   of the dataset release.
 * **Splits.** None; the set is an evaluation set. Do not train on it.
-* **Errors / noise.** Answers were verified by one reviewer against the page image. Numeric
+* **Errors / noise.** Answers were verified by the author (one reviewer) against the page image and
+  the evidence a pre-screen pointed to; the author typed every decision (PROGRESS.md D53). Numeric
   answers carry a tolerance; rounding conventions of the filing (millions vs thousands) are
   noted in `notes` where relevant.
 * **Confidential data.** None; 10-K filings are public disclosures. They are also the only
@@ -84,10 +85,12 @@ Regenerate both after any re-parse.
 * Pages were sampled with a fixed seed from strata (figure / table / text pages) balanced
   across documents; a VLM (Gemini Flash-Lite, free tier; `gpt-5-mini` in the paid
   configuration) proposed two questions per page using the page image and a menu of element
-  ids; a human accepted, edited or rejected each candidate with the source page open. See
+  ids; a pre-screen checked every candidate and recommended accept, edit or reject with
+  evidence (a quote or number and its page); the author accepted, edited or rejected each
+  candidate with the source page open, and that decision is the only one recorded. See
   `docs/METHODOLOGY.md` section 3.
 * Timeframe: corpus acquired and parsed September-November 2026; questions generated and
-  reviewed after that (the goldset records `verified_by`).
+  reviewed after that (the goldset records `verified_by`: the author).
 * The question-generating model family differs from the answering model family used in the
   DocRAG experiments, and this is asserted at runtime.
 * **Data sent to third parties.** Question generation, figure reading, table summaries,

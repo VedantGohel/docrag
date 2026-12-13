@@ -25,7 +25,7 @@ ungrounded citations are reported as a metric, never dropped.
 | 0 Scaffold + environment | done |
 | 1 Corpus | done: 60 filings, 21 companies, 6,521 pages; manifest committed |
 | 2 Naive baseline + harness | code done; real run pending API keys and the goldset |
-| 3 Eval set | candidate generator + review CLI done; generation pending API keys; review pending human |
+| 3 Eval set | 259 candidates generated (Session E); review by the author in progress (`eval-review --target 150 --assist`: a pre-screen suggests, the author decides) |
 | 4 Parse-and-index | layout parse of the first PDFs done (Docling, 66,352 elements), kept as the fallback; the 60 filings are re-rendered with UTF-8 (6,447 pages) and their layout v3 parse runs on a Kaggle GPU (Session 0, docs/KAGGLE.md); real enrichment next (Session E) |
 | 5 Vision-native | code done; index build pending (ColSmol on CPU, document subset) |
 | 6 Retrieval / fusion / generation | code done; pipeline A smoke-tested on 3 real filings with stub models |
@@ -185,10 +185,10 @@ the breakdown.
 | `docrag corpus-stats` | real corpus statistics from the cached layout parse → `results/tables/corpus_stats.{csv,md}` |
 | `docrag quota-plan` | calls, tokens and quota days per stage under the configured free-tier limits → `results/tables/quota_plan.md` |
 | `docrag eval-candidates` | propose ~260 Q/A candidates with the different-family generator |
-| `docrag eval-review [--target N]` | human verification TUI → `data/eval/goldset.jsonl`; `--target` verifies N questions in the planned category mix, then stops |
+| `docrag eval-review [--target N] [--assist]` | the author's verification TUI → `data/eval/goldset.jsonl`; `--target` verifies N questions in the planned category mix, then stops; `--assist` shows the pre-screen's recommendation, evidence and proposed edit (`data/eval/prescreen.jsonl`), and every decision is typed by the author |
 | `docrag run [--arm A]` | one evaluation run → row in `results/runs.duckdb` |
 | `docrag ablate [--dry-run]` | all arms, one factor at a time, with spend projection |
-| `docrag judge-validate` | human labels vs LLM judge → Cohen's kappa |
+| `docrag judge-validate` | the author's labels vs the LLM judge → Cohen's kappa |
 | `docrag chart-label` | chart ground truth → VLM hallucination rate by chart type |
 | `docrag report` | regenerate `results/tables` and `results/figures` deterministically |
 | `docrag serve` | FastAPI service + demo |
@@ -221,7 +221,9 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
 * Free tiers: the model ids and rate limits are unverified until `docrag check-models` runs
   with keys and the limits are checked in the provider consoles; free-tier prompts may be used
   by the providers for training (only public SEC filing content is sent, see the datasheet).
-* Single reviewer for the goldset and the chart labels.
+* Single reviewer: the goldset, the chart labels and the judge-validation labels are verified by the
+  author alone. A pre-screening tool suggested decisions with evidence (`data/eval/prescreen.jsonl`);
+  every final decision is the author's (PROGRESS.md D53).
 * 54 of the 60 filings were first printed to PDF with a wrong character encoding, so apostrophes, quotes
   and dashes appeared garbled in their page images. The parsed text is repaired on load
   (`ingest.repair_mojibake`); the images are fixed by the re-parse above (PROGRESS.md D24, D34). Until it

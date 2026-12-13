@@ -555,6 +555,19 @@ Profile name: `cpu_api` (see `results/env.json`).
   table / the chart" wording into a specific reference when the fix is obvious; **rejects**
   "unanswerable" candidates whose answer is in the filing (no reclassification into another
   category); and **accepts** only after checking the answer against the evidence shown.
+- **D53 (pre-screen; every final decision is the author's; 2026-12-13)** A pre-screening tool
+  checked every candidate with the protocol of D52 (answer against the evidence digit by digit with
+  units and the year column; one clear answer; right category; page-number and unspecific questions
+  flagged; "the page/table/chart" reworded; unanswerable candidates searched in the PDF for the key
+  term and synonyms; near-duplicates flagged; the crop looked at for every chart and table question)
+  and suggested a decision with evidence (quote or number and page) in `data/eval/prescreen.jsonl`,
+  never in the goldset. `docrag eval-review --assist` shows the suggestion; the author types every
+  decision (Enter alone does nothing; `p` takes a proposed edit as shown), and the goldset records
+  the author as `verified_by`. The judge validation follows the same pattern after Session B:
+  pre-labels with evidence in a separate file, made without the judge's verdict, each label
+  confirmed by the author. Every final decision, in the goldset and in the judge validation, is the
+  author's. The repository stays public (the session notebooks clone it); docs/KAGGLE.md lists what
+  making it private would take.
 
 ## Phase log
 

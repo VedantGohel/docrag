@@ -64,7 +64,7 @@ element ids it used; ids not on that page are dropped. Near-duplicate questions 
 Target mix for 260 candidates: text_lookup 20%, table_lookup 25%, chart_reading 25%,
 multi_hop 15%, numeric_computation 10%, unanswerable 5%. Target after review: 150 survivors.
 
-### 3.3 Human verification
+### 3.3 Verification by the author
 
 `docrag eval-review` shows each candidate with the source page (gold elements outlined) in the
 system image viewer. Decisions: accept, edit (answer, type, tolerance, category, difficulty,
@@ -87,6 +87,20 @@ its filing with one fixed prefix, "In Alphabet's fiscal 2024 Form 10-K: ...", ad
 goldset is written and shown as such in the review, the same for every question and pipeline
 (PROGRESS.md D50). For unanswerable candidates the review also shows the filing's PDF path and
 the elements with the most keyword hits, so the reviewer can confirm the answer is absent.
+
+Every candidate is pre-screened before the author sees it (`data/eval/prescreen.jsonl`): the
+answer checked against the evidence (numbers digit by digit, with units and the year column), the
+question checked for one clear answer and the right category, page-number and unspecific questions
+flagged, "the page / table / chart" given a specific rewording, unanswerable candidates searched in
+the PDF for the key term and synonyms, near-duplicates flagged, and the crop looked at for every
+chart and table question. Each pre-screen record holds a recommendation (accept, edit, reject), any
+proposed edit and its evidence (a quote or number and its page). `docrag eval-review --target 150
+--assist` shows it next to the candidate; the author types every decision (Enter alone does
+nothing; `p` takes the proposed edit as shown), the goldset records the author as `verified_by`
+and carries nothing from the pre-screen (PROGRESS.md D53). The author's review protocol: reject
+questions that ask for page numbers or cannot be made specific, reword "the page / table / chart"
+when the fix is obvious, reject unanswerable candidates whose answer is in the filing (no
+reclassification), accept only after checking the answer against the evidence (D52).
 
 Final goldset composition: **[TBD]** (per category, per answer type, per difficulty; see
 `docs/DATASHEET.md`).
@@ -135,9 +149,11 @@ tends to prefer that family's phrasing and errors (self-preference). Only string
 judged; numeric, boolean and unanswerable questions are scored without the LLM.
 
 `docrag judge-validate` samples 50 judged string answers from the base run (seeded), shows the
-human the question, gold answer and prediction **without** the judge's verdict, and records a
-correct/incorrect label. The labels are stored in `results/runs.duckdb`, so `docrag report`
-regenerates the kappa table. Cohen's kappa between human and judge is reported in the README; if
+author the question, gold answer and prediction **without** the judge's verdict, and records the
+author's correct/incorrect label. After Session B the 50 items are pre-labelled with evidence in a
+separate pre-screen file, made without the judge's verdict too; `--assist` shows that suggestion,
+and the author confirms each label explicitly: the labels are the author's. The labels are stored in `results/runs.duckdb`, so `docrag report`
+regenerates the kappa table. Cohen's kappa between the author and the judge is reported in the README; if
 kappa < 0.6 the README says so and judge-based numbers are flagged as weak.
 
 Result: kappa = **[TBD]** on n = **[TBD]**.

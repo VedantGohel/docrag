@@ -62,8 +62,8 @@ half of it are within 2% 83% of the time against 100% above about 70% of it, whi
 where NVIDIA's return stretches the axis about nine-fold over the Nasdaq-100, holds the largest
 errors (up to 5.8%, NVIDIA's own early points included).
 Sources: `results/tables/chart_hallucination.md` (printed labels, `docrag chart-label`) and
-`results/tables/chart_axis_read.md` (axis-read values vs the filings' tables, `docrag
-chart-axis-score`; PROGRESS.md D49). No API calls.
+the table `docrag chart-axis-score` writes (`chart_axis_read.md`: axis-read values vs the filings'
+tables; PROGRESS.md D49). No API calls.
 
 ## Judge validation
 

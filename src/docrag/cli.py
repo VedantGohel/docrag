@@ -424,7 +424,7 @@ def eval_review(
             "--assist",
             help="Show the pre-screen's recommendation, evidence and proposed edit for each "
             "candidate (data/eval/prescreen.jsonl); every decision is typed, Enter alone does "
-            "nothing, [p] takes the proposed edit",
+            "nothing, key p takes the proposed edit",
         ),
     ] = False,
     prescreen: Annotated[

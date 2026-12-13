@@ -36,7 +36,7 @@ from docrag.config import (
     get_settings,
     load_config,
 )
-from docrag.index.embedders import STEmbedder, embedding_namespace
+from docrag.index.embedders import STEmbedder, embedding_namespace, resolve_device
 from docrag.index.vision_index import (
     ColPaliEmbedder,
     embedder_namespace,
@@ -45,6 +45,7 @@ from docrag.index.vision_index import (
     vision_namespace,
     vision_subset,
 )
+from docrag.index.vision_runtime import select, vision_runtime
 from docrag.ingest.pipeline import load_parsed_corpus
 from docrag.ingest.render import page_image_path
 from docrag.offload.common import offload_root
@@ -178,17 +179,23 @@ def embed_all_pages(
     cache: ContentCache | None = None,
     embedder_factory: Any = None,
 ) -> dict[str, Any]:
-    """Embed every missing page image of the pipeline B/C documents with one page embedder."""
+    """Embed every missing page image of the pipeline B/C documents with one page embedder.
+
+    On a GPU it runs in the dtype and placement vision-bench selected (``vision_runtime``),
+    never a configured one the benchmark saw fail. Pages already cached in that dtype are
+    skipped, so a rerun continues where a stopped run ended. ``embedder_factory(vm)`` replaces
+    the model (tests)."""
     inline = _vision_cfg(base, inline, embedder)
     cache = cache if cache is not None else get_cache()
-    cfg, rows = collect_pages(base, inline, cache=cache)
+    device = device or resolve_device(get_settings().docrag_device)
+    cfg, rows = collect_pages(base, inline, cache=cache, device=device)
     if cfg is None:
         return {"pages": 0, "note": "no pipeline B/C run in the sweep"}
-    vm = cfg.vision_embedder_model
+    vm = vision_runtime(cfg, device)
     make = embedder_factory or (
-        lambda: ColPaliEmbedder(vm, batch_size=cfg.offload.gpu_vision_batch_size, device=device)
+        lambda m: ColPaliEmbedder(m, batch_size=cfg.offload.gpu_vision_batch_size, device=device)
     )
-    emb = make()
+    emb = make(vm)
     ns = embedder_namespace(emb)
     rng = random.Random(cfg.run.seed)
     sample = rng.sample(rows, min(cfg.offload.validate_pages, len(rows)))
@@ -224,7 +231,9 @@ def embed_all_pages(
     report = {
         "embedder": cfg.vision.embedder,
         "hf_id": vm.hf_id,
+        "device": device,
         "dtype": getattr(emb, "effective_dtype", "float32"),
+        "device_map": vm.device_map if device == "cuda" else device,
         "namespace": ns,
         "pages": len(rows),
         "seconds": round(time.time() - t0, 1),
@@ -301,7 +310,8 @@ def validate(
         )
         cpu_v = make_v()
         patch_means: list[float] = []
-        missing = 0
+        worst_patch: float | None = None
+        missing = nonfinite = mismatched = 0
         for r in rows:
             hit = cache.get(r["namespace"], r["key"])
             if hit is None:
@@ -312,22 +322,36 @@ def validate(
                 "RGB"
             )
             cpu_mv = cpu_v.embed_images([img])[0]
+            if not (np.isfinite(gpu_mv).all() and np.isfinite(cpu_mv).all()):
+                nonfinite += 1
+                continue
+            mismatched += len(gpu_mv) != len(cpu_mv)
             n = min(len(gpu_mv), len(cpu_mv))
-            patch_means.append(float(_cos_rows(gpu_mv[:n], cpu_mv[:n]).mean()))
-        float32 = not rows or rows[0]["namespace"] == vision_namespace(
-            vcfg.vision_embedder_model.hf_id
-        )
+            cos = _cos_rows(gpu_mv[:n], cpu_mv[:n])
+            patch_means.append(float(cos.mean()))
+            worst_patch = min(float(cos.min()), worst_patch if worst_patch is not None else 1.0)
+        # float32 GPU vectors must match the CPU's; float16/bfloat16 ones (the dtype vision-bench
+        # selected when float32 did not run) are held to the reduced-precision threshold
+        gpu_dtype = rows[0]["namespace"].rpartition("@")[2] if "@" in rows[0]["namespace"] else ""
+        float32 = rows[0]["namespace"] == vision_namespace(vcfg.vision_embedder_model.hf_id)
+        threshold = cfg.offload.min_cosine if float32 else cfg.offload.min_cosine_half
         worst = min(patch_means) if patch_means else None
         results["checks"].append(
             {
-                "what": f"pages {name}" + ("" if float32 else " (GPU not float32: reported only)"),
+                "what": f"pages {name}" + ("" if float32 else f" ({gpu_dtype} vs CPU float32)"),
                 "n": len(patch_means),
                 "not_cached": missing,
+                "nonfinite": nonfinite,
+                "patch_count_mismatch": mismatched,
                 "min": worst,
                 "mean": float(np.mean(patch_means)) if patch_means else None,
-                "passed": (worst is not None and worst >= cfg.offload.min_cosine and not missing)
-                if float32
-                else None,
+                "min_patch": worst_patch,
+                "threshold": threshold,
+                "passed": worst is not None
+                and worst >= threshold
+                and not missing
+                and not nonfinite
+                and not mismatched,
             }
         )
     results["passed"] = all(c["passed"] is not False for c in results["checks"])
@@ -348,18 +372,21 @@ def _write_validation(results: dict[str, Any]) -> None:
     lines = [
         "# GPU vs CPU embeddings",
         "",
-        f"Cosine between the cached GPU vectors and the same inputs recomputed on the CPU "
-        f"(threshold {results['min_cosine']}; pages: mean patch cosine per page).",
+        "Cosine between the cached GPU vectors and the same inputs recomputed on the CPU in "
+        f"float32 (threshold {results['min_cosine']}; pages: mean patch cosine per page, its "
+        "minimum over the pages; float16 page vectors: their own threshold; worst patch: the "
+        "lowest single-patch cosine, for information).",
         "",
-        "| check | n | not cached | min | mean | passed |",
-        "|---|---|---|---|---|---|",
+        "| check | n | not cached | NaN/inf | min | mean | worst patch | threshold | passed |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for c in merged["checks"].values():
         fmt = lambda v: "-" if v is None else f"{v:.6f}"  # noqa: E731
         passed = {True: "yes", False: "**no**", None: "-"}[c["passed"]]
         lines.append(
-            f"| {c['what']} | {c['n']} | {c['not_cached']} | {fmt(c['min'])} | {fmt(c['mean'])} "
-            f"| {passed} |"
+            f"| {c['what']} | {c['n']} | {c['not_cached']} | {c.get('nonfinite', '-')} "
+            f"| {fmt(c['min'])} | {fmt(c['mean'])} | {fmt(c.get('min_patch'))} "
+            f"| {c.get('threshold', results['min_cosine'])} | {passed} |"
         )
     (out / "embed_validation.md").write_text("\n".join(lines) + "\n", "utf-8")
 
@@ -483,6 +510,9 @@ def vision_bench(
         "pages": [f"{d} p{p}" for d, p, _ in pages],
         "total_pages": total_pages,
         "runs": runs,
+        # what every later GPU use of each embedder runs with (docrag.index.vision_runtime,
+        # which derives it from "runs" again when it reads this file)
+        "selected": select(runs),
         "colqwen_fp16_vs_fp32_mean_patch_cosine": agreement,
     }
     out = _tables()
@@ -502,6 +532,15 @@ def vision_bench(
             f"{r.get('full_corpus_hours', '-')} h | {r.get('nonfinite_pages', '-')} | "
             f"{r.get('patches_per_page', '-')} | {r.get('gpu_peak_gib', '-')} |"
         )
+    lines += [
+        "",
+        "Selected for every later GPU use (float32 first, then the fastest working): "
+        + (
+            "; ".join(f"{name}: {s['candidate']}" for name, s in report["selected"].items())
+            or "none"
+        )
+        + ".",
+    ]
     if agreement is not None:
         lines += ["", f"ColQwen2.5 float16 vs float32, mean patch cosine: {agreement:.5f}."]
     (out / "vision_bench.md").write_text("\n".join(lines) + "\n", "utf-8")

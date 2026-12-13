@@ -904,7 +904,9 @@ def spend_estimate(
     console.print(f"spend now ${tr.total_usd:.4f}; {family} ${tr.family_usd(family):.4f}")
 
 
-SessionArg = Annotated[str, typer.Argument(help="Session name in configs/kaggle.yaml (0, E, A, B)")]
+SessionArg = Annotated[
+    str, typer.Argument(help="Session name in configs/kaggle.yaml (0, E, A, A2, B)")
+]
 
 
 def _mb(n: int) -> str:

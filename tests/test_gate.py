@@ -49,6 +49,7 @@ def _ready(n_gold: int = 150, labels: int = 40, passed: bool = True) -> dict[str
         {"embedder": "colqwen2.5", "cuda_dtype": "float32", "status": "ok", "nonfinite_pages": 0},
         {"embedder": "colqwen2.5", "cuda_dtype": "float16", "status": "NaN/inf"},  # not used
     ]
+    bench = [{**r, "device_map": "single"} for r in bench]
     _write(out / "A" / "results" / "tables" / "vision_bench.json", json.dumps({"runs": bench}))
     models = [{"model": "m", "verdict": "usable (paid plan)"}]
     _write(out / "E" / "data" / "cache" / "check_models.json", json.dumps({"models": models}))
@@ -119,3 +120,86 @@ def test_vision_arm_is_one_factor_against_pipeline_b() -> None:
     )
     assert arm.vision_index_signature() != ref.vision_index_signature()
     assert arm.run_hash() != ref.run_hash()
+
+
+A_STEPS = [  # Session A as it ran (2026-12-11): its ColQwen2.5 page step failed, the last never ran
+    {"step": "docrag embed-all --texts", "status": "ok"},
+    {"step": "docrag vision-bench", "status": "ok"},
+    {"step": "docrag embed-all --pages colsmol-256m", "status": "ok"},
+    {"step": "docrag embed-validate", "status": "ok"},
+    {"step": "docrag embed-all --pages colqwen2.5", "status": "failed"},
+]
+A2_STEPS = [
+    {"step": "docrag embed-all --pages colqwen2.5", "status": "ok"},
+    {"step": "docrag embed-validate --only colqwen2.5", "status": "ok"},
+]
+
+
+def test_session_a_counts_as_complete_once_a2_ran_what_it_left_undone() -> None:
+    from tests.test_embed_direct import A_BENCH
+
+    inline = _ready()
+    out = get_settings().data_dir / "kaggle" / "outputs"
+    _session("A", pushed=True, started=True, summary={"complete": False, "steps": A_STEPS})
+    _write(out / "A" / "results" / "tables" / "vision_bench.json", json.dumps({"runs": A_BENCH}))
+    smol = {"pages colsmol-256m": {"passed": True, "min": 1.0}}
+    texts = {
+        f"text {e} (max_length 1024)": {"passed": True, "min": 1.0}
+        for e in ("bge-m3", "bge-small", "e5-base")
+    }
+    _write(
+        out / "A" / "results" / "tables" / "embed_validation.json",
+        json.dumps({"checks": {**texts, **smol}}),
+    )
+
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
+    a = _by_name(res)["session A"]
+    assert not a["ok"] and "embed-all --pages colqwen2.5" in a["detail"]
+    assert "embed-validate --only colqwen2.5" in a["detail"] and "A2" in a["detail"]
+
+    # A2 ran both: A is complete; the ColQwen2.5 check is read from A2's output (float16 vs CPU
+    # float32), and the failed float32 benchmark candidate does not count against it
+    _session("A2", pushed=True, started=True, summary={"complete": True, "steps": A2_STEPS})
+    qwen = {"pages colqwen2.5 (float16 vs CPU float32)": {"passed": True, "min": 0.9991}}
+    _write(
+        out / "A2" / "results" / "tables" / "embed_validation.json",
+        json.dumps({"checks": {**texts, **smol, **qwen}}),
+    )
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
+    by = _by_name(res)
+    assert by["session A"]["ok"] and "complete with session A2" in by["session A"]["detail"]
+    assert res["sweep_ok"], res["checks"]
+    assert res["vision_arm"]["validation"] == "passed" and res["vision_arm"]["ok"]
+
+    # a float16 check below its threshold keeps the vision arm out, not the sweep
+    qwen_bad = {"pages colqwen2.5 (float16 vs CPU float32)": {"passed": False, "min": 0.98}}
+    _write(
+        out / "A2" / "results" / "tables" / "embed_validation.json",
+        json.dumps({"checks": {**texts, **smol, **qwen_bad}}),
+    )
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
+    assert res["sweep_ok"] and not res["vision_arm"]["ok"]
+    assert "colqwen2.5 (min cosine 0.980000)" in res["vision_arm"]["validation"]
+
+
+def test_a_page_embedder_with_no_working_gpu_configuration_fails_validation() -> None:
+    inline = _ready()
+    bench = [
+        {
+            "embedder": "colsmol-256m",
+            "cuda_dtype": "float32",
+            "device_map": "single",
+            "status": "ok",
+        },
+        {
+            "embedder": "colqwen2.5",
+            "cuda_dtype": "float32",
+            "device_map": "auto",
+            "status": "error",
+        },
+    ]
+    out = get_settings().data_dir / "kaggle" / "outputs"
+    _write(out / "A" / "results" / "tables" / "vision_bench.json", json.dumps({"runs": bench}))
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
+    assert res["sweep_ok"]  # ColSmol works: the sweep is not affected
+    assert "colqwen2.5 benchmark: no working GPU configuration" in res["vision_arm"]["validation"]

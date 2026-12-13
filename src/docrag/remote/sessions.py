@@ -46,6 +46,9 @@ class SessionConfig(StrictModel):
     # an earlier run stopped: B's finished runs (resume), E's content cache and enriched
     # filings (e_resume)
     resume_dataset: str | None = None
+    # The earlier session whose unfinished steps this one runs (A2 for A): the gate counts
+    # that session complete once this one ran every step it left undone
+    completes: str | None = None
 
 
 class RemoteConfig(StrictModel):
@@ -76,6 +79,8 @@ def load_remote_config(path: Path = REMOTE_CONFIG) -> RemoteConfig:
         for src in s.sources:
             if src not in cfg.sessions or src == name:
                 raise ValueError(f"session {name}: unknown source session {src!r}")
+        if s.completes is not None and (s.completes not in cfg.sessions or s.completes == name):
+            raise ValueError(f"session {name}: completes an unknown session {s.completes!r}")
         if s.resume_dataset is not None and s.resume_dataset not in cfg.datasets:
             raise ValueError(f"session {name}: unknown resume dataset {s.resume_dataset!r}")
         for sec in s.required_secrets:

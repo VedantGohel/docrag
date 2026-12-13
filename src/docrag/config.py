@@ -398,6 +398,9 @@ class OffloadConfig(StrictModel):
     validate_texts: int = Field(200, ge=0)  # per text model, recomputed on CPU at import
     validate_pages: int = Field(5, ge=0)
     min_cosine: float = Field(0.9999, gt=0.0, le=1.0)
+    # float16/bfloat16 page vectors (the dtype vision-bench selected when float32 did not run)
+    # against the CPU's float32: the minimum over the sampled pages of the mean patch cosine
+    min_cosine_half: float = Field(0.995, gt=0.0, le=1.0)
     kaggle_dataset: str = "docrag-embed-input"
     kaggle_kernel: str = "docrag-embed"
     kaggle_accelerator: str = "NvidiaTeslaT4"

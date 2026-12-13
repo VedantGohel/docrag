@@ -119,6 +119,7 @@ offload:
   validate_texts: 200            # per text model, recomputed on this CPU at import
   validate_pages: 5
   min_cosine: 0.9999
+  min_cosine_half: 0.995          # float16 page vectors vs CPU float32 (min over pages of the mean patch cosine)
   kaggle_dataset: docrag-embed-input
   kaggle_kernel: docrag-embed
   kaggle_accelerator: NvidiaTeslaT4   # GPU T4 x2
@@ -332,6 +333,7 @@ models:
       backend: colpali
       arch: qwen2_5
       dim: 128
-      # ~3.8B parameters: float32 needs ~15 GB, more than one T4 holds, so it is spread over
-      # both T4s of a Kaggle "T4 x2" session (float16 fits one but can overflow to NaN)
+      # ~3.8B parameters: float32 needs ~15 GB, more than one T4 holds. On a GPU the dtype and
+      # placement are the ones `docrag vision-bench` selected (index/vision_runtime.py): float32
+      # spread over both T4s failed in Session A, float16 on one T4 worked (PROGRESS.md D51)
       device_map: auto

@@ -46,17 +46,31 @@ class FakeText:
 
 
 class FakePages:
-    def __init__(self, hf_id: str, dim: int = 128, dtype: str = "float32", nan: bool = False):
+    """A page model: vectors seeded by the image; ``noise`` makes a 'CPU float32' that differs
+    from the 'GPU float16' vectors by that much."""
+
+    def __init__(
+        self,
+        hf_id: str,
+        dim: int = 128,
+        dtype: str = "float32",
+        nan: bool = False,
+        noise: float = 0.0,
+    ):
         self.model_id, self.dim, self.effective_dtype, self.nan = hf_id, dim, dtype, nan
+        self.noise = noise
 
     def embed_images(self, images: Sequence[Image.Image]) -> list[np.ndarray]:
         out = []
         for img in images:
             seed = int.from_bytes(np.asarray(img).tobytes()[:8].ljust(8, b"\0"), "little")
-            mv = np.random.default_rng(seed).normal(size=(6, self.dim)).astype(np.float32)
+            rng = np.random.default_rng(seed)
+            mv = rng.normal(size=(6, self.dim)).astype(np.float32)
+            if self.noise:
+                mv = mv + self.noise * np.random.default_rng(seed + 1).normal(size=mv.shape)
             if self.nan:
                 mv[0, 0] = np.nan
-            out.append(mv)
+            out.append(mv.astype(np.float32))
         return out
 
 
@@ -138,7 +152,7 @@ def test_pages_cache_validate_and_stop_on_nan(
         inline,
         embedder="colsmol-256m",
         cache=cache,
-        embedder_factory=lambda: FakePages(hf),
+        embedder_factory=lambda vm: FakePages(hf),
     )
     n_pages = rep["pages"]
     assert n_pages > 0 and rep["namespace"] == f"vemb:{hf}" and rep["dtype"] == "float32"
@@ -147,7 +161,7 @@ def test_pages_cache_validate_and_stop_on_nan(
         inline,
         embedder="colsmol-256m",
         cache=cache,
-        embedder_factory=lambda: FakePages(hf),
+        embedder_factory=lambda vm: FakePages(hf),
     )
     assert again["pages"] == 0  # everything cached
 
@@ -169,7 +183,7 @@ def test_pages_cache_validate_and_stop_on_nan(
             inline,
             embedder="colqwen2.5",
             cache=ContentCache(tmp_path / "c2"),
-            embedder_factory=lambda: FakePages(qwen.hf_id, nan=True),
+            embedder_factory=lambda vm: FakePages(qwen.hf_id, nan=True),
         )
 
 
@@ -192,8 +206,13 @@ def test_vision_bench_reports_each_candidate(
     assert status["colqwen2.5 float16 (single)"] == "NaN/inf"
     ok = rep["runs"][0]
     assert ok["full_corpus_hours"] >= 0 and ok["nonfinite_pages"] == 0 and rep["total_pages"] > 0
+    # only ColSmol worked here: ColQwen2.5 has no selection, so its page step would be refused
+    assert {k: v["candidate"] for k, v in rep["selected"].items()} == {
+        "colsmol-256m": "colsmol-256m float32 (single)"
+    }
     md = (get_settings().results_dir / "tables" / "vision_bench.md").read_text("utf-8")
     assert "| colsmol-256m float32 (single) | ok |" in md
+    assert "Selected for every later GPU use" in md
 
 
 def test_time_budget(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -212,3 +231,168 @@ def test_time_budget(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert "DOCRAG_DEADLINE_TS" not in runner.session_environment(
         cfg.session("0"), "0", tmp_path, "o", None
     )
+
+
+# Session A's benchmark as it ran (2026-12-11, two T4s): ColQwen2.5 float32 spread over both
+# GPUs failed, float16 on one GPU worked
+A_BENCH = [
+    {
+        "candidate": "colsmol-256m float32 (single)",
+        "embedder": "colsmol-256m",
+        "cuda_dtype": "float32",
+        "device_map": "single",
+        "hf_id": "vidore/colSmol-256M",
+        "seconds_per_page": 1.637,
+        "nonfinite_pages": 0,
+        "status": "ok",
+    },
+    {
+        "candidate": "colqwen2.5 float32 (auto)",
+        "embedder": "colqwen2.5",
+        "cuda_dtype": "float32",
+        "device_map": "auto",
+        "hf_id": "vidore/colqwen2.5-v0.2",
+        "status": "error: RuntimeError: Expected all tensors to be on the same device",
+    },
+    {
+        "candidate": "colqwen2.5 float16 (single)",
+        "embedder": "colqwen2.5",
+        "cuda_dtype": "float16",
+        "device_map": "single",
+        "hf_id": "vidore/colqwen2.5-v0.2",
+        "seconds_per_page": 0.876,
+        "nonfinite_pages": 0,
+        "status": "ok",
+    },
+]
+
+
+def _write_bench(runs: list[dict[str, Any]]) -> Path:
+    path = get_settings().results_dir / "tables" / "vision_bench.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"runs": runs}), encoding="utf-8")
+    return path
+
+
+def test_the_benchmark_drives_the_page_run_on_the_gpu(
+    corpus: tuple[Path, Path],  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """The page step runs ColQwen2.5 as vision-bench selected it (float16, one GPU), never the
+    configured float32 over two GPUs the benchmark saw fail; a rerun resumes from the cache."""
+    from docrag.index.vision_index import ColPaliEmbedder, get_vision_embedder
+    from docrag.index.vision_runtime import NoWorkingRuntime
+
+    inline = enriched_corpus(corpus[0], vision_docs=1)
+    cfg = load_config(DEFAULT_BASE_CONFIG, inline={**inline, "vision.embedder": "colqwen2.5"})
+    configured = cfg.vision_embedder_model
+    assert configured.cuda_dtype == "float32" and configured.device_map == "auto"
+    bench = _write_bench(A_BENCH)
+    built: list[Any] = []
+
+    def factory(vm: Any) -> FakePages:
+        built.append(vm)
+        return FakePages(vm.hf_id, dtype=vm.cuda_dtype)
+
+    cache = ContentCache(tmp_path / "cache")
+    rep = direct.embed_all_pages(
+        DEFAULT_BASE_CONFIG,
+        inline,
+        embedder="colqwen2.5",
+        device="cuda",
+        cache=cache,
+        embedder_factory=factory,
+    )
+    assert [(vm.cuda_dtype, vm.device_map) for vm in built] == [("float16", "single")]
+    assert rep["dtype"] == "float16" and rep["device_map"] == "single" and rep["pages"] > 0
+    assert rep["namespace"] == f"vemb:{configured.hf_id}@float16"
+    again = direct.embed_all_pages(
+        DEFAULT_BASE_CONFIG,
+        inline,
+        embedder="colqwen2.5",
+        device="cuda",
+        cache=cache,
+        embedder_factory=factory,
+    )
+    assert again["pages"] == 0  # pages cached in float16 are found: a rerun resumes
+
+    # Session B's index and queries use the same runtime, so they find these vectors
+    emb = get_vision_embedder(cfg, device="cuda")
+    assert isinstance(emb, ColPaliEmbedder) and emb._model is None  # nothing loaded
+    assert emb.effective_dtype == "float16" and emb.model_cfg.device_map == "single"
+    cpu = get_vision_embedder(cfg, device="cpu")
+    assert isinstance(cpu, ColPaliEmbedder) and cpu.effective_dtype == "float32"
+    colsmol = load_config(DEFAULT_BASE_CONFIG, inline=inline)
+    smol = get_vision_embedder(colsmol, device="cuda")
+    assert isinstance(smol, ColPaliEmbedder) and smol.effective_dtype == "float32"
+
+    # no benchmark: the configured values; a benchmark where nothing worked: refused
+    bench.unlink()
+    assert get_vision_embedder(cfg, device="cuda").model_cfg.device_map == "auto"  # type: ignore[attr-defined]
+    _write_bench([r for r in A_BENCH if r["cuda_dtype"] != "float16"])
+    built.clear()
+    with pytest.raises(NoWorkingRuntime, match=r"no working GPU configuration for colqwen2\.5"):
+        direct.embed_all_pages(
+            DEFAULT_BASE_CONFIG,
+            inline,
+            embedder="colqwen2.5",
+            device="cuda",
+            cache=ContentCache(tmp_path / "c3"),
+            embedder_factory=factory,
+        )
+    assert built == []  # refused before any model is loaded
+
+
+def test_float16_pages_are_checked_against_cpu_float32(
+    corpus: tuple[Path, Path],  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    inline = enriched_corpus(corpus[0], vision_docs=1)
+    hf = load_config(DEFAULT_BASE_CONFIG).models.vision_embedders["colqwen2.5"].hf_id
+    _write_bench(A_BENCH)
+    cache = ContentCache(tmp_path / "cache")
+    direct.embed_all_pages(
+        DEFAULT_BASE_CONFIG,
+        inline,
+        embedder="colqwen2.5",
+        device="cuda",
+        cache=cache,
+        embedder_factory=lambda vm: FakePages(hf, dtype=vm.cuda_dtype),
+    )
+
+    def check(cpu: FakePages) -> dict[str, Any]:
+        res = direct.validate(
+            DEFAULT_BASE_CONFIG,
+            inline,
+            only=["colqwen2.5"],
+            cache=cache,
+            vision_factory=lambda: cpu,
+        )
+        (c,) = res["checks"]
+        assert c["what"] == "pages colqwen2.5 (float16 vs CPU float32)"
+        assert c["threshold"] == 0.995 and c["n"] + c["nonfinite"] > 0
+        return c
+
+    close = check(FakePages(hf, noise=0.01))  # fp16-sized differences: cosine ~0.9999
+    assert close["passed"] and 0.995 < close["min"] < 1.0 and close["min_patch"] <= close["min"]
+    far = check(FakePages(hf, noise=0.2))  # cosine ~0.98: fails the float16 threshold
+    assert far["passed"] is False and far["min"] < 0.995
+    nan = check(FakePages(hf, nan=True))
+    assert nan["passed"] is False and nan["nonfinite"] > 0
+    md = (get_settings().results_dir / "tables" / "embed_validation.md").read_text("utf-8")
+    assert "| pages colqwen2.5 (float16 vs CPU float32) |" in md and "| 0.995 |" in md
+
+
+def test_the_benchmark_records_its_selection() -> None:
+    from docrag.index.vision_runtime import select
+
+    chosen = select(A_BENCH)
+    assert {k: (v["cuda_dtype"], v["device_map"]) for k, v in chosen.items()} == {
+        "colsmol-256m": ("float32", "single"),
+        "colqwen2.5": ("float16", "single"),
+    }
+    # float32 wins over a faster float16 when both work (it matches the CPU reference)
+    both = [*A_BENCH[:1], {**A_BENCH[1], "status": "ok", "seconds_per_page": 2.0}, A_BENCH[2]]
+    assert select(both)["colqwen2.5"]["cuda_dtype"] == "float32"
+    nan16 = [{**r, "nonfinite_pages": 3} if r["cuda_dtype"] == "float16" else r for r in A_BENCH]
+    assert "colqwen2.5" not in select(nan16)

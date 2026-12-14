@@ -119,6 +119,20 @@ sessions:
     expected_hours: 2.5
     time_budget_hours: 6.0
 
+  G2:
+    slug: docrag-sg2-questions
+    title: DocRAG SG2 Questions
+    what: Candidate questions round 2 (PROGRESS D55), about 30 multi_hop and 15 unanswerable with the same generator, seeded sampling and prompts as round 1 plus a rule each (two elements of the filing; no PDF occurrence of the key term or its synonyms); CPU only, Gemini calls, at most $0.45
+    gpu: false
+    datasets: [raw, state]
+    sources: ["E"]                 # E's parsed filings, page images and round 1's candidates
+    required_secrets: [GEMINI_API_KEY]
+    steps:
+      - [eval-candidates, --round, "2"]
+    summary_files: [summary.json, summary.md, ledgers.json, data/eval/candidates_round2.jsonl, data/eval/candidates_round2.summary.json, data/eval/candidates_round2.dropped.jsonl]
+    expected_hours: 0.7
+    time_budget_hours: 2.0
+
   B:
     slug: docrag-sb-sweep
     title: DocRAG SB Sweep

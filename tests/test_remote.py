@@ -38,6 +38,10 @@ def test_sessions_config_is_valid() -> None:
     assert a2.steps == cfg.session("A").steps[-2:]
     assert cfg.session("B").sources == ["A", "A2"]
     assert set(e.required_secrets) == {"MISTRAL_API_KEY", "GEMINI_API_KEY"}
+    g2 = cfg.session("G2")  # candidates round 2: Gemini only, from E's output, CPU
+    assert not g2.gpu and g2.sources == ["E"] and g2.required_secrets == ["GEMINI_API_KEY"]
+    assert g2.steps == [["eval-candidates", "--round", "2"]] and g2.completes is None
+    assert "data/eval/candidates_round2.jsonl" in g2.summary_files
     with pytest.raises(KeyError, match="unknown session"):
         cfg.session("Z")
 

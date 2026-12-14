@@ -66,14 +66,36 @@ kaggle.com, go to **Add-ons -> Secrets** and tick `MISTRAL_API_KEY`, `GEMINI_API
 | 6 | Model check (already run on the laptop; it is light) | `uv run docrag check-models` | laptop + APIs | 2 min |
 | 7 | **Session E** (CPU, no GPU hours): check-models, real enrichment, naive-baseline parse, candidate questions, the review pack, the quota plan with real counts | `push E`, then start it from the editor (Secrets, Save & Run All), `fetch E` | Kaggle CPU + APIs | ~4 h (estimate) |
 | 8 | Review pack to the laptop: the candidates with a pre-rendered review crop each, the enriched parse and the chart crops (sizes shown first; installed into `data/`, never replacing a different local file without `--overwrite`) | `uv run docrag kaggle fetch E --review` | laptop | ~10 min |
-| 9 | Review candidates; label charts | `uv run docrag eval-review`, `uv run docrag chart-label` | you | ~6.5 h + ~2 h |
+| 9 | Review candidates (with the pre-screen; every decision yours); label charts | `uv run docrag eval-review --target 150 --assist --reviewer <you>`, `uv run docrag chart-label` | you | ~6.5 h + ~2 h |
 | 10 | **Session A** (GPU, while you review): every embedding of the 13 text indexes (two-pass semantic chunking) in fp32 into the content cache, the ColSmol vs ColQwen2.5 benchmark, ColSmol and then ColQwen2.5 page embeddings for all 60 filings, the GPU-vs-CPU check (200 texts per model, 5 pages per page model); stops cleanly at its 11 h budget | `push A --run` (no keys), `fetch A` | Kaggle T4 x2 | ~9 h (estimate) |
-| 10b | **Session A2** (GPU, `docrag-sa2-colqwen`): Session A's two unfinished steps, the ColQwen2.5 page embeddings of all 60 filings and their check, in the dtype and placement the benchmark selected (float16 on one T4; float32 over two T4s failed in A, PROGRESS.md D51); it mounts A's output and keeps it in its own, so Session B gets A's data from A2 without copying it twice; pages already cached are skipped, so a rerun resumes | `push A2 --run` (no keys), `fetch A2` | Kaggle T4 x2 | ~1.6 h + the CPU check |
+| 10b | **Session A2** (GPU, `docrag-sa2-colqwen`): Session A's two unfinished steps, the ColQwen2.5 page embeddings of all 60 filings and their check, in the dtype and placement the benchmark selected (float16 on one T4; float32 over two T4s failed in A, PROGRESS.md D51); it mounts A's output and keeps it in its own, so Session B gets A's data from A2 without copying it twice; pages already cached are skipped, so a rerun resumes; a page whose float16 vectors overflow (NaN/inf) is recomputed in float32 on the CPU, at most 40 (PROGRESS.md D54) | `push A2 --run` (no keys), `fetch A2` | Kaggle T4 x2 | ~0.5 h copying A + ~1.6 h + the CPU pages and check |
+| 10c | **Session G2** (CPU, `docrag-sg2-questions`): candidate questions round 2, about 30 multi_hop and 15 unanswerable (PROGRESS.md D55); mounts E's output; needs GEMINI_API_KEY, so it is pushed with `--prepare` and started from the editor (Edit, Add-ons, Secrets: tick GEMINI_API_KEY, Accelerator: None, Save Version, Save & Run All); at most $0.45 | `push G2 --prepare`, then the editor; `fetch G2` | Kaggle CPU | ~0.7 h |
 | 11 | Gate 2: `docrag gate` (goldset >= 150 verified, 40 chart labels, Session A's check passed (A counts as complete once A2 ran what it left undone; float16 page vectors >= 0.995 against CPU float32), no billing stop, worst-case sweep cost <= 85% of what is left of each provider's real balance and cap; with `--vision-arm`, the ColQwen2.5 arm's extra cost too) and `docrag ablate --dry-run` | `uv run docrag gate`, `uv run docrag ablate --dry-run` | laptop | - |
 | 12 | Upload the verified goldset and chart labels (dataset `docrag-eval`); **Session B** (GPU, `docrag-sb-sweep`): every index from Session A's cache on the scratch disk, the sweep (25 runs, 26 with the vision arm), the report, a demo screenshot; the output is results/ only. If it stops (time budget 10.5 h, checked between runs): `fetch B --large`, `upload resume`, `push B --resume` and start it from the editor again; it skips the finished runs | `uv run docrag kaggle upload eval`, `push B`, start it from the editor (Secrets, Save & Run All), `fetch B --large` | Kaggle T4 + APIs | ~6 h (estimate) |
 | 13 | Sanity check, then judge validation, final report, docs, commit results | `uv run docrag judge-validate`, `uv run docrag report` | you / laptop | ~1 h + writing |
 
 The times above are estimates until the sessions run.
+
+## Making the repository private later (not done)
+
+The repository stays public for now: every session notebook runs `git clone` of
+https://github.com/VedantGohel/docrag without credentials and checks out the pinned commit
+(`kaggle/session.py`). If it were made private, that clone would fail and every later session would
+stop at install. What it would take, without breaking Sessions A2 and B:
+
+* **Code as a private Kaggle dataset (recommended).** Upload the pinned commit's files
+  (`git archive <commit>`, a few MB) as a private dataset (e.g. `docrag-code`) before each push,
+  attach it like `docrag-raw`, and let `kaggle/session.py` copy it instead of cloning. No credential
+  reaches Kaggle, and sessions started with `kaggle kernels push --run` (0, A, A2) keep working.
+* **A read-only GitHub token as a Kaggle Secret.** A fine-grained token limited to this repository
+  with read-only Contents access and a short expiry, stored as a Kaggle Secret and used only for the
+  clone (never printed, removed from the git remote afterwards). Kaggle gives secrets only to runs
+  started from the notebook editor, so sessions now started from the CLI would have to be started
+  from the editor as well.
+* **Timing.** A running session has already cloned, but a queued one clones when it starts: switch
+  only when no session is queued or about to be pushed (after Session B, or between sessions).
+* **Elsewhere.** GitHub Actions on a private repository uses the account's included minutes, and the
+  README's CI badge needs sign-in to show.
 
 ## Rules on the laptop
 

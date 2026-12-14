@@ -64,7 +64,18 @@ element ids it used; ids not on that page are dropped. Near-duplicate questions 
 Target mix for 260 candidates: text_lookup 20%, table_lookup 25%, chart_reading 25%,
 multi_hop 15%, numeric_computation 10%, unanswerable 5%. Target after review: 150 survivors.
 
-### 3.3 Human verification
+Round 2 (PROGRESS.md D55). The pre-screen left multi_hop and unanswerable short of their quotas:
+most round-1 multi_hop candidates were single lookups, and 9 of the 13 unanswerable ones are
+answered in the filing. A second round adds about 30 multi_hop and 15 unanswerable candidates with
+the same generator, prompts and seeded page sampling (seed 43; pages round 1 used are left out),
+plus one rule per category checked in code before a candidate is kept. A multi_hop question must
+combine two facts from the same filing in two different elements of the page; one citing fewer
+than two is dropped. An unanswerable question must be plausible for that filing, and the
+generator names its key term and at least two synonyms; every term is searched in the whole
+filing's PDF text (any case; hyphens, spaces and line breaks alike; plurals and longer word forms
+count), and a question is dropped if any term occurs. Dropped proposals are kept with their reason.
+
+### 3.3 Verification by the author
 
 `docrag eval-review` shows each candidate with the source page (gold elements outlined) in the
 system image viewer. Decisions: accept, edit (answer, type, tolerance, category, difficulty,
@@ -78,7 +89,9 @@ resumed review continues as an uninterrupted one), candidates within a category 
 shuffle, a category at its quota is not offered again, and the review stops at 150 verified,
 never more. Shortfall rule: a category that runs out of candidates below its quota keeps what it
 has, and its unfilled slots go to the categories that still have candidates, in proportion to
-their targets (largest remainder); the review announces it. The sweep is costed for the verified
+their targets (largest remainder); the review announces it. With `--assist`, a candidate whose proposed edit moves it
+to another category is drawn for that category, so it is not offered while that category is at
+its quota. The sweep is costed for the verified
 count, so verifying far more than planned would not fit the budget (PROGRESS.md D48).
 
 Retrieval searches all 60 filings, and most generated questions do not name the company or the
@@ -87,6 +100,20 @@ its filing with one fixed prefix, "In Alphabet's fiscal 2024 Form 10-K: ...", ad
 goldset is written and shown as such in the review, the same for every question and pipeline
 (PROGRESS.md D50). For unanswerable candidates the review also shows the filing's PDF path and
 the elements with the most keyword hits, so the reviewer can confirm the answer is absent.
+
+Every candidate is pre-screened before the author sees it (`data/eval/prescreen.jsonl`): the
+answer checked against the evidence (numbers digit by digit, with units and the year column), the
+question checked for one clear answer and the right category, page-number and unspecific questions
+flagged, "the page / table / chart" given a specific rewording, unanswerable candidates searched in
+the PDF for the key term and synonyms, near-duplicates flagged, and the crop looked at for every
+chart and table question. Each pre-screen record holds a recommendation (accept, edit, reject), any
+proposed edit and its evidence (a quote or number and its page). `docrag eval-review --target 150
+--assist` shows it next to the candidate; the author types every decision (Enter alone does
+nothing; `p` takes the proposed edit as shown), the goldset records the author as `verified_by`
+and carries nothing from the pre-screen (PROGRESS.md D53). The author's review protocol: reject
+questions that ask for page numbers or cannot be made specific, reword "the page / table / chart"
+when the fix is obvious, reject unanswerable candidates whose answer is in the filing (no
+reclassification), accept only after checking the answer against the evidence (D52).
 
 Final goldset composition: **[TBD]** (per category, per answer type, per difficulty; see
 `docs/DATASHEET.md`).
@@ -135,9 +162,11 @@ tends to prefer that family's phrasing and errors (self-preference). Only string
 judged; numeric, boolean and unanswerable questions are scored without the LLM.
 
 `docrag judge-validate` samples 50 judged string answers from the base run (seeded), shows the
-human the question, gold answer and prediction **without** the judge's verdict, and records a
-correct/incorrect label. The labels are stored in `results/runs.duckdb`, so `docrag report`
-regenerates the kappa table. Cohen's kappa between human and judge is reported in the README; if
+author the question, gold answer and prediction **without** the judge's verdict, and records the
+author's correct/incorrect label. After Session B the 50 items are pre-labelled with evidence in a
+separate pre-screen file, made without the judge's verdict too; `--assist` shows that suggestion,
+and the author confirms each label explicitly: the labels are the author's. The labels are stored in `results/runs.duckdb`, so `docrag report`
+regenerates the kappa table. Cohen's kappa between the author and the judge is reported in the README; if
 kappa < 0.6 the README says so and judge-based numbers are flagged as weak.
 
 Result: kappa = **[TBD]** on n = **[TBD]**.

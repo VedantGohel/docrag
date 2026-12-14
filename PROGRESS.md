@@ -568,6 +568,66 @@ Profile name: `cpu_api` (see `results/env.json`).
   table / the chart" wording into a specific reference when the fix is obvious; **rejects**
   "unanswerable" candidates whose answer is in the filing (no reclassification into another
   category); and **accepts** only after checking the answer against the evidence shown.
+- **D53 (pre-screen; every final decision is the author's; 2026-12-13)** A pre-screening tool
+  checked every candidate with the protocol of D52 (answer against the evidence digit by digit with
+  units and the year column; one clear answer; right category; page-number and unspecific questions
+  flagged; "the page/table/chart" reworded; unanswerable candidates searched in the PDF for the key
+  term and synonyms; near-duplicates flagged; the crop looked at for every chart and table question)
+  and suggested a decision with evidence (quote or number and page) in `data/eval/prescreen.jsonl`,
+  never in the goldset. `docrag eval-review --assist` shows the suggestion; the author types every
+  decision (Enter alone does nothing; `p` takes a proposed edit as shown), and the goldset records
+  the author as `verified_by`. The judge validation follows the same pattern after Session B:
+  pre-labels with evidence in a separate file, made without the judge's verdict, each label
+  confirmed by the author. Every final decision, in the goldset and in the judge validation, is the
+  author's. The repository stays public (the session notebooks clone it); docs/KAGGLE.md lists what
+  making it private would take.
+- **D54 (float16 overflow pages recomputed in CPU float32; 2026-12-14)** Session A2's first run
+  (2026-12-13, version 1, 3c4299b, 2 x T4, 0.6 h) stopped in its page step: after ~430 finite pages
+  (0.85 s/page), ColQwen2.5 in float16 returned NaN/inf on ABBV_2024 p90, an ordinary letter-size
+  table page, so this is float16 overflow on the content, not padding; the guard stopped the step
+  and nothing non-finite was cached. The benchmark's 5 sample pages had not hit it. Now a page
+  whose float16 vectors are NaN/inf is recomputed in float32 on the CPU (the reference the float16
+  vectors are checked against) and cached under the same `@float16` namespace, so the index finds
+  every page; each one is listed in `fallback-<embedder>.jsonl` and in the `cpu_float32_fallback`
+  block of `embed_pages_<embedder>.json`. At most `offload.max_cpu_fallback_pages` = **40** pages
+  (~0.6% of the corpus; over reruns): past that, or if the CPU float32 vectors are not finite
+  either, the step stops, and switching dtype or GPU is the owner's call. A float32 run never
+  falls back. The float16 check leaves a sampled page that was recomputed out of its count
+  (`cpu_fallback`), since it would compare float32 with float32.
+- **D55 (candidate generation round 2; 2026-12-14)** The pre-screen of round 1 (259 candidates,
+  Session E, seed 42, $0.17) left multi_hop at 13 of 22 and unanswerable at 4 of 8. The owner chose
+  to generate more instead of the shortfall rule (pre-approved up to $0.50): about 30 multi_hop
+  and 15 unanswerable with the same generator (gemini-3.5-flash-lite), prompts and seeded page
+  sampling, **seed 43**, pages round 1 used left out, plus one rule each, checked in code:
+  multi_hop combines two facts from the same filing in two different elements (fewer than two
+  cited: dropped); unanswerable must be plausible for the filing, with its key term and at least
+  two synonyms searched in the whole filing's PDF text (any occurrence: dropped). Pages planned at
+  2x (multi_hop) and 4x (unanswerable) the target; at most $0.45 of new calls. It runs in Session
+  **G2** (docrag-sg2-questions, CPU, GEMINI_API_KEY, mounts E's output; started from the editor
+  for the secret) into `data/eval/candidates_round2.jsonl` (`.dropped.jsonl`, `.summary.json`),
+  qids from c0260; round 1's file is only read. The new candidates are pre-screened like round 1
+  and appended to `data/eval/candidates.jsonl` (backed up first). Until they are in the queue the
+  shortfall slots are not redistributed (multi_hop and unanswerable stay open at 22 and 8). With
+  `--assist` a candidate is drawn for the category its proposed edit puts it in, so one moved into
+  a category already at its quota is not offered (round 1 would otherwise end with about 51 table
+  lookups for a quota of 37). Gate 2 waits for 150 confirmed, with the mix as close to 30/37/38/
+  22/15/8 as the candidates allow. Result: Session G2 (5d8d97f, CPU, editor-started with
+  GEMINI_API_KEY) ran about 11:17-11:29 UTC; seed 43, 131 round-1 pages left out, 60 pages planned,
+  34 requests, $0.05 (Google; the run stops itself at $0.45, the owner pre-approved $0.50). Kept
+  30 multi_hop and 15 unanswerable (c0260-c0304, no shortfall); dropped 22 (2 multi_hop citing
+  fewer than two distinct elements, 20 unanswerable whose key term or a synonym occurs in the
+  filing), listed in `candidates_round2.dropped.jsonl`. Review crops were drawn locally from the
+  45 gold or source pages only (PyMuPDF at 200 dpi, gold boxes as in eval-review); the 45 were
+  appended to `data/eval/candidates.jsonl` after a byte copy (`candidates.backup-2026-12-14-
+  round1.jsonl`), round-1 lines untouched. Pre-screen (same protocol): 17 accept, 10 edit,
+  18 reject. Multi_hop: 18 kept as multi_hop; 2 KO questions had a wrong premise (2024 charges
+  applied to the 2022 segment table) and are proposed as two-page questions on the 2024 table;
+  rejects are layout, trivial, meaningless-sum and near-duplicate questions. Unanswerable: a
+  wider PDF search than the generator's found 5 of the 15 answerable after all (employee counts,
+  dividends), 3 are not plausible for the filing (crypto, quantum computing, space tourism at
+  Coca-Cola), 2 repeat an existing question (CEO pay, retailer R&D); 5 accepted. With every
+  recommendation followed, the restarted review reaches 150 at exactly 30/37/38/22/15/8 in about
+  80 more decisions (simulated from the owner's 103 decisions at the time).
 
 ## Phase log
 

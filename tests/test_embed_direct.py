@@ -15,6 +15,7 @@ from PIL import Image
 
 from docrag.config import DEFAULT_BASE_CONFIG, get_settings, load_config
 from docrag.index.embedders import embedding_key, embedding_namespace
+from docrag.ingest.render import page_image_path
 from docrag.offload import direct
 from docrag.offload.export import TextJob, export_offload
 from docrag.remote import runner
@@ -381,6 +382,108 @@ def test_float16_pages_are_checked_against_cpu_float32(
     assert nan["passed"] is False and nan["nonfinite"] > 0
     md = (get_settings().results_dir / "tables" / "embed_validation.md").read_text("utf-8")
     assert "| pages colqwen2.5 (float16 vs CPU float32) |" in md and "| 0.995 |" in md
+
+
+class OverflowPages(FakePages):
+    """'GPU float16' vectors that overflow (inf) on the first page of every batch."""
+
+    def embed_images(self, images: Sequence[Image.Image]) -> list[np.ndarray]:
+        out = super().embed_images(images)
+        out[0][0, 0] = np.inf
+        return out
+
+
+def test_float16_overflow_pages_are_recomputed_in_cpu_float32(
+    corpus: tuple[Path, Path],  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """Session A2: ColQwen2.5 in float16 returned NaN on one page in ~430. Such a page is
+    recomputed in float32 on the CPU (the reference), cached where the index looks, listed, and
+    left out of the float16 check; past the limit, or NaN on the CPU too, the step stops."""
+    from docrag.index.vision_index import multivector_from_cache
+
+    # one page per batch: every page overflows (OverflowPages), so there are several to redo
+    inline = {**enriched_corpus(corpus[0], vision_docs=1), "offload.gpu_vision_batch_size": 1}
+    cfg = load_config(DEFAULT_BASE_CONFIG, inline={**inline, "vision.embedder": "colqwen2.5"})
+    hf = cfg.vision_embedder_model.hf_id
+    _write_bench(A_BENCH)
+    cache = ContentCache(tmp_path / "cache")
+    loaded: list[str] = []
+
+    def cpu(nan: bool = False) -> Any:
+        def make() -> FakePages:
+            loaded.append("cpu float32")
+            return FakePages(hf, nan=nan)  # the CPU reference: float32, no overflow
+
+        return make
+
+    def run(c: ContentCache, extra: dict[str, Any] | None = None, nan: bool = False) -> Any:
+        return direct.embed_all_pages(
+            DEFAULT_BASE_CONFIG,
+            {**inline, **(extra or {})},
+            embedder="colqwen2.5",
+            device="cuda",
+            cache=c,
+            embedder_factory=lambda vm: OverflowPages(hf, dtype=vm.cuda_dtype),
+            fallback_factory=cpu(nan),
+        )
+
+    rep = run(cache)
+    fb = rep["cpu_float32_fallback"]
+    batches = rep["pages"]
+    assert rep["dtype"] == "float16" and fb["pages"] == batches == len(fb["list"]) >= 2
+    assert fb["limit"] == 40 and loaded == ["cpu float32"]  # the CPU model is loaded once
+    log_path = direct._validate_dir(cfg) / "fallback-colqwen2.5.jsonl"
+    redone = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines()]
+    assert {r["gpu_dtype"] for r in redone} == {"float16"} and len(redone) == batches
+    for r in redone:  # cached under the float16 namespace, with the CPU's finite vectors
+        cached = multivector_from_cache(cache.get(rep["namespace"], r["key"]))
+        img = Image.open(page_image_path(r["doc_id"], r["page"], cfg.ingest.dpi)).convert("RGB")
+        assert np.isfinite(cached).all()
+        assert np.array_equal(cached, FakePages(hf).embed_images([img])[0])
+    again = run(cache)
+    assert again["pages"] == 0 and again["cpu_float32_fallback"]["pages"] == batches
+
+    # the float16 check leaves the recomputed pages out (they are float32 already)
+    res = direct.validate(
+        DEFAULT_BASE_CONFIG,
+        inline,
+        only=["colqwen2.5"],
+        cache=cache,
+        vision_factory=lambda: FakePages(hf, noise=0.01),
+    )
+    (c,) = res["checks"]
+    sample_path = direct._validate_dir(cfg) / "pages-colqwen2.5.jsonl"
+    sample = {json.loads(x)["key"] for x in sample_path.read_text(encoding="utf-8").splitlines()}
+    in_sample = len(sample & {r["key"] for r in redone})
+    assert c["cpu_fallback"] == in_sample and c["n"] == len(sample) - in_sample
+    assert c["nonfinite"] == 0
+
+    # the limit counts the pages earlier runs recomputed; NaN on the CPU as well stops at once
+    with pytest.raises(direct.NonFiniteVectors, match="max_cpu_fallback_pages"):
+        run(ContentCache(tmp_path / "c2"), {"offload.max_cpu_fallback_pages": batches})
+    assert len(log_path.read_text(encoding="utf-8").splitlines()) == batches  # none past it
+    log_path.unlink()
+    loaded.clear()
+    with pytest.raises(direct.NonFiniteVectors, match="max_cpu_fallback_pages = 0"):
+        run(ContentCache(tmp_path / "c3"), {"offload.max_cpu_fallback_pages": 0})
+    assert loaded == [] and not log_path.exists()  # limit 0: no CPU model, no page redone
+    with pytest.raises(direct.NonFiniteVectors, match="and in CPU float32"):
+        run(ContentCache(tmp_path / "c4"), nan=True)
+
+    # a float32 run has nothing to fall back to: NaN stops it without loading a CPU model
+    loaded.clear()
+    with pytest.raises(direct.NonFiniteVectors, match=r"in float32$"):
+        direct.embed_all_pages(
+            DEFAULT_BASE_CONFIG,
+            inline,
+            embedder="colsmol-256m",
+            device="cuda",
+            cache=ContentCache(tmp_path / "c5"),
+            embedder_factory=lambda vm: OverflowPages(vm.hf_id),
+            fallback_factory=cpu(),
+        )
+    assert loaded == []
 
 
 def test_the_benchmark_records_its_selection() -> None:

@@ -26,7 +26,7 @@ from docrag.index.store import (
     read_jsonl,
     write_jsonl,
 )
-from docrag.index.vision_runtime import vision_runtime
+from docrag.index.vision_runtime import effective_dtype, vision_runtime
 from docrag.ingest.layout import clean_text, page_texts
 from docrag.ingest.render import page_image_path, render_document
 from docrag.ingest.textrepair import repair_mojibake
@@ -62,6 +62,25 @@ def multivector_from_cache(value: dict[str, Any]) -> np.ndarray:
     return np.frombuffer(value["vec"], dtype=np.float32).reshape(value["shape"])
 
 
+class HalfPrecisionPages(RuntimeError):
+    """Page vectors in float16/bfloat16 are never indexed or queried: they stay out of every
+    reported result (ColQwen2.5 float16 failed its check against CPU float32, PROGRESS.md D56)."""
+
+
+def outputs_to_input_device(model: Any) -> Any:
+    """Spread over two GPUs, colpali's ColQwen2.5 projects the last hidden states on the GPU
+    holding the last layers, then multiplies them by the attention mask, which stays where the
+    inputs were sent (``model.device``, the first GPU): "Expected all tensors to be on the same
+    device ... cuda:1 and cuda:0" (vision-bench, Session A, PROGRESS.md D51). A forward hook moves
+    the projection's output to the inputs' device before that product. Returns the hook handle,
+    or None for a model without that head."""
+    head = getattr(model, "custom_text_proj", None)
+    if head is None:
+        return None
+    target = model.device
+    return head.register_forward_hook(lambda _module, _args, out: out.to(target))
+
+
 class VisionEmbedder(Protocol):
     model_id: str
     dim: int
@@ -87,6 +106,7 @@ class ColPaliEmbedder:
         self.effective_dtype = model_cfg.cuda_dtype if self.device == "cuda" else "float32"
         self._model: Any = None
         self._proc: Any = None
+        self._head_hook: Any = None
 
     def _load(self) -> None:
         if self._model is not None:
@@ -122,6 +142,8 @@ class ColPaliEmbedder:
             device_map=device_map,
             cache_dir=str(get_settings().models_dir / "hf"),
         ).eval()
+        if device_map == "auto":
+            self._head_hook = outputs_to_input_device(self._model)
         self._proc = pcls.from_pretrained(
             self.model_id, cache_dir=str(get_settings().models_dir / "hf")
         )
@@ -180,13 +202,20 @@ def get_vision_embedder(
     cfg: PipelineConfig, stub: bool = False, device: str | None = None
 ) -> VisionEmbedder:
     """The page embedder for indexing and queries; on a GPU in the dtype and placement
-    vision-bench selected, so it finds the vectors Session A cached in that dtype."""
+    vision-bench selected, so it finds the vectors Session A cached in that dtype. Only float32:
+    a selection in float16/bfloat16 is refused (``HalfPrecisionPages``, PROGRESS.md D56)."""
     if stub or cfg.vision_embedder_model.backend == "stub":
         return HashVisionEmbedder(dim=cfg.vision_embedder_model.dim)
     device = device or resolve_device(get_settings().docrag_device)
-    return ColPaliEmbedder(
-        vision_runtime(cfg, device), batch_size=cfg.vision.batch_size, device=device
-    )
+    vm = vision_runtime(cfg, device)
+    dtype = effective_dtype(vm, device)
+    if dtype != "float32":
+        raise HalfPrecisionPages(
+            f"{cfg.vision.embedder}: vision-bench selected {dtype} on the GPU; page vectors in "
+            "half precision are kept out of every result (PROGRESS.md D56): compute and check "
+            "this embedder's pages in float32 first"
+        )
+    return ColPaliEmbedder(vm, batch_size=cfg.vision.batch_size, device=device)
 
 
 # ---------------------------------------------------------------------------------------

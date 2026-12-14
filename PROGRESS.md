@@ -641,6 +641,33 @@ Profile name: `cpu_api` (see `results/env.json`).
   page re-embedded in **float32** over two T4s (free GPU hours only), which must pass the strict
   0.9999 check before the ColSmol-vs-ColQwen2.5 vision arm (one extra run, against pipeline_B)
   may run within the same cost rule.
+- **D57 (ColQwen2.5 in float32: the placement fix and Session A3; 2026-12-14)** The cause of
+  Session A's error (D51): spread over two GPUs (`device_map` auto), colpali-engine's
+  `ColQwen2_5.forward` projects the last hidden states with `custom_text_proj` on the GPU holding
+  the last layers, then multiplies them by the attention mask, which stays on the first GPU with
+  the inputs ("Expected all tensors to be on the same device ... cuda:1 and cuda:0"). The fix: a
+  forward hook moves the projection's output to the inputs' device (`model.device`) before that
+  product (`outputs_to_input_device`, registered only for `device_map` auto); over two GPUs a
+  batch holds 2 pages (`offload.gpu_vision_batch_size_spread`; 4 on one GPU). **Session A3**
+  (`docrag-sa3-colqwen32`, GPU, no keys, mounts A2's output, which carries A's): first
+  `vision-bench --only "colqwen2.5 float32"`, a benchmark limited this way replaces every earlier
+  ColQwen2.5 run (kept under "superseded"), so no float16 selection remains and the page step
+  stops at once if float32 does not run; then `embed-all --pages colqwen2.5` in the float32
+  namespace (every page again; A2's float16 vectors stay in the cache under their own namespace,
+  unused) and `embed-validate --only colqwen2.5` at the strict 0.9999. Its check supersedes A2's
+  failed float16 check in embed_validation.json/.md and in `docrag gate` (kept on record under
+  "superseded", no longer counted); A2's one CPU-recomputed float16 page counts neither in a
+  float32 run nor in its check. **Half precision is refused** wherever page vectors are indexed
+  or queried (`get_vision_embedder` raises `HalfPrecisionPages`) and in the gate's vision-arm
+  validation, so float16 ColQwen2.5 cannot enter a result even by accident. **GPU:** one L4
+  (`NvidiaL4X1`, 24 GB, free GPU hours): float32 ColQwen2.5 (about 15 GB of weights) fits on one
+  GPU, and a T4 has no fast float32 path (its tensor cores serve float16 only), so two T4s would
+  take an estimated 6 to 12 h against about 2 h on an L4 (estimates; the benchmark measures it
+  first). If no L4 is free, two T4s with the fix. It runs alongside Session B if Kaggle allows a
+  second GPU session, otherwise after it. The vision arm (pipeline_B with `vision.embedder`
+  colqwen2.5, one extra run against pipeline_B; finished runs are skipped) is added only after
+  A3 passes, from a session that mounts A3, within the cost rule (`docrag gate`: +$0.20 google,
+  +$0.36 mistral, worst case).
 
 ## Phase log
 

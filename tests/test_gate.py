@@ -133,6 +133,10 @@ A2_STEPS = [
     {"step": "docrag embed-all --pages colqwen2.5", "status": "ok"},
     {"step": "docrag embed-validate --only colqwen2.5", "status": "ok"},
 ]
+A3_STEPS = [
+    {"step": "docrag vision-bench --only colqwen2.5 float32", "status": "ok"},
+    *A2_STEPS,
+]
 
 
 def test_session_a_counts_as_complete_once_a2_ran_what_it_left_undone() -> None:
@@ -157,8 +161,9 @@ def test_session_a_counts_as_complete_once_a2_ran_what_it_left_undone() -> None:
     assert not a["ok"] and "embed-all --pages colqwen2.5" in a["detail"]
     assert "embed-validate --only colqwen2.5" in a["detail"] and "A2" in a["detail"]
 
-    # A2 ran both: A is complete; the ColQwen2.5 check is read from A2's output (float16 vs CPU
-    # float32), and the failed float32 benchmark candidate does not count against it
+    # A2 ran both: A is complete and the sweep may run; the ColQwen2.5 check is read from A2's
+    # output. Even a float16 check that passes keeps the vision arm out: page vectors in half
+    # precision stay out of every result (PROGRESS.md D56)
     _session("A2", pushed=True, started=True, summary={"complete": True, "steps": A2_STEPS})
     qwen = {"pages colqwen2.5 (float16 vs CPU float32)": {"passed": True, "min": 0.9991}}
     _write(
@@ -169,17 +174,41 @@ def test_session_a_counts_as_complete_once_a2_ran_what_it_left_undone() -> None:
     by = _by_name(res)
     assert by["session A"]["ok"] and "complete with session A2" in by["session A"]["detail"]
     assert res["sweep_ok"], res["checks"]
-    assert res["vision_arm"]["validation"] == "passed" and res["vision_arm"]["ok"]
+    assert not res["vision_arm"]["ok"]
+    assert "colqwen2.5: float16 on the GPU" in res["vision_arm"]["validation"]
 
-    # a float16 check below its threshold keeps the vision arm out, not the sweep
-    qwen_bad = {"pages colqwen2.5 (float16 vs CPU float32)": {"passed": False, "min": 0.98}}
+    # as A2 ran (D56): below the float16 threshold as well
+    qwen_bad = {"pages colqwen2.5 (float16 vs CPU float32)": {"passed": False, "min": 0.9895}}
     _write(
         out / "A2" / "results" / "tables" / "embed_validation.json",
         json.dumps({"checks": {**texts, **smol, **qwen_bad}}),
     )
     res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
     assert res["sweep_ok"] and not res["vision_arm"]["ok"]
-    assert "colqwen2.5 (min cosine 0.980000)" in res["vision_arm"]["validation"]
+    assert "colqwen2.5 (min cosine 0.989500)" in res["vision_arm"]["validation"]
+
+    # A3 re-ran both in float32 (D57): its float32-only benchmark and its check at 0.9999
+    # supersede A2's float16 ones, so the vision arm may run
+    _session("A3", pushed=True, started=True, summary={"complete": True, "steps": A3_STEPS})
+    a3 = out / "A3" / "results" / "tables"
+    spread_ok = {**A_BENCH[1], "status": "ok", "seconds_per_page": 3.1, "nonfinite_pages": 0}
+    _write(
+        a3 / "vision_bench.json",
+        json.dumps({"runs": [A_BENCH[0], spread_ok], "superseded": A_BENCH[1:]}),
+    )
+    qwen32 = {"pages colqwen2.5": {"passed": True, "min": 0.99996}}
+    _write(a3 / "embed_validation.json", json.dumps({"checks": {**texts, **smol, **qwen32}}))
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
+    assert res["sweep_ok"] and res["vision_arm"]["ok"], res["vision_arm"]
+    assert res["vision_arm"]["validation"] == "passed"
+
+    # a float32 check below 0.9999 keeps it out
+    qwen32_bad = {"pages colqwen2.5": {"passed": False, "min": 0.9995}}
+    _write(a3 / "embed_validation.json", json.dumps({"checks": {**texts, **smol, **qwen32_bad}}))
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
+    assert res["sweep_ok"] and not res["vision_arm"]["ok"]
+    assert "colqwen2.5 (min cosine 0.999500)" in res["vision_arm"]["validation"]
+    assert "float16" not in res["vision_arm"]["validation"]
 
 
 def test_a_page_embedder_with_no_working_gpu_configuration_fails_validation() -> None:

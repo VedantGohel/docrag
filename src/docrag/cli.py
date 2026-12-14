@@ -532,11 +532,18 @@ def embed_validate(
 def vision_bench_cmd(
     base: BaseOpt = DEFAULT_BASE_CONFIG,
     pages: Annotated[int, typer.Option(help="Sample pages per candidate")] = 24,
+    only: Annotated[
+        list[str] | None,
+        typer.Option(
+            help='Only the candidates whose label starts with this, e.g. "colqwen2.5 float32" '
+            "(repeatable; default: all)"
+        ),
+    ] = None,
 ) -> None:
     """Time ColSmol and ColQwen2.5 on sample pages (NaN/inf, memory) -> results/tables/vision_bench.md."""
     from docrag.offload.direct import vision_bench
 
-    rep = vision_bench(base, n_pages=pages)
+    rep = vision_bench(base, n_pages=pages, only=only)
     for r in rep["runs"]:
         console.print(
             f"{r['candidate']}: {r['status']}, {r.get('seconds_per_page', '-')} s/page, "

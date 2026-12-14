@@ -33,6 +33,7 @@ from docrag.config import (
     EmbedderModelConfig,
     EmbedderSelection,
     PipelineConfig,
+    VisionEmbedderModelConfig,
     get_settings,
     load_config,
 )
@@ -219,9 +220,8 @@ def embed_all_pages(
     if cfg is None:
         return {"pages": 0, "note": "no pipeline B/C run in the sweep"}
     vm = vision_runtime(cfg, device)
-    make = embedder_factory or (
-        lambda m: ColPaliEmbedder(m, batch_size=cfg.offload.gpu_vision_batch_size, device=device)
-    )
+    batch_size = gpu_vision_batch(cfg, vm)
+    make = embedder_factory or (lambda m: ColPaliEmbedder(m, batch_size=batch_size, device=device))
     emb = make(vm)
     ns = embedder_namespace(emb)
     rng = random.Random(cfg.run.seed)
@@ -242,11 +242,13 @@ def embed_all_pages(
         )
     dtype = getattr(emb, "effective_dtype", "float32")
     fallback_log = _validate_dir(cfg) / f"fallback-{cfg.vision.embedder}.jsonl"
-    earlier = _read_jsonl(fallback_log)  # pages a stopped run already recomputed
+    # pages a stopped run already recomputed (from this dtype: a float32 run never falls back,
+    # and float16 pages carried in from an earlier session are not its own)
+    earlier = [e for e in _read_jsonl(fallback_log) if e.get("gpu_dtype") == dtype]
     limit = cfg.offload.max_cpu_fallback_pages
     cpu_emb: Any = None
     t0 = time.time()
-    step = cfg.offload.gpu_vision_batch_size
+    step = batch_size
     done = 0
     for start in range(0, len(rows), step):
         check_deadline(f"page embeddings ({cfg.vision.embedder})")
@@ -385,9 +387,17 @@ def validate(
         patch_means: list[float] = []
         worst_patch: float | None = None
         missing = nonfinite = mismatched = fell_back = 0
+        # float32 GPU vectors must match the CPU's; float16/bfloat16 ones (the dtype vision-bench
+        # selected when float32 did not run) are held to the reduced-precision threshold
+        gpu_dtype = rows[0]["namespace"].rpartition("@")[2] if "@" in rows[0]["namespace"] else ""
+        float32 = rows[0]["namespace"] == vision_namespace(vcfg.vision_embedder_model.hf_id)
         # a sampled page whose float16 vectors overflowed was cached from CPU float32: comparing
-        # it would measure nothing, so it is counted apart
-        fallback = {e["key"] for e in _read_jsonl(vdir / f"fallback-{name}.jsonl")}
+        # it would measure nothing, so it is counted apart (only pages of this dtype's run)
+        fallback = {
+            e["key"]
+            for e in _read_jsonl(vdir / f"fallback-{name}.jsonl")
+            if not float32 and e.get("gpu_dtype") == gpu_dtype
+        }
         for r in rows:
             if r["key"] in fallback:
                 fell_back += 1
@@ -409,10 +419,6 @@ def validate(
             cos = _cos_rows(gpu_mv[:n], cpu_mv[:n])
             patch_means.append(float(cos.mean()))
             worst_patch = min(float(cos.min()), worst_patch if worst_patch is not None else 1.0)
-        # float32 GPU vectors must match the CPU's; float16/bfloat16 ones (the dtype vision-bench
-        # selected when float32 did not run) are held to the reduced-precision threshold
-        gpu_dtype = rows[0]["namespace"].rpartition("@")[2] if "@" in rows[0]["namespace"] else ""
-        float32 = rows[0]["namespace"] == vision_namespace(vcfg.vision_embedder_model.hf_id)
         threshold = cfg.offload.min_cosine if float32 else cfg.offload.min_cosine_half
         worst = min(patch_means) if patch_means else None
         results["checks"].append(
@@ -439,13 +445,34 @@ def validate(
     return results
 
 
+def page_check_embedder(what: str) -> str | None:
+    """``colqwen2.5`` for ``pages colqwen2.5`` and ``pages colqwen2.5 (float16 vs CPU float32)``."""
+    parts = what.split()
+    return parts[1] if len(parts) > 1 and parts[0] == "pages" else None
+
+
+def supersede_page_checks(merged: dict[str, Any], what: str) -> None:
+    """A new page check of an embedder replaces its earlier checks in another dtype: they move
+    to ``superseded`` (kept on record, no longer counted), e.g. ColQwen2.5's failed float16 check
+    once its float32 vectors are checked (PROGRESS.md D56)."""
+    name = page_check_embedder(what)
+    if name is None:
+        return
+    for older in [w for w in merged["checks"] if w != what and page_check_embedder(w) == name]:
+        merged.setdefault("superseded", {})[older] = merged["checks"].pop(older)
+
+
 def _write_validation(results: dict[str, Any]) -> None:
     out = _tables()
     previous = out / "embed_validation.json"
-    merged = {"min_cosine": results["min_cosine"], "checks": {}}
+    merged: dict[str, Any] = {"min_cosine": results["min_cosine"], "checks": {}}
     if previous.exists():
-        merged["checks"] = json.loads(previous.read_text(encoding="utf-8")).get("checks", {})
+        old = json.loads(previous.read_text(encoding="utf-8"))
+        merged["checks"] = old.get("checks", {})
+        if old.get("superseded"):
+            merged["superseded"] = old["superseded"]
     for c in results["checks"]:
+        supersede_page_checks(merged, c["what"])
         merged["checks"][c["what"]] = c
     merged["passed"] = all(c["passed"] is not False for c in merged["checks"].values())
     previous.write_text(json.dumps(merged, indent=1), "utf-8")
@@ -476,6 +503,13 @@ def _write_validation(results: dict[str, Any]) -> None:
             f"\n{what}: {k} sampled page(s) left out of n: their float16 vectors were NaN/inf, "
             "so they were computed in float32 on the CPU (embed_pages report, cpu_float32_fallback)."
         )
+    for what, c in (merged.get("superseded") or {}).items():
+        mn = "-" if c.get("min") is None else f"{c['min']:.6f}"
+        lines.append(
+            f"\nSuperseded by a later check of the same embedder (kept on record, not counted): "
+            f"{what}, n={c.get('n')}, min {mn}, threshold {c.get('threshold')}, "
+            f"passed {c.get('passed')}."
+        )
     (out / "embed_validation.md").write_text("\n".join(lines) + "\n", "utf-8")
 
 
@@ -488,6 +522,17 @@ BENCH_CANDIDATES: list[dict[str, str]] = [
     {"embedder": "colqwen2.5", "cuda_dtype": "float32", "device_map": "auto"},
     {"embedder": "colqwen2.5", "cuda_dtype": "float16", "device_map": "single"},
 ]
+
+
+def _bench_label(cand: dict[str, str]) -> str:
+    return f"{cand['embedder']} {cand['cuda_dtype']} ({cand['device_map']})"
+
+
+def gpu_vision_batch(cfg: PipelineConfig, vm: VisionEmbedderModelConfig) -> int:
+    """Pages per GPU batch: fewer for a model spread over the GPUs (``device_map`` auto)."""
+    if vm.device_map == "auto":
+        return cfg.offload.gpu_vision_batch_size_spread
+    return cfg.offload.gpu_vision_batch_size
 
 
 def sample_pages(cfg: PipelineConfig, n: int) -> list[tuple[str, int, Path]]:
@@ -538,16 +583,26 @@ def vision_bench(
     n_pages: int = 24,
     candidates: list[dict[str, str]] | None = None,
     embedder_factory: Any = None,
+    only: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Time each candidate on the same pages; report NaN/inf, memory and the full-corpus time."""
+    """Time each candidate on the same pages; report NaN/inf, memory and the full-corpus time.
+    ``only``: the candidates whose label starts with one of these (``"colqwen2.5 float32"``), so
+    a session that must run in float32 never falls back on another dtype."""
     cfg = load_config(base, inline=inline)
+    todo = [
+        c
+        for c in candidates or BENCH_CANDIDATES
+        if not only or any(_bench_label(c).startswith(o) for o in only)
+    ]
+    if not todo:
+        raise ValueError(f"no vision-bench candidate matches {only}")
     pages = sample_pages(cfg, n_pages)
     total_pages = sum(len(pd.pages) for pd in vision_subset(cfg, load_parsed_corpus(cfg)))
     images = [Image.open(p).convert("RGB") for _, _, p in pages]
     runs: list[dict[str, Any]] = []
     outputs: dict[str, list[np.ndarray]] = {}
-    for cand in candidates or BENCH_CANDIDATES:
-        label = f"{cand['embedder']} {cand['cuda_dtype']} ({cand['device_map']})"
+    for cand in todo:
+        label = _bench_label(cand)
         vm = cfg.models.vision_embedders[cand["embedder"]].model_copy(
             update={"cuda_dtype": cand["cuda_dtype"], "device_map": cand["device_map"]}
         )
@@ -559,7 +614,7 @@ def vision_bench(
             emb = (
                 embedder_factory(vm)
                 if embedder_factory
-                else ColPaliEmbedder(vm, batch_size=cfg.offload.gpu_vision_batch_size)
+                else ColPaliEmbedder(vm, batch_size=gpu_vision_batch(cfg, vm))
             )
             emb.embed_images(images[:1])  # load + warm-up
             row["load_seconds"] = round(time.time() - t0, 1)
@@ -596,16 +651,31 @@ def vision_bench(
         agreement = float(np.mean(page_cos)) if page_cos else None
     # what every later GPU use of each embedder runs with (docrag.index.vision_runtime, which
     # derives it from "runs" again when it reads this file)
+    out = _tables()
+    # a benchmark limited by ``only`` replaces every earlier run of the embedders it covers (in
+    # any dtype: ColQwen2.5's float16 run is no longer a candidate once float32 is re-run); the
+    # other embedders' runs are kept, and the replaced ones stay on record under "superseded"
+    superseded: list[dict[str, Any]] = []
+    previous = out / "vision_bench.json"
+    if only and previous.exists():
+        old = json.loads(previous.read_text(encoding="utf-8"))
+        covered = {c["embedder"] for c in todo}
+        superseded = [
+            *(old.get("superseded") or []),
+            *(r for r in old.get("runs") or [] if r.get("embedder") in covered),
+        ]
+        runs = [r for r in old.get("runs") or [] if r.get("embedder") not in covered] + runs
     selected = select(runs)
-    report = {
+    report: dict[str, Any] = {
         "pages": [f"{d} p{p}" for d, p, _ in pages],
         "total_pages": total_pages,
         "runs": runs,
         "selected": selected,
         "colqwen_fp16_vs_fp32_mean_patch_cosine": agreement,
     }
-    out = _tables()
-    (out / "vision_bench.json").write_text(json.dumps(report, indent=1), "utf-8")
+    if superseded:
+        report["superseded"] = superseded
+    previous.write_text(json.dumps(report, indent=1), "utf-8")
     lines = [
         "# Page embedders on the GPU",
         "",
@@ -629,5 +699,11 @@ def vision_bench(
     ]
     if agreement is not None:
         lines += ["", f"ColQwen2.5 float16 vs float32, mean patch cosine: {agreement:.5f}."]
+    if superseded:
+        lines += [
+            "",
+            "Superseded by a later benchmark of the same embedder (kept on record, not selected):",
+        ]
+        lines += [f"- {r.get('candidate')}: {r.get('status')}" for r in superseded]
     (out / "vision_bench.md").write_text("\n".join(lines) + "\n", "utf-8")
     return report

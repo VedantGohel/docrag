@@ -36,6 +36,12 @@ def test_sessions_config_is_valid() -> None:
     a2 = cfg.session("A2")  # Session A's two unfinished ColQwen2.5 steps, from A's output
     assert a2.gpu and a2.sources == ["A"] and a2.completes == "A" and not a2.required_secrets
     assert a2.steps == cfg.session("A").steps[-2:]
+    # the same two steps in float32 (D57), after a float32-only benchmark, from A2's output
+    a3 = cfg.session("A3")
+    assert a3.gpu and a3.sources == ["A2"] and a3.completes == "A" and not a3.required_secrets
+    assert a3.steps == [["vision-bench", "--only", "colqwen2.5 float32"], *a2.steps]
+    assert "results/tables/vision_bench.json" in a3.summary_files
+    assert a3.time_budget_hours <= 12.0  # Kaggle's GPU session limit
     assert cfg.session("B").sources == ["A", "A2"]
     assert set(e.required_secrets) == {"MISTRAL_API_KEY", "GEMINI_API_KEY"}
     g2 = cfg.session("G2")  # candidates round 2: Gemini only, from E's output, CPU

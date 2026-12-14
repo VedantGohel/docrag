@@ -105,13 +105,22 @@ def _verified(cfg: PipelineConfig) -> int:
 
 def _validation(names: list[str]) -> tuple[bool, str]:
     """Session A's GPU-vs-CPU checks for these (text embedders or page embedders), and for a
-    page embedder a working GPU configuration in the benchmark (the one its vectors used)."""
+    page embedder a working GPU configuration in the benchmark (the one its vectors used), in
+    float32: page vectors in half precision never count (PROGRESS.md D56). A later session's
+    page check of an embedder supersedes an earlier one in another dtype (A3's float32 check
+    replaces A2's float16 one)."""
     from docrag.index.vision_runtime import select
+    from docrag.offload.direct import supersede_page_checks
 
     checks: dict[str, Any] = {}
     bench: list[dict[str, Any]] = []
     for tables in _a_tables():
-        checks.update((_read(tables / "embed_validation.json") or {}).get("checks") or {})
+        later = (_read(tables / "embed_validation.json") or {}).get("checks") or {}
+        merged: dict[str, Any] = {"checks": checks}
+        for what in later:
+            supersede_page_checks(merged, what)
+        checks = merged["checks"]
+        checks.update(later)
         bench = (_read(tables / "vision_bench.json") or {}).get("runs") or bench
     selected = select(bench)
     missing, failed = [], []
@@ -124,6 +133,12 @@ def _validation(names: list[str]) -> tuple[bool, str]:
             worst = min((c.get("min") or 0.0) for c in found)
             failed.append(f"{name} (min cosine {worst:.6f})")
         tried = [r for r in bench if r.get("embedder") == name]
+        dtype = (selected.get(name) or {}).get("cuda_dtype")
+        if dtype not in (None, "float32"):
+            failed.append(
+                f"{name}: {dtype} on the GPU; half-precision page vectors are kept out of every "
+                "result (PROGRESS.md D56)"
+            )
         if tried and name not in selected:
             failed.append(
                 f"{name} benchmark: no working GPU configuration ("

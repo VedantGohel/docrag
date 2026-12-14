@@ -115,6 +115,7 @@ offload:
   shard_pages: 100
   gpu_batch_size: 32
   gpu_vision_batch_size: 4
+  gpu_vision_batch_size_spread: 2   # a page embedder spread over the GPUs (ColQwen2.5 float32 over two T4s)
   time_budget_hours: 11.0        # Kaggle GPU sessions end at 12 h; stop starting new shards here
   validate_texts: 200            # per text model, recomputed on this CPU at import
   validate_pages: 5

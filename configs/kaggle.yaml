@@ -119,6 +119,22 @@ sessions:
     expected_hours: 2.5
     time_budget_hours: 6.0
 
+  A3:
+    slug: docrag-sa3-colqwen32
+    title: DocRAG SA3 ColQwen float32
+    what: The ColQwen2.5 page embeddings of all 60 filings in float32 (pushed on one L4, where float32 fits on one GPU; or spread over two T4s, the placement bug fixed, PROGRESS.md D57), checked against CPU float32 at the strict 0.9999; A2's float16 vectors failed their check and stay out of every result (D56); everything else comes from A2's output
+    gpu: true
+    datasets: [raw, state]
+    sources: ["A2"]                # A's and A2's data, cache and results are copied in; its output keeps them
+    required_secrets: []
+    completes: A                   # A's two ColQwen2.5 steps, now in float32 (its check supersedes A2's)
+    steps:
+      - [vision-bench, --only, "colqwen2.5 float32"]   # float32 only: if it does not run, the page step stops (no other dtype)
+      - [embed-all, --pages, colqwen2.5]        # float32 namespace: every page; skips pages already cached
+      - [embed-validate, --only, colqwen2.5]
+    summary_files: [summary.json, summary.md, ledgers.json, results/tables/embed_validation.md, results/tables/embed_validation.json, results/tables/embed_pages_colqwen2.5.json, results/tables/vision_bench.json, results/tables/vision_bench.md]
+    expected_hours: 6.0            # float32 speed not measured yet (~2 h on an L4, 6-12 h on two T4s, estimates): vision-bench reports it first
+    time_budget_hours: 11.0
   G2:
     slug: docrag-sg2-questions
     title: DocRAG SG2 Questions

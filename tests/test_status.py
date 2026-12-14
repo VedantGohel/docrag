@@ -186,9 +186,15 @@ def test_status_is_read_only(tmp_path: Path) -> None:
 
 def test_status_on_an_empty_checkout_creates_nothing(tmp_path: Path) -> None:
     before = _tree(tmp_path)
+    settings = get_settings()
     cfg = load_config(
         DEFAULT_BASE_CONFIG,
-        inline={"corpus.manifest": (get_settings().raw_dir / "manifest.json").as_posix()},
+        inline={
+            "corpus.manifest": (settings.raw_dir / "manifest.json").as_posix(),
+            # the configured path is repo-relative: a goldset committed to the repository
+            # (results-draft) must not count as this empty checkout's
+            "eval.goldset": (settings.eval_dir / "goldset.jsonl").as_posix(),
+        },
     )
     s = collect_status(cfg, now=NOW)
     render_status(s, get_console())

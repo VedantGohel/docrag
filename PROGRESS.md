@@ -581,6 +581,24 @@ Profile name: `cpu_api` (see `results/env.json`).
   either, the step stops, and switching dtype or GPU is the owner's call. A float32 run never
   falls back. The float16 check leaves a sampled page that was recomputed out of its count
   (`cpu_fallback`), since it would compare float32 with float32.
+- **D55 (candidate generation round 2; 2026-12-14)** The pre-screen of round 1 (259 candidates,
+  Session E, seed 42, $0.17) left multi_hop at 13 of 22 and unanswerable at 4 of 8. The owner chose
+  to generate more instead of the shortfall rule (pre-approved up to $0.50): about 30 multi_hop
+  and 15 unanswerable with the same generator (gemini-3.5-flash-lite), prompts and seeded page
+  sampling, **seed 43**, pages round 1 used left out, plus one rule each, checked in code:
+  multi_hop combines two facts from the same filing in two different elements (fewer than two
+  cited: dropped); unanswerable must be plausible for the filing, with its key term and at least
+  two synonyms searched in the whole filing's PDF text (any occurrence: dropped). Pages planned at
+  2x (multi_hop) and 4x (unanswerable) the target; at most $0.45 of new calls. It runs in Session
+  **G2** (docrag-sg2-questions, CPU, GEMINI_API_KEY, mounts E's output; started from the editor
+  for the secret) into `data/eval/candidates_round2.jsonl` (`.dropped.jsonl`, `.summary.json`),
+  qids from c0260; round 1's file is only read. The new candidates are pre-screened like round 1
+  and appended to `data/eval/candidates.jsonl` (backed up first). Until they are in the queue the
+  shortfall slots are not redistributed (multi_hop and unanswerable stay open at 22 and 8). With
+  `--assist` a candidate is drawn for the category its proposed edit puts it in, so one moved into
+  a category already at its quota is not offered (round 1 would otherwise end with about 51 table
+  lookups for a quota of 37). Gate 2 waits for 150 confirmed, with the mix as close to 30/37/38/
+  22/15/8 as the candidates allow. Result (filled in after the run):
 
 ## Phase log
 

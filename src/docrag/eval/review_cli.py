@@ -59,6 +59,7 @@ from docrag.eval.prescreen import (
     EDITABLE,
     PRESCREEN_FILE,
     PrescreenRecord,
+    expected_categories,
     load_prescreen,
     proposed_record,
     summary_lines,
@@ -305,10 +306,17 @@ def _undecided(c: CandidateRecord, progress: dict[str, dict[str, Any]]) -> bool:
     return progress.get(c.qid, {}).get("status") in (None, "skipped")
 
 
+def _expected(c: CandidateRecord, expected: dict[str, str] | None) -> str:
+    """The category an undecided candidate is drawn for: the pre-screen's proposed category in
+    assist mode (``expected``), else its own."""
+    return (expected or {}).get(c.qid, str(c.category))
+
+
 def effective_quotas(
     candidates: list[CandidateRecord],
     progress: dict[str, dict[str, Any]],
     quotas: dict[str, int],
+    expected: dict[str, str] | None = None,
 ) -> tuple[dict[str, int], dict[str, int]]:
     """The quotas after the shortfall rule, and the slots each exhausted category gave up.
 
@@ -317,7 +325,7 @@ def effective_quotas(
     to their targets (largest remainder, ties in the planned order), repeated if a receiving
     category runs out too. The quotas never sum to more than the target."""
     verified = verified_by_category(candidates, progress)
-    undecided = Counter(str(c.category) for c in candidates if _undecided(c, progress))
+    undecided = Counter(_expected(c, expected) for c in candidates if _undecided(c, progress))
     q = dict(quotas)
     short: dict[str, int] = {}
     order = list(quotas)
@@ -350,6 +358,7 @@ def next_for_quota(
     quotas: dict[str, int],
     offered: set[str],
     seed: int = 42,
+    expected: dict[str, str] | None = None,
 ) -> CandidateRecord | None:
     """The next candidate to review under per-category ``quotas`` (None once their sum is
     verified, or nothing is left to offer). The category is drawn at random, weighted by the
@@ -357,15 +366,17 @@ def next_for_quota(
     number of decisions so far, so the order is reproducible and a resumed review continues as
     an uninterrupted one would; within a category, candidates come in a seeded shuffle, never in
     file order. ``offered`` holds candidates already shown in this session, so a skipped one is
-    not shown again until the next session."""
+    not shown again until the next session. With ``expected`` (assist mode: the pre-screen's
+    proposed category per qid) a candidate is drawn for the category it would land in, so one
+    the pre-screen moves into a category already at its quota is not offered."""
     verified = verified_by_category(candidates, progress)
     if sum(verified.values()) >= sum(quotas.values()):
         return None
-    eff, _ = effective_quotas(candidates, progress, quotas)
+    eff, _ = effective_quotas(candidates, progress, quotas, expected)
     pending: dict[str, list[CandidateRecord]] = {}
     for c in _shuffled(candidates, seed):
         if c.qid not in offered and _undecided(c, progress):
-            pending.setdefault(c.category, []).append(c)
+            pending.setdefault(_expected(c, expected), []).append(c)
     order = list(quotas)
     open_ = [k for k in order if pending.get(k) and verified[k] < eff.get(k, 0)]
     if not open_:
@@ -377,19 +388,25 @@ def next_for_quota(
 
 
 def quota_line(
-    candidates: list[CandidateRecord], progress: dict[str, dict[str, Any]], quotas: dict[str, int]
+    candidates: list[CandidateRecord],
+    progress: dict[str, dict[str, Any]],
+    quotas: dict[str, int],
+    expected: dict[str, str] | None = None,
 ) -> str:
     v = verified_by_category(candidates, progress)
-    eff, _ = effective_quotas(candidates, progress, quotas)
+    eff, _ = effective_quotas(candidates, progress, quotas, expected)
     parts = ", ".join(f"{cat} {v[cat]}/{eff[cat]}" for cat in quotas)
     return f"verified {sum(v.values())}/{sum(quotas.values())}: {parts}"
 
 
 def shortfall_notice(
-    candidates: list[CandidateRecord], progress: dict[str, dict[str, Any]], quotas: dict[str, int]
+    candidates: list[CandidateRecord],
+    progress: dict[str, dict[str, Any]],
+    quotas: dict[str, int],
+    expected: dict[str, str] | None = None,
 ) -> str | None:
     """What the shortfall rule changed, or None while every category has candidates left."""
-    eff, short = effective_quotas(candidates, progress, quotas)
+    eff, short = effective_quotas(candidates, progress, quotas, expected)
     if not short:
         return None
     gone = ", ".join(f"{k} ran out at {eff[k]}/{quotas[k]}" for k in short)
@@ -465,6 +482,7 @@ def run_review(
         )
         for line in summary_lines(candidates, recs):
             console.print(f"  pre-screen {line}", markup=False)
+    expected = expected_categories(recs) if assist else None
     console.print(
         f"{len(candidates)} candidates, {len(pending)} pending. Keys: {KEYS}"
         + (f" [{PROPOSAL_KEY}] proposed edit" if assist else ""),
@@ -476,7 +494,9 @@ def run_review(
             yield from pending
             return
         offered: set[str] = set()
-        while (c := next_for_quota(candidates, progress, quotas, offered, seed)) is not None:
+        while (
+            c := next_for_quota(candidates, progress, quotas, offered, seed, expected)
+        ) is not None:
             offered.add(c.qid)
             yield c  # its decision is in ``progress`` before the next one is picked
 
@@ -484,9 +504,9 @@ def run_review(
     if quotas is not None:
         console.print(
             f"quotas for {target} verified questions (seed {seed}): "
-            + quota_line(candidates, progress, quotas)
+            + quota_line(candidates, progress, quotas, expected)
         )
-        notice = shortfall_notice(candidates, progress, quotas)
+        notice = shortfall_notice(candidates, progress, quotas, expected)
         if notice:
             console.print(f"[yellow]{notice}[/yellow]", markup=True)
     for idx, c in enumerate(queue(), start=1):
@@ -524,8 +544,8 @@ def run_review(
         n = write_goldset(goldset_path, candidates, progress)
         console.print(f"[dim]saved: {status}; goldset now has {n} records[/dim]")
         if quotas is not None:
-            console.print(quota_line(candidates, progress, quotas), markup=False)
-            now = shortfall_notice(candidates, progress, quotas)
+            console.print(quota_line(candidates, progress, quotas, expected), markup=False)
+            now = shortfall_notice(candidates, progress, quotas, expected)
             if now and now != notice:
                 console.print(f"[yellow]{now}[/yellow]", markup=True)
             notice = now
@@ -533,7 +553,7 @@ def run_review(
         done = sum(verified_by_category(candidates, progress).values()) >= sum(quotas.values())
         console.print(
             ("target reached: " if done else "stopped before the target: ")
-            + quota_line(candidates, progress, quotas)
+            + quota_line(candidates, progress, quotas, expected)
         )
     summarize(candidates, progress)
     n = write_goldset(goldset_path, candidates, progress)

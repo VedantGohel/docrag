@@ -64,6 +64,17 @@ element ids it used; ids not on that page are dropped. Near-duplicate questions 
 Target mix for 260 candidates: text_lookup 20%, table_lookup 25%, chart_reading 25%,
 multi_hop 15%, numeric_computation 10%, unanswerable 5%. Target after review: 150 survivors.
 
+Round 2 (PROGRESS.md D55). The pre-screen left multi_hop and unanswerable short of their quotas:
+most round-1 multi_hop candidates were single lookups, and 9 of the 13 unanswerable ones are
+answered in the filing. A second round adds about 30 multi_hop and 15 unanswerable candidates with
+the same generator, prompts and seeded page sampling (seed 43; pages round 1 used are left out),
+plus one rule per category checked in code before a candidate is kept. A multi_hop question must
+combine two facts from the same filing in two different elements of the page; one citing fewer
+than two is dropped. An unanswerable question must be plausible for that filing, and the
+generator names its key term and at least two synonyms; every term is searched in the whole
+filing's PDF text (any case; hyphens, spaces and line breaks alike; plurals and longer word forms
+count), and a question is dropped if any term occurs. Dropped proposals are kept with their reason.
+
 ### 3.3 Verification by the author
 
 `docrag eval-review` shows each candidate with the source page (gold elements outlined) in the
@@ -78,7 +89,9 @@ resumed review continues as an uninterrupted one), candidates within a category 
 shuffle, a category at its quota is not offered again, and the review stops at 150 verified,
 never more. Shortfall rule: a category that runs out of candidates below its quota keeps what it
 has, and its unfilled slots go to the categories that still have candidates, in proportion to
-their targets (largest remainder); the review announces it. The sweep is costed for the verified
+their targets (largest remainder); the review announces it. With `--assist`, a candidate whose proposed edit moves it
+to another category is drawn for that category, so it is not offered while that category is at
+its quota. The sweep is costed for the verified
 count, so verifying far more than planned would not fit the budget (PROGRESS.md D48).
 
 Retrieval searches all 60 filings, and most generated questions do not name the company or the

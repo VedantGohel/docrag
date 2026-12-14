@@ -94,6 +94,16 @@ def proposed_record(c: CandidateRecord, rec: PrescreenRecord) -> dict[str, Any]:
     return base
 
 
+def expected_categories(recs: dict[str, PrescreenRecord]) -> dict[str, str]:
+    """The category a candidate lands in if its proposed edit is taken, for the proposals that
+    change it: eval-review --assist draws such a candidate for that category."""
+    return {
+        q: str(r.proposed_edit["category"])
+        for q, r in recs.items()
+        if r.recommendation == "edit" and r.proposed_edit and "category" in r.proposed_edit
+    }
+
+
 def summary(
     candidates: list[CandidateRecord], recs: dict[str, PrescreenRecord]
 ) -> dict[str, Counter[str]]:

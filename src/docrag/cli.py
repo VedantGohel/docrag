@@ -397,11 +397,41 @@ def eval_candidates(
     limit: LimitOpt = None,
     set_: SetOpt = None,
     stub: Annotated[bool, typer.Option(help="Use the stub generator (no API calls)")] = False,
+    round_: Annotated[
+        int,
+        typer.Option(
+            "--round",
+            min=1,
+            max=2,
+            help="2: more multi_hop and unanswerable candidates into "
+            "data/eval/candidates_round2.jsonl (round 1's file is only read; PROGRESS D55)",
+        ),
+    ] = 1,
+    multi_hop: Annotated[int, typer.Option(help="Round 2: multi_hop candidates to keep")] = 30,
+    unanswerable: Annotated[
+        int, typer.Option(help="Round 2: unanswerable candidates to keep")
+    ] = 15,
+    seed: Annotated[int, typer.Option(help="Round 2: page sampling seed (round 1: 42)")] = 43,
+    max_usd: Annotated[
+        float, typer.Option(help="Round 2: stop once this much is spent on new calls")
+    ] = 0.45,
 ) -> None:
     """Generate candidate Q/A pairs with the (different-family) question generator."""
+    cfg = _resolve(None, base, set_, limit)
+    if round_ == 2:
+        from docrag.eval.generate_round2 import generate_round2
+
+        summary = generate_round2(
+            cfg,
+            {"multi_hop": multi_hop, "unanswerable": unanswerable},
+            seed=seed,
+            max_usd=max_usd,
+            stub=stub,
+        )
+        console.print(json.dumps(summary), markup=False)
+        return
     from docrag.eval.generate_candidates import generate_candidates
 
-    cfg = _resolve(None, base, set_, limit)
     generate_candidates(cfg, n_candidates=n, stub=stub)
 
 

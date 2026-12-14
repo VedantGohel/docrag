@@ -216,3 +216,35 @@ def test_without_a_target_the_order_is_unchanged(
         opener=lambda p: None,
     )
     assert [c.qid for c in shown] == [c.qid for c in cands]
+
+
+def test_assist_draws_a_candidate_for_the_category_its_proposal_lands_in(tmp_path: Path) -> None:
+    """--assist: a chart candidate the pre-screen moves to table_lookup counts there once
+    verified, so it is not offered while table_lookup is at its quota; without the pre-screen
+    the category it was generated in decides."""
+    cands = _candidates(tmp_path / "c.jsonl", {"table_lookup": 2, "chart_reading": 3})
+    quotas = {"table_lookup": 1, "chart_reading": 2}
+    expected = {"c0003": "table_lookup"}  # proposed edit: chart_reading -> table_lookup
+
+    def offered(exp: dict[str, str] | None) -> list[str]:
+        progress: dict = {"c0001": {"status": "accepted", "record": {}}}  # table_lookup full
+        seen: set[str] = set()
+        out: list[str] = []
+        while (c := next_for_quota(cands, progress, quotas, seen, 42, exp)) is not None:
+            seen.add(c.qid)
+            out.append(c.qid)
+            progress[c.qid] = {"status": "accepted", "record": {}}
+        return out
+
+    assert sorted(offered(expected)) == ["c0004", "c0005"]  # c0003 would overfill table_lookup
+    assert set(offered(None)) <= {"c0003", "c0004", "c0005"} and len(offered(None)) == 2
+    # its undecided count belongs to table_lookup: chart_reading runs out without it
+    _, short = effective_quotas(cands, {}, {"table_lookup": 1, "chart_reading": 3}, expected)
+    assert short == {}
+    eff2, short2 = effective_quotas(
+        cands,
+        {"c0004": {"status": "rejected"}, "c0005": {"status": "rejected"}},
+        {"table_lookup": 1, "chart_reading": 3},
+        expected,
+    )
+    assert short2 == {"chart_reading": 3} and eff2["table_lookup"] == 4  # c0003 counts as table

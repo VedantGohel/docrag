@@ -10,6 +10,11 @@ correct the VLM's values. ``score_labels`` computes, per chart and per chart typ
 * ``missing``     - chart value the VLM did not produce
 
 hallucination_rate = (wrong + fabricated) / (values compared + fabricated)
+
+An entry marked ``"verification": AXIS_READ`` is left out of every metric: its "truth" holds
+the VLM's own estimates for a chart that prints no values (read off the axis), so nobody could
+check it against the image. Those charts are scored against the filing's own table instead
+(``docrag.eval.axis_read``).
 """
 
 from __future__ import annotations
@@ -47,6 +52,11 @@ CHART_TYPES = [
     "area",
     "waterfall",
 ]
+AXIS_READ = "not hand-verified (axis-read)"
+
+
+def hand_verified(lab: dict[str, Any]) -> bool:
+    return lab.get("verification") != AXIS_READ
 
 
 def sample_charts(parsed_docs: list[ParsedDocument], n: int = 40, seed: int = 42) -> list[Element]:
@@ -80,15 +90,28 @@ def _num(s: str) -> float | None:
     return nums[-1] if nums else None
 
 
+def _rows_by_label(table: list[list[str]]) -> dict[tuple[str, int], list[str]]:
+    seen: dict[str, int] = defaultdict(int)
+    out: dict[tuple[str, int], list[str]] = {}
+    for r in table[1:]:
+        if not r:
+            continue
+        label = r[0].strip().lower()
+        out[(label, seen[label])] = r[1:]
+        seen[label] += 1
+    return out
+
+
 def compare_tables(
     vlm: list[list[str]], truth: list[list[str]], tol: float = 0.02
 ) -> dict[str, Any]:
     """Cell-wise comparison of the value columns (everything after the label column)."""
     within = wrong = fabricated = missing = 0
     errs: list[float] = []
-    # First row of each table is the header; only body rows carry values.
-    truth_rows = {r[0].strip().lower(): r[1:] for r in truth[1:] if r}
-    vlm_rows = {r[0].strip().lower(): r[1:] for r in vlm[1:] if r}
+    # First row of each table is the header; only body rows carry values. A label can repeat
+    # (one row per year in each panel), so rows are keyed by label and occurrence.
+    truth_rows = _rows_by_label(truth)
+    vlm_rows = _rows_by_label(vlm)
     for label, vals in vlm_rows.items():
         if label in truth_rows:
             tv = truth_rows[label]
@@ -214,6 +237,8 @@ def score_labels(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     per_chart = []
     for eid, lab in labels.items():
+        if not hand_verified(lab):
+            continue
         s = compare_tables(lab["vlm_table"], lab["truth_table"], tol)
         per_chart.append(
             {

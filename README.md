@@ -190,6 +190,7 @@ the breakdown.
 | `docrag ablate [--dry-run]` | all arms, one factor at a time, with spend projection |
 | `docrag judge-validate` | the author's labels vs the LLM judge → Cohen's kappa |
 | `docrag chart-label` | chart ground truth → VLM hallucination rate by chart type |
+| `docrag chart-axis-score` | axis-read chart values vs the filing's own table (no API calls) |
 | `docrag report` | regenerate `results/tables` and `results/figures` deterministically |
 | `docrag serve` | FastAPI service + demo |
 
@@ -198,6 +199,22 @@ the breakdown.
 **[TBD]** — produced by `make report` after the ablation sweep. Tables are broken out by
 question category (text_lookup, table_lookup, chart_reading, multi_hop, numeric_computation,
 unanswerable). Judge-based numbers are reported together with the judge-validation kappa.
+
+Chart reading: on 34 hand-checked charts with printed data labels (6 types), 0 of 372 values were
+wrong (95% upper bound ≈ 0.8%, rule of three). That covers charts that print their values: 70 of the
+123 charts read, holding 45% of the values. The other 53, nearly all five-year shareholder-return
+graphs, have to be read off the axis. For 36 of them the filing prints the same values in a table
+beside the graph; against those tables, 93.4% of the VLM's 665 axis-read values fall within 2% (mean
+absolute error 0.7%, worst 5.8%). The remaining 17 (AbbVie, Costco, Alphabet, Meta, Nike) print no
+table and stay unmeasured. The axis-read errors grow with how far a value sits below the top of the
+chart's scale, not with which series sets that scale: the reads are off by a near-constant share of
+the chart's highest value (mean 0.34%, at most 1.4%), so values under about half of it are within 2%
+83% of the time against 100% above about 70% of it, which is why NVDA_2025, where NVIDIA's return
+stretches the axis about nine-fold over the Nasdaq-100, holds the largest errors (up to 5.8%,
+NVIDIA's own early points included).
+Sources: `results/tables/chart_hallucination.md` (printed labels, `docrag chart-label`) and
+`results/tables/chart_axis_read.md` (axis-read values vs the filings' tables, `docrag
+chart-axis-score`; PROGRESS.md D49). No API calls.
 
 ## Environment profile used for the committed results
 

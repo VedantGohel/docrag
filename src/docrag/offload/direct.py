@@ -95,6 +95,24 @@ def _save_sample(path: Path, rows: list[dict[str, Any]]) -> None:
             f.write(json.dumps(r) + "\n")
 
 
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+def _append_jsonl(path: Path, row: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row) + "\n")
+
+
+def _cpu_page_embedder(cfg: PipelineConfig) -> Any:
+    """The page model in float32 on the CPU: the reference the GPU vectors are checked against,
+    and the fallback for a page whose float16 vectors overflow."""
+    return ColPaliEmbedder(cfg.vision_embedder_model, batch_size=1, device="cpu")
+
+
 def embed_all_texts(
     base: Path = DEFAULT_BASE_CONFIG,
     inline: dict[str, Any] | None = None,
@@ -178,13 +196,22 @@ def embed_all_pages(
     device: str | None = None,
     cache: ContentCache | None = None,
     embedder_factory: Any = None,
+    fallback_factory: Any = None,
 ) -> dict[str, Any]:
     """Embed every missing page image of the pipeline B/C documents with one page embedder.
 
     On a GPU it runs in the dtype and placement vision-bench selected (``vision_runtime``),
     never a configured one the benchmark saw fail. Pages already cached in that dtype are
     skipped, so a rerun continues where a stopped run ended. ``embedder_factory(vm)`` replaces
-    the model (tests)."""
+    the model (tests).
+
+    float16 can overflow on a page (Session A2: ColQwen2.5 returned NaN on ABBV_2024 p90 after
+    ~430 finite pages): such a page is recomputed in float32 on the CPU, the reference the
+    float16 vectors are checked against, and cached under the same namespace, so the index
+    finds every page. Each one is listed in ``fallback-<embedder>.jsonl`` and the report. At
+    most ``offload.max_cpu_fallback_pages`` (over reruns); past that, or if the CPU float32
+    vectors are not finite either, the step stops with ``NonFiniteVectors``. A float32 run never
+    falls back. ``fallback_factory()`` replaces the CPU model (tests)."""
     inline = _vision_cfg(base, inline, embedder)
     cache = cache if cache is not None else get_cache()
     device = device or resolve_device(get_settings().docrag_device)
@@ -213,6 +240,11 @@ def embed_all_pages(
                 for r in sample
             ],
         )
+    dtype = getattr(emb, "effective_dtype", "float32")
+    fallback_log = _validate_dir(cfg) / f"fallback-{cfg.vision.embedder}.jsonl"
+    earlier = _read_jsonl(fallback_log)  # pages a stopped run already recomputed
+    limit = cfg.offload.max_cpu_fallback_pages
+    cpu_emb: Any = None
     t0 = time.time()
     step = cfg.offload.gpu_vision_batch_size
     done = 0
@@ -221,9 +253,43 @@ def embed_all_pages(
         batch = rows[start : start + step]
         images = [Image.open(r.path).convert("RGB") for r in batch]
         mvs = emb.embed_images(images)
-        for r, mv in zip(batch, mvs, strict=True):
+        for r, img, mv in zip(batch, images, mvs, strict=True):
             if not np.isfinite(mv).all():
-                raise NonFiniteVectors(f"{vm.hf_id}: NaN or inf on {r.doc_id} p{r.page}")
+                where = f"{vm.hf_id}: NaN or inf on {r.doc_id} p{r.page} in {dtype}"
+                if device != "cuda" or dtype == "float32":
+                    raise NonFiniteVectors(where)
+                if len(earlier) >= limit:
+                    raise NonFiniteVectors(
+                        f"{where}; {len(earlier)} pages already recomputed in float32 on the "
+                        f"CPU, the limit (offload.max_cpu_fallback_pages = {limit})"
+                    )
+                check_deadline(f"page embeddings ({cfg.vision.embedder}, CPU float32)")
+                if cpu_emb is None:
+                    cpu_emb = (fallback_factory or (lambda: _cpu_page_embedder(cfg)))()
+                t1 = time.time()
+                mv = cpu_emb.embed_images([img])[0]
+                if not np.isfinite(mv).all():
+                    raise NonFiniteVectors(f"{where} and in CPU float32")
+                rec = {
+                    "key": r.key,
+                    "doc_id": r.doc_id,
+                    "page": r.page,
+                    "embedder": cfg.vision.embedder,
+                    "gpu_dtype": dtype,
+                    "seconds": round(time.time() - t1, 1),
+                }
+                _append_jsonl(fallback_log, rec)
+                earlier.append(rec)
+                log.warning(
+                    "%s p%d: %s returned NaN/inf, recomputed in float32 on the CPU in %.0f s "
+                    "(%d of at most %d)",
+                    r.doc_id,
+                    r.page,
+                    dtype,
+                    rec["seconds"],
+                    len(earlier),
+                    limit,
+                )
             cache.set(ns, r.key, multivector_to_cache(mv))
         done += len(batch)
         if done % 200 < step:
@@ -232,11 +298,18 @@ def embed_all_pages(
         "embedder": cfg.vision.embedder,
         "hf_id": vm.hf_id,
         "device": device,
-        "dtype": getattr(emb, "effective_dtype", "float32"),
+        "dtype": dtype,
         "device_map": vm.device_map if device == "cuda" else device,
         "namespace": ns,
         "pages": len(rows),
         "seconds": round(time.time() - t0, 1),
+        # pages whose float16 vectors were NaN/inf, cached from CPU float32 (all runs so far)
+        "cpu_float32_fallback": {
+            "pages": len(earlier),
+            "limit": limit,
+            "seconds": round(sum(float(e.get("seconds", 0)) for e in earlier), 1),
+            "list": [f"{e['doc_id']} p{e['page']}" for e in earlier],
+        },
     }
     out = _tables() / f"embed_pages_{cfg.vision.embedder}.json"
     out.write_text(json.dumps(report, indent=1), "utf-8")
@@ -311,8 +384,14 @@ def validate(
         cpu_v = make_v()
         patch_means: list[float] = []
         worst_patch: float | None = None
-        missing = nonfinite = mismatched = 0
+        missing = nonfinite = mismatched = fell_back = 0
+        # a sampled page whose float16 vectors overflowed was cached from CPU float32: comparing
+        # it would measure nothing, so it is counted apart
+        fallback = {e["key"] for e in _read_jsonl(vdir / f"fallback-{name}.jsonl")}
         for r in rows:
+            if r["key"] in fallback:
+                fell_back += 1
+                continue
             hit = cache.get(r["namespace"], r["key"])
             if hit is None:
                 missing += 1
@@ -342,6 +421,7 @@ def validate(
                 "n": len(patch_means),
                 "not_cached": missing,
                 "nonfinite": nonfinite,
+                "cpu_fallback": fell_back,
                 "patch_count_mismatch": mismatched,
                 "min": worst,
                 "mean": float(np.mean(patch_means)) if patch_means else None,
@@ -387,6 +467,14 @@ def _write_validation(results: dict[str, Any]) -> None:
             f"| {c['what']} | {c['n']} | {c['not_cached']} | {c.get('nonfinite', '-')} "
             f"| {fmt(c['min'])} | {fmt(c['mean'])} | {fmt(c.get('min_patch'))} "
             f"| {c.get('threshold', results['min_cosine'])} | {passed} |"
+        )
+    fell_back = {
+        c["what"]: c["cpu_fallback"] for c in merged["checks"].values() if c.get("cpu_fallback")
+    }
+    for what, k in fell_back.items():
+        lines.append(
+            f"\n{what}: {k} sampled page(s) left out of n: their float16 vectors were NaN/inf, "
+            "so they were computed in float32 on the CPU (embed_pages report, cpu_float32_fallback)."
         )
     (out / "embed_validation.md").write_text("\n".join(lines) + "\n", "utf-8")
 

@@ -120,6 +120,7 @@ offload:
   validate_pages: 5
   min_cosine: 0.9999
   min_cosine_half: 0.995          # float16 page vectors vs CPU float32 (min over pages of the mean patch cosine)
+  max_cpu_fallback_pages: 40      # float16 pages with NaN/inf redone in CPU float32; more than this stops the page step
   kaggle_dataset: docrag-embed-input
   kaggle_kernel: docrag-embed
   kaggle_accelerator: NvidiaTeslaT4   # GPU T4 x2

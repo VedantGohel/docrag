@@ -401,6 +401,9 @@ class OffloadConfig(StrictModel):
     # float16/bfloat16 page vectors (the dtype vision-bench selected when float32 did not run)
     # against the CPU's float32: the minimum over the sampled pages of the mean patch cosine
     min_cosine_half: float = Field(0.995, gt=0.0, le=1.0)
+    # pages whose float16 vectors are NaN/inf are recomputed in float32 on the CPU (slow);
+    # past this many (over reruns) the page step stops instead
+    max_cpu_fallback_pages: int = Field(40, ge=0)
     kaggle_dataset: str = "docrag-embed-input"
     kaggle_kernel: str = "docrag-embed"
     kaggle_accelerator: str = "NvidiaTeslaT4"

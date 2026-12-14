@@ -568,6 +568,19 @@ Profile name: `cpu_api` (see `results/env.json`).
   confirmed by the author. Every final decision, in the goldset and in the judge validation, is the
   author's. The repository stays public (the session notebooks clone it); docs/KAGGLE.md lists what
   making it private would take.
+- **D54 (float16 overflow pages recomputed in CPU float32; 2026-12-14)** Session A2's first run
+  (2026-12-13, version 1, 3c4299b, 2 x T4, 0.6 h) stopped in its page step: after ~430 finite pages
+  (0.85 s/page), ColQwen2.5 in float16 returned NaN/inf on ABBV_2024 p90, an ordinary letter-size
+  table page, so this is float16 overflow on the content, not padding; the guard stopped the step
+  and nothing non-finite was cached. The benchmark's 5 sample pages had not hit it. Now a page
+  whose float16 vectors are NaN/inf is recomputed in float32 on the CPU (the reference the float16
+  vectors are checked against) and cached under the same `@float16` namespace, so the index finds
+  every page; each one is listed in `fallback-<embedder>.jsonl` and in the `cpu_float32_fallback`
+  block of `embed_pages_<embedder>.json`. At most `offload.max_cpu_fallback_pages` = **40** pages
+  (~0.6% of the corpus; over reruns): past that, or if the CPU float32 vectors are not finite
+  either, the step stops, and switching dtype or GPU is the owner's call. A float32 run never
+  falls back. The float16 check leaves a sampled page that was recomputed out of its count
+  (`cpu_fallback`), since it would compare float32 with float32.
 
 ## Phase log
 

@@ -615,6 +615,32 @@ Profile name: `cpu_api` (see `results/env.json`).
   Coca-Cola), 2 repeat an existing question (CEO pay, retailer R&D); 5 accepted. With every
   recommendation followed, the restarted review reaches 150 at exactly 30/37/38/22/15/8 in about
   80 more decisions (simulated from the owner's 103 decisions at the time).
+- **D56 (goldset done; ColQwen2.5 float16 failed its check; Gate 2 for the 25 planned runs;
+  2026-12-14)** The author finished the review: 150 verified questions (text 30, table 37,
+  chart 38, multi_hop 22, numeric 15, unanswerable 8; 182 decisions: 79 accepted, 71 edited,
+  32 rejected; all `verified_by` the author). Checked before it was committed: schema, unique
+  qids and questions, the filing prefix exactly once per question, every gold page and element
+  in layout v3 (29c5c8b1ecc18fe4, read through its enriched parse, 64,883 elements) and on a gold
+  page, numeric answers parse to one number with the scorer: 0 problems. Backed up and committed
+  to results-draft only. **Session A2 version 2** (478654d, a 2 x T4 machine, ColQwen2.5 in
+  float16 on one GPU, 1.84 h): page step ok, 6,344 pages (ColSmol's count) in 95 min; **1 page
+  with NaN/inf** in float16 (ABBV_2024 p90) recomputed in CPU float32 (D54, limit 40). The
+  float16-vs-CPU-float32 check **failed**: on 5 sampled pages the per-page mean patch cosine was
+  **min 0.9895, mean 0.9938** against 0.995, with no NaN/inf but **one near-zero patch (0.048)**.
+  The 0.995 threshold (D54) was set before any float16-vs-float32 measurement existed: the
+  benchmark's float32 candidate had failed on device placement, so this check is the first
+  measurement. **Float16 ColQwen2.5 vectors are kept out of every reported result**: no run uses
+  them and none will. The text embedders and ColSmol passed (cosine 1.000000). **Gate 2** (owner,
+  2026-12-14): passed for the 25 planned runs, since everything they use passed its check;
+  `docrag gate` itself reports NOT passed only for Session A's ColQwen2.5 steps. Budget with 15%
+  headroom (`docrag gate`, worst-case projection for 150 questions): google $5.09 of $7.71
+  allowed, mistral $5.65 of $6.17 allowed (the $8 Mistral ceiling binds before its credit); the
+  balances are ledger estimates (Gemini ~$9.07, Mistral ~$9.26), not read in the consoles; both
+  accounts are prepaid with hard stops, so a credit error is a clean stop, reported, and the run
+  waits for the owner. **ColQwen2.5, separately:** the two-GPU placement bug is fixed and every
+  page re-embedded in **float32** over two T4s (free GPU hours only), which must pass the strict
+  0.9999 check before the ColSmol-vs-ColQwen2.5 vision arm (one extra run, against pipeline_B)
+  may run within the same cost rule.
 
 ## Phase log
 

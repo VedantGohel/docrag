@@ -598,7 +598,23 @@ Profile name: `cpu_api` (see `results/env.json`).
   `--assist` a candidate is drawn for the category its proposed edit puts it in, so one moved into
   a category already at its quota is not offered (round 1 would otherwise end with about 51 table
   lookups for a quota of 37). Gate 2 waits for 150 confirmed, with the mix as close to 30/37/38/
-  22/15/8 as the candidates allow. Result (filled in after the run):
+  22/15/8 as the candidates allow. Result: Session G2 (5d8d97f, CPU, editor-started with
+  GEMINI_API_KEY) ran about 11:17-11:29 UTC; seed 43, 131 round-1 pages left out, 60 pages planned,
+  34 requests, $0.05 (Google; the run stops itself at $0.45, the owner pre-approved $0.50). Kept
+  30 multi_hop and 15 unanswerable (c0260-c0304, no shortfall); dropped 22 (2 multi_hop citing
+  fewer than two distinct elements, 20 unanswerable whose key term or a synonym occurs in the
+  filing), listed in `candidates_round2.dropped.jsonl`. Review crops were drawn locally from the
+  45 gold or source pages only (PyMuPDF at 200 dpi, gold boxes as in eval-review); the 45 were
+  appended to `data/eval/candidates.jsonl` after a byte copy (`candidates.backup-2026-12-14-
+  round1.jsonl`), round-1 lines untouched. Pre-screen (same protocol): 17 accept, 10 edit,
+  18 reject. Multi_hop: 18 kept as multi_hop; 2 KO questions had a wrong premise (2024 charges
+  applied to the 2022 segment table) and are proposed as two-page questions on the 2024 table;
+  rejects are layout, trivial, meaningless-sum and near-duplicate questions. Unanswerable: a
+  wider PDF search than the generator's found 5 of the 15 answerable after all (employee counts,
+  dividends), 3 are not plausible for the filing (crypto, quantum computing, space tourism at
+  Coca-Cola), 2 repeat an existing question (CEO pay, retailer R&D); 5 accepted. With every
+  recommendation followed, the restarted review reaches 150 at exactly 30/37/38/22/15/8 in about
+  80 more decisions (simulated from the owner's 103 decisions at the time).
 
 ## Phase log
 

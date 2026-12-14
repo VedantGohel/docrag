@@ -328,7 +328,7 @@ def generate_round2(
     with open(out_path.with_suffix(".dropped.jsonl"), "w", encoding="utf-8") as f:
         for d in dropped:
             f.write(json.dumps(d) + "\n")
-    by_cat = Counter(r.category for r in kept)
+    by_cat: Counter[str] = Counter(str(r.category) for r in kept)
     summary = {
         "round": ROUND,
         "seed": seed,

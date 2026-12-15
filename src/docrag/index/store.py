@@ -15,6 +15,7 @@ import re
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,37 +52,70 @@ def dir_size_bytes(path: Path) -> int:
 # Qdrant
 # ---------------------------------------------------------------------------------------
 
-_qdrant: QdrantClient | None = None
+# Embedded local mode loads every collection in its folder into memory as soon as a client
+# opens it. With one shared folder, Session B's first run loaded the sweep's 13 text indexes
+# (about 457 MB each on disk) and the page index at once, and the machine ran out of RAM (the
+# step was killed, exit -9; PROGRESS.md D58). So each collection has its own folder, and at
+# most LOCAL_CLIENTS_OPEN embedded clients stay open (pipeline C searches a text and a page
+# collection together); the least recently used one is closed first.
+LOCAL_CLIENTS_OPEN = 2
+_server: QdrantClient | None = None
+_local: OrderedDict[str, QdrantClient] = OrderedDict()
 _qdrant_lock = threading.Lock()
 
 
-def qdrant_local_path() -> Path:
-    return get_settings().index_root / "qdrant"
+def qdrant_local_path(collection: str | None = None) -> Path:
+    """The embedded-mode root, or the folder of one collection under it."""
+    root = get_settings().index_root / "qdrant"
+    return root if collection is None else root / collection
 
 
-def get_qdrant() -> QdrantClient:
-    """Process-wide Qdrant client: server (QDRANT_URL) or embedded local mode."""
-    global _qdrant
+def qdrant_collection_dir(collection: str) -> Path:
+    """Where embedded mode keeps a collection's data (for the index size)."""
+    return qdrant_local_path(collection) / "collection" / collection
+
+
+def get_qdrant(collection: str) -> QdrantClient:
+    """The Qdrant client for ``collection``: in server mode (QDRANT_URL) one client for all; in
+    embedded local mode a client on the collection's own folder, so only that collection is
+    loaded into memory."""
+    global _server
     with _qdrant_lock:
-        if _qdrant is None:
-            s = get_settings()
-            if s.qdrant_url:
-                _qdrant = QdrantClient(url=s.qdrant_url, api_key=s.qdrant_api_key, timeout=60)
+        s = get_settings()
+        if s.qdrant_url:
+            if _server is None:
+                _server = QdrantClient(url=s.qdrant_url, api_key=s.qdrant_api_key, timeout=60)
                 log.info("qdrant: server mode %s", s.qdrant_url)
-            else:
-                qdrant_local_path().mkdir(parents=True, exist_ok=True)
-                _qdrant = QdrantClient(path=str(qdrant_local_path()))
-                log.info("qdrant: embedded local mode at %s", qdrant_local_path())
-        return _qdrant
+            return _server
+        if collection in _local:
+            _local.move_to_end(collection)
+            return _local[collection]
+        while len(_local) >= LOCAL_CLIENTS_OPEN:
+            old, client = _local.popitem(last=False)
+            with contextlib.suppress(Exception):
+                client.close()
+            log.info("qdrant: closed the embedded client of %s", old)
+        path = qdrant_local_path(collection)
+        path.mkdir(parents=True, exist_ok=True)
+        _local[collection] = QdrantClient(path=str(path))
+        log.info("qdrant: embedded local mode at %s", path)
+        return _local[collection]
+
+
+def open_local_collections() -> list[str]:
+    """Collections whose embedded client is open, least recently used first."""
+    with _qdrant_lock:
+        return list(_local)
 
 
 def reset_qdrant() -> None:
-    global _qdrant
+    global _server
     with _qdrant_lock:
-        if _qdrant is not None:
+        for client in [*_local.values(), *([_server] if _server is not None else [])]:
             with contextlib.suppress(Exception):
-                _qdrant.close()
-        _qdrant = None
+                client.close()
+        _local.clear()
+        _server = None
 
 
 class VectorStore:
@@ -90,7 +124,7 @@ class VectorStore:
     def __init__(self, name: str, dim: int, client: QdrantClient | None = None) -> None:
         self.name = name
         self.dim = dim
-        self.client = client or get_qdrant()
+        self.client = client or get_qdrant(name)
 
     def exists(self) -> bool:
         return bool(self.client.collection_exists(self.name))
@@ -144,7 +178,7 @@ class MultiVectorStore:
     def __init__(self, name: str, dim: int, client: QdrantClient | None = None) -> None:
         self.name = name
         self.dim = dim
-        self.client = client or get_qdrant()
+        self.client = client or get_qdrant(name)
 
     def exists(self) -> bool:
         return bool(self.client.collection_exists(self.name))
@@ -354,7 +388,7 @@ def build_index(
         "chunks_by_kind": kinds,
         "build_seconds": round(time.time() - t0, 1),
         "index_bytes": dir_size_bytes(out)
-        + dir_size_bytes(qdrant_local_path() / "collection" / collection_name(cfg, stub)),
+        + dir_size_bytes(qdrant_collection_dir(collection_name(cfg, stub))),
         "stub": stub,
     }
     meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")

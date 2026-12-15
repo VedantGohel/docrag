@@ -16,6 +16,8 @@ def _isolated_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     monkeypatch.setenv("DOCRAG_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("DOCRAG_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("DOCRAG_RESULTS_DIR", str(tmp_path / "results"))
+    # indexes too (a developer's .env may point DOCRAG_INDEX_DIR at a scratch index folder)
+    monkeypatch.setenv("DOCRAG_INDEX_DIR", str(tmp_path / "data" / "processed"))
     monkeypatch.setenv("DOCRAG_SPEND_CEILING_USD", "5")
     monkeypatch.setenv("DOCRAG_SPEND_CEILING_BY_FAMILY_USD", "{}")
     monkeypatch.setenv("DOCRAG_LEDGER_ORIGIN", "local")

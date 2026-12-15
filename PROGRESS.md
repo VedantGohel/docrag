@@ -671,6 +671,22 @@ Profile name: `cpu_api` (see `results/env.json`).
   A3's slug is `docrag-sa3-colqwen-float32`: Kaggle names a new notebook after its title, not
   after the configured id (it was first configured as `docrag-sa3-colqwen32`); a test now checks
   that every session's slug is the one its title gives.
+- **D58 (Session B run 1 killed for memory; one Qdrant folder per collection; 2026-12-15)** The
+  owner started Session B from the editor at 04:34 UTC (0bd3f55, 2 x T4, Mistral and Gemini
+  secrets). `index --all-arms` built every index of the sweep from A's cache in 61.6 min (13 text
+  indexes, 11,327 to 34,057 chunks and 0.2 to 0.5 GB each on disk; the ColSmol page index, 6,447
+  pages, 8.5 GB). `ablate --workers 8` printed its plan (25 runs pending, projected $6.01) and was
+  then **killed after 144 s (exit -9, out of memory)** before its first question: embedded
+  (local) Qdrant loads every collection of its folder into memory when a client opens it, and
+  all the sweep's collections shared one folder, so the first run (base, which searches one text
+  index) loaded the others too; the log shows 8 text collections loaded when it was killed.
+  **No API call was made: $0 spent, no run finished**; GPU time 1.95 h. The fix: each collection
+  has its own folder and at most two embedded clients stay open (pipeline C searches a text and a
+  page collection together; the least recently used is closed first), so a run loads only what
+  it searches; the index sizes are read from the collection's own folder. The tests now also
+  keep indexes in their temp folder (a developer's DOCRAG_INDEX_DIR pointed them at the local
+  scratch index). Session B runs again at the fixed commit (its indexes were on the scratch disk
+  and are rebuilt, about 1 h); results stay on results-draft until the owner approves.
 
 ## Phase log
 

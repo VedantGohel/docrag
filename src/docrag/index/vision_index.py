@@ -22,7 +22,7 @@ from docrag.index.embedders import EMBED_STATS, HashEmbedder, resolve_device
 from docrag.index.store import (
     MultiVectorStore,
     dir_size_bytes,
-    qdrant_local_path,
+    qdrant_collection_dir,
     read_jsonl,
     write_jsonl,
 )
@@ -345,7 +345,7 @@ def build_vision_index(
         "n_new_pages": n_new,
         "build_seconds": round(time.time() - t0, 1),
         "index_bytes": dir_size_bytes(out)
-        + dir_size_bytes(qdrant_local_path() / "collection" / vision_collection(cfg, stub)),
+        + dir_size_bytes(qdrant_collection_dir(vision_collection(cfg, stub))),
         "stub": stub,
     }
     meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")

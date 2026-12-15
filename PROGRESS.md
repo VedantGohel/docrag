@@ -737,6 +737,19 @@ Profile name: `cpu_api` (see `results/env.json`).
   report is deterministic. The gate now leaves out runs already saved (local results or
   Session B's fetched results, uploaded as the resume dataset): remaining 17 runs, google $3.46
   of $7.70 allowed, mistral $5.22 of $5.77, total $8.68 of $14.31; PASSED.
+- **D61 (the resume dataset's layout; Session B run 3 redoes all 26 runs; 2026-12-15)** Run 3
+  (e61a6a7, running by 16:44 UTC) restored nothing: `docrag kaggle upload resume` sends `results/`
+  as a zip archive and Kaggle unpacked it into the dataset's top level (`runs.duckdb`, `runs/`),
+  while the runner looked only under `results/`. Caught from the console before any API call
+  (the index step makes none). Owner decision: let run 3 redo all 26 runs (about $0.50 more;
+  Mistral worst case $7.87 of the $8 cap accepted, beyond the 15% headroom of the 17-run plan;
+  the code's ceiling stays the hard limit); run 3's 26 runs, one session and one commit, are the
+  official results, and its repeats of the 9 earlier runs (kept in docrag-b-resume and
+  data/kaggle/outputs/B-run2) are a reproducibility check. Fix for later resumes (not in run 3):
+  the runner reads `runs.duckdb` from `results/` or the top level, and a resume dataset that is
+  attached but restores nothing stops the session before any step (it would otherwise redo and
+  pay for every finished run). The same unpacking would scatter an e_resume upload's `cache/` and
+  `processed/` into the top level; that now stops the session too instead of passing silently.
 
 ## Phase log
 

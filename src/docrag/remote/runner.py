@@ -195,12 +195,22 @@ def place_eval(src: Path, repo: Path, data_dir: Path, goldset: str) -> dict[str,
     return placed
 
 
+def resume_results_dir(res: Path) -> Path | None:
+    """The folder of the resume dataset that holds ``runs.duckdb``: ``results/`` as staged, or
+    the dataset's top level. The upload sends ``results/`` as a zip archive, and Kaggle unpacked
+    it into the top level (Session B run 3, 2026-12-15, PROGRESS.md D61), so both are read."""
+    for d in (res / "results", res):
+        if (d / "runs.duckdb").is_file():
+            return d
+    return None
+
+
 def restore_results(src: Path, work: Path) -> list[str]:
-    """An earlier run's runs.duckdb and per-run files (the resume dataset), so the sweep
-    skips the runs that are already done."""
+    """An earlier run's runs.duckdb and per-run files from ``src`` (the folder
+    :func:`resume_results_dir` found), so the sweep skips the runs that are already done."""
     restored = []
     for name in RESUME_FILES:
-        f = src / "results" / name
+        f = src / name
         if f.is_dir():
             shutil.copytree(f, work / "results" / name, dirs_exist_ok=True)
         elif f.exists():
@@ -606,12 +616,22 @@ def main(
         echo(f"eval set placed: {extra['eval']}")
     if s.resume_dataset is not None:
         res = find_dir(input_root, cfg.datasets[s.resume_dataset].slug)
-        if res is not None and (res / "results").is_dir():
-            extra["resumed"] = restore_results(res, work)
-            echo(f"earlier results restored: {extra['resumed']}")
+        found = resume_results_dir(res) if res is not None else None
+        if res is not None and found is not None:
+            extra["resumed"] = restore_results(found, work)
+            where = found.relative_to(res).as_posix() if found != res else "top level"
+            echo(f"earlier results restored: {extra['resumed']} (from the dataset's {where})")
         if res is not None and ((res / "cache").is_dir() or (res / "processed").is_dir()):
             extra["resumed_cache"] = restore_cache(res, Path(env["DOCRAG_DATA_DIR"]))
             echo(f"earlier cache restored: {extra['resumed_cache']}")
+        if res is not None and not extra.get("resumed") and not extra.get("resumed_cache"):
+            # attached on purpose (`push --resume`): restoring nothing would quietly redo,
+            # and pay for, everything it holds, so stop before any step runs (D61)
+            raise RuntimeError(
+                f"the resume dataset {cfg.datasets[s.resume_dataset].slug} is attached but "
+                "holds nothing to restore (no runs.duckdb in results/ or at its top level, no "
+                "cache/ or processed/): check its files with `kaggle datasets files`"
+            )
     echo(f"disk: {disk_use({'output': work, 'scratch': data_root or work})}")
     from docrag.ledgers import import_ledgers
 

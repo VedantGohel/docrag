@@ -649,7 +649,7 @@ Profile name: `cpu_api` (see `results/env.json`).
   forward hook moves the projection's output to the inputs' device (`model.device`) before that
   product (`outputs_to_input_device`, registered only for `device_map` auto); over two GPUs a
   batch holds 2 pages (`offload.gpu_vision_batch_size_spread`; 4 on one GPU). **Session A3**
-  (`docrag-sa3-colqwen32`, GPU, no keys, mounts A2's output, which carries A's): first
+  (`docrag-sa3-colqwen-float32`, GPU, no keys, mounts A2's output, which carries A's): first
   `vision-bench --only "colqwen2.5 float32"`, a benchmark limited this way replaces every earlier
   ColQwen2.5 run (kept under "superseded"), so no float16 selection remains and the page step
   stops at once if float32 does not run; then `embed-all --pages colqwen2.5` in the float32
@@ -668,6 +668,9 @@ Profile name: `cpu_api` (see `results/env.json`).
   colqwen2.5, one extra run against pipeline_B; finished runs are skipped) is added only after
   A3 passes, from a session that mounts A3, within the cost rule (`docrag gate`: +$0.20 google,
   +$0.36 mistral, worst case).
+  A3's slug is `docrag-sa3-colqwen-float32`: Kaggle names a new notebook after its title, not
+  after the configured id (it was first configured as `docrag-sa3-colqwen32`); a test now checks
+  that every session's slug is the one its title gives.
 
 ## Phase log
 

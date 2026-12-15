@@ -26,6 +26,17 @@ from tests.test_integration import corpus  # noqa: F401  (fixture re-export)
 SECRET_VALUE = "sk-test-not-a-real-key-123"
 
 
+def test_every_session_slug_is_the_one_kaggle_derives_from_its_title() -> None:
+    """Kaggle names a new notebook after its title, not after the id in kernel-metadata.json:
+    A3 was pushed as docrag-sa3-colqwen32 and created as docrag-sa3-colqwen-float32, so status,
+    fetch and later sessions mounting it looked for a notebook that did not exist."""
+    import re
+
+    for name, s in load_remote_config().sessions.items():
+        derived = re.sub(r"[^a-z0-9]+", "-", s.title.lower()).strip("-")
+        assert s.slug == derived, f"session {name}: slug {s.slug}, title gives {derived}"
+
+
 def test_sessions_config_is_valid() -> None:
     cfg = load_remote_config()
     s0 = cfg.session("0")

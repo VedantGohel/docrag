@@ -120,7 +120,7 @@ sessions:
     time_budget_hours: 6.0
 
   A3:
-    slug: docrag-sa3-colqwen32
+    slug: docrag-sa3-colqwen-float32
     title: DocRAG SA3 ColQwen float32
     what: The ColQwen2.5 page embeddings of all 60 filings in float32 (pushed on one L4, where float32 fits on one GPU; or spread over two T4s, the placement bug fixed, PROGRESS.md D57), checked against CPU float32 at the strict 0.9999; A2's float16 vectors failed their check and stay out of every result (D56); everything else comes from A2's output
     gpu: true

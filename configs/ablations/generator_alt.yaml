@@ -2,3 +2,10 @@
 # (free stack: the larger Mistral model; base_paid.yaml: Claude Sonnet).
 run: {name: generator_alt}
 generation: {model: generator_alt}
+# Mistral Large 4 always reasons. In Session B (2026-12-15) two of its answers used the whole
+# 1,024 + 2,048 tokens and came back unusable (stop_reason 'length'). The owner approved a
+# 4,096-token reasoning reserve for this arm (PROGRESS.md D60); the answer budget stays the
+# shared generation.max_output_tokens. Set here, not in base.yaml: every run hash covers every
+# model's settings, so a base.yaml change would invalidate the runs already finished.
+models:
+  generator_alt: {reasoning_reserve_tokens: 4096}

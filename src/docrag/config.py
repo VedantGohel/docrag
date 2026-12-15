@@ -899,7 +899,9 @@ FACTOR_GROUPS: dict[str, tuple[str, ...]] = {
     "query_transform": ("retrieval.query_transform",),
     "pipeline": ("pipeline",),
     "top_k": ("retrieval.top_k",),
-    "generator": ("generation.model",),
+    # the generator arm swaps in models.generator_alt (used by no other run) with its own
+    # reasoning reserve (configs/ablations/generator_alt.yaml, PROGRESS.md D60)
+    "generator": ("generation.model", "models.generator_alt.reasoning_reserve_tokens"),
     "vision_embedder": ("vision.embedder",),
 }
 

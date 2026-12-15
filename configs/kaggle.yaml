@@ -166,7 +166,7 @@ sessions:
       - [ablate, --workers, "8"]   # 8 questions at once; API calls bounded per provider (D44)
       - [report]
       - [demo-screenshot, --install]
-    summary_files: [summary.json, summary.md, ledgers.json, results/runs.duckdb, results/tables/runs_overview.md, results/tables/runs_overview.csv, results/tables/ablations_by_factor.md, results/tables/systems.md, results/tables/chart_hallucination.md, results/demo/demo.png, results/demo/demo.json]
+    summary_files: [summary.json, summary.md, ledgers.json, results/runs.duckdb, results/tables/runs_overview.md, results/tables/runs_overview.csv, results/tables/ablations_by_factor.md, results/tables/systems.md, results/tables/significance.md, results/tables/significance.csv, results/tables/chart_hallucination.md, results/demo/demo.png, results/demo/demo.json]
     expected_hours: 6.0
     resume_dataset: resume
     time_budget_hours: 10.5       # checked between index builds and before every question (D44)

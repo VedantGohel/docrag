@@ -44,6 +44,7 @@ app.add_typer(kaggle_app, name="kaggle")
 console = get_console()
 READ_ONLY_COMMANDS = frozenset({"status"})
 EXIT_CODE_SPEND_CEILING = 2  # same as scripts/run_ablations.py
+EXIT_CODE_RUNS_FAILED = 5  # ablate: some runs failed, the others were saved (D60)
 
 ArmOpt = Annotated[
     str | None,
@@ -573,6 +574,13 @@ def gate_cmd(
     for c in res["checks"]:
         t.add_row(c["check"], "yes" if c["ok"] else "NO", c["detail"])
     console.print(t)
+    if res.get("finished_runs"):
+        done = res["finished_runs"]
+        console.print(
+            f"finished runs, skipped by the rerun and not costed again ({len(done)}): "
+            + ", ".join(done),
+            markup=False,
+        )
     arm = res["vision_arm"]
     if arm.get("in_sweep"):
         console.print(
@@ -638,18 +646,23 @@ def ablate(
     dry_run: Annotated[bool, typer.Option(help="Only project cost and validate arms")] = False,
     workers: WorkersOpt = None,
 ) -> None:
-    """Run every ablation arm (one factor at a time) plus base and baseline."""
-    from docrag.eval.runner import run_ablations
+    """Run every ablation arm (one factor at a time) plus base and baseline. A run that fails
+    is recorded as failed and the sweep goes on; the command exits with 5 at the end (D60)."""
+    from docrag.eval.runner import SweepRunsFailed, run_ablations
 
-    run_ablations(
-        base,
-        only=only,
-        limit=limit,
-        max_questions=max_questions,
-        stub=stub,
-        dry_run=dry_run,
-        workers=workers,
-    )
+    try:
+        run_ablations(
+            base,
+            only=only,
+            limit=limit,
+            max_questions=max_questions,
+            stub=stub,
+            dry_run=dry_run,
+            workers=workers,
+        )
+    except SweepRunsFailed as e:
+        console.print(f"FAILED RUNS: {e}", markup=False, highlight=False, soft_wrap=True)
+        raise SystemExit(EXIT_CODE_RUNS_FAILED) from None
 
 
 @app.command()

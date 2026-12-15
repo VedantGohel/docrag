@@ -148,10 +148,24 @@ refusal accuracy on unanswerables; false-refusal rate on answerables; citation p
 question correct when its type-appropriate check passes; unanswerables count as correct only
 when the system refused.
 
+No-answers: an answerer reply that was billed but is unusable (cut off by the token cap,
+invalid JSON) is a no-answer. It counts as incorrect whatever the question type (an
+unanswerable included: it is not a refusal), is never sent to the judge, keeps its cost, and is
+counted per run (`NoAns` in the report). Retrieval metrics for that question are scored as
+usual, since retrieval happened. A run with no-answers is still a complete run (PROGRESS.md D60).
+
 Systems: p50/p95 end-to-end latency, cost per query (from token usage at configured prices),
 index size, ingestion wall-clock.
 
 Every run row stores per-category breakdowns; report tables never show aggregates alone.
+
+Significance (`results/tables/significance.md`): every run is compared with base on the same
+verified questions (paired). Accuracy uses the exact McNemar test on the discordant questions
+(one run right, the other wrong) with a paired bootstrap 95% interval for the difference; the
+retrieval metrics (element and page recall@5, nDCG@10, MRR) use a two-sided paired sign-flip
+permutation test (10,000 resamples). p-values are Holm-adjusted across the arms compared with
+the same run, one family per metric. An arm with a reference run (`run.reference`, e.g. the
+vision arm vs pipeline B) is also compared with that run. Resampling uses fixed seeds.
 
 ## 6. Judge validation
 

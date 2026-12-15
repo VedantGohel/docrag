@@ -49,6 +49,42 @@ def sweep_page_embedders(base: Path, inline: dict[str, Any] | None = None) -> li
     return sorted(used | {runs[0][1].vision.embedder})
 
 
+def finished_runs(base: Path, inline: dict[str, Any] | None = None) -> list[str]:
+    """The sweep's runs already saved, by run hash: in the local results database or in
+    Session B's fetched results (what `docrag kaggle upload resume` sends, so the rerun skips
+    them). The gate does not cost them again (D60)."""
+    from docrag.eval import results_db
+    from docrag.index.index_plan import sweep_configs
+
+    hashes: set[str] = set()
+    for path in (get_settings().runs_db, _outputs("B") / "results" / "runs.duckdb"):
+        con = results_db.connect_read_only(path)
+        if con is None:
+            continue
+        try:
+            hashes |= {
+                r[0] for r in con.execute("SELECT run_hash FROM runs WHERE NOT stub").fetchall()
+            }
+        finally:
+            con.close()
+    return [name for name, c in sweep_configs(base, inline) if c.run_hash() in hashes]
+
+
+def finished_cost_by_family(
+    base: Path, cfg: PipelineConfig, names: list[str], inline: dict[str, Any] | None = None
+) -> dict[str, float]:
+    """The worst-case cost the sweep's projection holds for runs that are already done."""
+    from docrag.eval.quota_plan import arm_cost_by_family
+    from docrag.index.index_plan import sweep_configs
+
+    out: dict[str, float] = {}
+    for name, c in sweep_configs(base, inline):
+        if name in names:
+            for fam, usd in arm_cost_by_family(cfg, name, c).items():
+                out[fam] = out.get(fam, 0.0) + usd
+    return out
+
+
 TEXT_EMBEDDERS = ("bge-m3", "bge-small", "e5-base")
 USABLE = (None, "usable on free mode", "usable (paid plan)")
 
@@ -301,13 +337,20 @@ def run_gate(
     )
 
     spend = spend if spend is not None else spend_status()
-    sweep = sweep if sweep is not None else sweep_cost_by_family(base, cfg)
+    finished: list[str] = []
+    if sweep is None:
+        sweep = sweep_cost_by_family(base, cfg)
+        finished = finished_runs(base, inline)
+        if finished:  # the rerun skips them: only the runs still to do are costed
+            held = finished_cost_by_family(base, cfg, finished, inline)
+            sweep = {f: max(0.0, v - held.get(f, 0.0)) for f, v in sweep.items()}
     budget_ok, budget = _budget(sweep, spend, cfg)
     checks.append(
         _check(
             f"budget ({p.gate_headroom:.0%} headroom)",
             budget_ok,
-            "; ".join(
+            (f"{len(finished)} finished runs not costed again; " if finished else "")
+            + "; ".join(
                 f"{r['family']}: ${r['sweep_usd']:.2f} vs ${r['allowed_usd']:.2f} allowed"
                 if r["allowed_usd"] is not None
                 else f"{r['family']}: ${r['sweep_usd']:.2f}, balance unknown"
@@ -341,6 +384,7 @@ def run_gate(
     result = {
         "checks": checks,
         "sweep_usd": {f: round(v, 4) for f, v in sweep.items()},
+        "finished_runs": finished,
         "budget": budget,
         "spend_estimates": spend.get("estimates", []),
         "goldset_verified": n_gold,

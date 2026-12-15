@@ -44,6 +44,9 @@ SCRATCH = Path("/tmp/docrag-work")  # data of a scratch session; not part of the
 QUOTA_STOP_CODE = 3
 CEILING_STOP_CODE = 2
 TIME_STOP_CODE = 4  # the session's time budget (DOCRAG_DEADLINE_TS) is used up
+# `docrag ablate`: some runs failed, the others were saved (D60). Not a stop: the later steps
+# (the report) still run, and the session is reported as not complete.
+RUNS_FAILED_CODE = 5
 LEDGER_DIRS = {"spend", "usage"}  # under the cache dir; merged via ledgers.json, never copied
 EVAL_FILES = ("goldset.jsonl", "chart_labels.json")  # the eval dataset; goldset is required
 RESUME_FILES = ("runs.duckdb", "runs")  # under results/: what a rerun needs to skip done runs
@@ -298,6 +301,8 @@ def step_status(code: int, ceiling_line: bool) -> str:
         return "stopped: time budget"
     if code == CEILING_STOP_CODE and ceiling_line:
         return "stopped: spend ceiling"
+    if code == RUNS_FAILED_CODE:
+        return "finished: some runs failed"
     return "failed"
 
 
@@ -392,7 +397,7 @@ def run_steps(s: SessionConfig, env: dict[str, str], logs: Path) -> list[dict[st
             {"step": label, "exit_code": code, "status": status, "seconds": round(time.time() - t0)}
         )
         echo(f"=== {label}: {status} in {results[-1]['seconds']} s")
-        if code != 0:
+        if code not in (0, RUNS_FAILED_CODE):
             break
     return results
 

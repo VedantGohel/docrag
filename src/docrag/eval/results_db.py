@@ -100,6 +100,10 @@ MIGRATIONS = (
     "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS judge_input_tokens BIGINT DEFAULT 0",
     "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS judge_output_tokens BIGINT DEFAULT 0",
     "ALTER TABLE chart_hallucination ADD COLUMN IF NOT EXISTS tolerance DOUBLE",
+    # D60: an unusable answer is scored as a no-answer; rows written before D60 had none (any
+    # unusable reply failed the whole run then), so FALSE is their true value
+    "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS no_answer BOOLEAN DEFAULT FALSE",
+    "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS no_answer_reason VARCHAR",
 )
 
 RUN_COLUMNS = (
@@ -111,7 +115,8 @@ QUESTION_COLUMNS = (
     "run_hash, qid, category, answer_type, difficulty, predicted, gold, correct, exact_match, "
     "judge_score, judge_rationale, refusal_correct, element_recall_json, page_recall_json, "
     "ndcg10, mrr, citation_precision, n_ungrounded, n_cited, latency_ms, cost_usd, "
-    "retrieved_ids_json, input_tokens, output_tokens, judge_input_tokens, judge_output_tokens"
+    "retrieved_ids_json, input_tokens, output_tokens, judge_input_tokens, judge_output_tokens, "
+    "no_answer, no_answer_reason"
 )
 
 
@@ -217,6 +222,8 @@ def upsert_run(
                 s.output_tokens,
                 s.judge_input_tokens,
                 s.judge_output_tokens,
+                s.no_answer,
+                s.no_answer_reason,
             ]
             for s in scores
         ]
@@ -278,6 +285,23 @@ def fetch_question_results(run_hash: str, path: Path | None = None) -> list[dict
         return [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
     finally:
         con.close()
+
+
+def fetch_question_rows(path: Path | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Every run's per-question rows, by run hash (the paired tests and no-answer counts)."""
+    con = connect(path)
+    try:
+        rows = _fetch_dicts(
+            con,
+            "SELECT run_hash, qid, answer_type, correct, no_answer, element_recall_json, "
+            "page_recall_json, ndcg10, mrr FROM question_results ORDER BY run_hash, qid",
+        )
+    finally:
+        con.close()
+    out: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        out.setdefault(r["run_hash"], []).append(r)
+    return out
 
 
 def _fetch_dicts(con: duckdb.DuckDBPyConnection, sql: str) -> list[dict[str, Any]]:

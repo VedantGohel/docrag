@@ -83,12 +83,12 @@ def write_csv(path: Path, headers: list[str], rows: list[list[Any]]) -> None:
 
 
 def overview_table(runs: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:
-    headers = ["arm", "factor", "run_hash", "n"] + [label for _, label in KEY_METRICS]
+    headers = ["arm", "factor", "run_hash", "n", "NoAns"] + [label for _, label in KEY_METRICS]
     rows = []
     for r in runs:
         m = r["metrics"]
         rows.append(
-            [r["run_name"], r["arm_factor"], r["run_hash"], r["n_questions"]]
+            [r["run_name"], r["arm_factor"], r["run_hash"], r["n_questions"], r.get("no_answers")]
             + [m.get(k) for k, _ in KEY_METRICS]
         )
     return headers, rows
@@ -124,7 +124,7 @@ def factor_tables(runs: list[dict[str, Any]]) -> dict[str, tuple[list[str], list
         headers = (
             ["arm", "accuracy"]
             + [f"acc:{c}" for c in CATEGORIES]
-            + ["ElRec@5", "nDCG@10", "CitPrec", "p50ms", "$/q"]
+            + ["ElRec@5", "nDCG@10", "CitPrec", "p50ms", "$/q", "NoAns"]
         )
         rows = []
         for r in group:
@@ -138,6 +138,7 @@ def factor_tables(runs: list[dict[str, Any]]) -> dict[str, tuple[list[str], list
                     m.get("citation_precision"),
                     m.get("latency_p50_ms"),
                     m.get("cost_per_query_usd"),
+                    r.get("no_answers"),
                 ]
             )
         out[factor] = (headers, rows)
@@ -177,6 +178,55 @@ def systems_table(runs: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]
     return headers, rows
 
 
+def _fmt_p(p: float | None) -> str:
+    if p is None:
+        return "-"
+    return "<0.001" if p < 0.001 else f"{p:.3f}"
+
+
+def _fmt_delta(v: float | None) -> str:
+    return "-" if v is None or math.isnan(v) else f"{v:+.3f}"
+
+
+SIGNIFICANCE_NOTE = (
+    "Each run is compared with base on the same verified questions (paired). Accuracy: exact "
+    "McNemar test on the questions one run got right and the other wrong (wins / losses), with "
+    "a paired bootstrap 95% interval for the difference. Retrieval (answerable questions): "
+    "two-sided paired sign-flip permutation test. Holm-adjusted p-values correct for the "
+    "number of arms compared with the same run (one family per metric). An arm with a "
+    "reference run (`run.reference`) is also compared with that run. A no-answer (unusable "
+    "reply, D60) counts as incorrect."
+)
+
+
+def significance_table(rows: list[dict[str, Any]]) -> tuple[list[str], list[list[str]]]:
+    headers = [
+        "run", "factor", "vs", "n", "Δacc", "95% CI", "wins/losses", "p", "p Holm",
+        "ΔElRec@5", "p Holm", "ΔPgRec@5", "p Holm", "ΔnDCG@10", "p Holm", "ΔMRR", "p Holm",
+    ]  # fmt: skip
+    out = []
+    for r in rows:
+        out.append(
+            [
+                r["run"],
+                r["factor"] or "",
+                r["vs"],
+                str(r["n_pairs"]),
+                _fmt_delta(r["delta_accuracy"]),
+                f"[{_fmt_delta(r['ci_low'])}, {_fmt_delta(r['ci_high'])}]",
+                f"{r['wins']}/{r['losses']}",
+                _fmt_p(r["p_accuracy"]),
+                _fmt_p(r["p_accuracy_holm"]),
+            ]
+            + [
+                x
+                for m in ("element_recall@5", "page_recall@5", "ndcg@10", "mrr")
+                for x in (_fmt_delta(r[f"delta_{m}"]), _fmt_p(r[f"p_{m}_holm"]))
+            ]
+        )
+    return headers, out
+
+
 def build_report(
     db_path: Path | None = None,
     out_dir: Path | None = None,
@@ -196,6 +246,9 @@ def build_report(
         key=_sort_key,
     )
     written: list[Path] = []
+    questions = results_db.fetch_question_rows(db_path)
+    for r in runs:  # D60; rows written before D60 had none (FALSE by migration)
+        r["no_answers"] = sum(bool(q.get("no_answer")) for q in questions.get(r["run_hash"], []))
 
     h, rows = overview_table(runs)
     md = "# Runs overview\n\n" + md_table(h, [[_fmt(x) for x in r] for r in rows])
@@ -222,6 +275,21 @@ def build_report(
         written.append(tables / f"factor_{factor}.csv")
     (tables / "ablations_by_factor.md").write_text("\n".join(parts), encoding="utf-8")
     written.append(tables / "ablations_by_factor.md")
+
+    from docrag.eval.significance import significance_rows
+
+    sig = significance_rows(runs, questions)
+    h, srows = significance_table(sig)
+    (tables / "significance.md").write_text(
+        "# Paired significance tests vs base\n\n" + SIGNIFICANCE_NOTE + "\n\n" + md_table(h, srows),
+        encoding="utf-8",
+    )
+    write_csv(
+        tables / "significance.csv",
+        list(sig[0].keys()) if sig else ["run", "vs"],
+        [list(r.values()) for r in sig],
+    )
+    written += [tables / "significance.md", tables / "significance.csv"]
 
     h, rows = systems_table(runs)
     (tables / "systems.md").write_text(

@@ -706,6 +706,37 @@ Profile name: `cpu_api` (see `results/env.json`).
   the sweep uses, and Session B mounts A3 as well (sources A, A2, A3: only A3's output is
   copied, as it carries A2's and A's). Same models, prompts, limits and caps; the arm is the one
   approved extra run, within the cost rule.
+- **D60 (Session B run 2: 9 of 26 runs; no-answers, the sweep goes on, paired tests;
+  2026-12-15)** Session B's second run (2719c45, 2 x T4, 2.21 h): `index --all-arms` ok in
+  71.2 min; `ablate --workers 8` saved **9 runs** (base, chart_caption, chart_none,
+  chart_vlm_table_summary, chunking_fixed/parent/semantic, embedder_bge_small/e5_base; base
+  accuracy 0.667) and then failed (exit 1) 40 s into run 10, **generator_alt**: two Mistral
+  Large 4 answers used the whole 1,024 + 2,048 tokens (stop_reason 'length') and came back as
+  unusable JSON, and the first failed question ended the run and the whole step, so the 16 runs
+  after it never started. No memory stop (D58 held). Spend $0.49 (mistral $0.477, google
+  $0.016): $2.16 in all (google $0.95 of 11, mistral $1.22 of 8); 10 HTTP 429 on Mistral Small,
+  all recovered by retry; calls served mistral 700, google 96. Owner decisions (approved):
+  (1) **the sweep goes on past a failed run** (`run_ablations` records it as failed, finishes
+  the rest and raises `SweepRunsFailed` at the end; `ablate` exits 5 and the Kaggle runner still runs
+  the report, with the session marked not complete; quota, billing,
+  spend-ceiling and time-budget stops still end it at once); (2) **generator_alt gets a
+  4,096-token reasoning reserve** in its arm file, not in base.yaml (every run hash covers every
+  model's settings, so a base.yaml change would have invalidated the 9 finished runs; the
+  generator factor now also covers that key); the answer budget stays 1,024; (3) **an unusable
+  answer is a no-answer**: billed but unusable (`UnusableReply`, cut off or invalid JSON) at the
+  answer stage, it is scored incorrect, never judged, its cost counted, and counted per run
+  (`no_answers` metric, `question_results.no_answer` / `no_answer_reason`, NoAns column in the
+  overview and factor tables); other stages still fail on an unusable reply. Verified before
+  the rerun: the 9 finished runs keep their run hashes, and re-aggregating their stored rows
+  with the new code gives identical metrics and per-category metrics (rows from before D60 read
+  as answered: any unusable reply failed the whole run then). (4) **Paired significance tests
+  vs base** in the report (`results/tables/significance.md/.csv`): exact McNemar on accuracy
+  with a paired bootstrap 95% interval, two-sided paired sign-flip permutation tests on element
+  recall@5, page recall@5, nDCG@10 and MRR, Holm-adjusted across the arms compared with the
+  same run; an arm with `run.reference` is also compared with that run. Fixed seeds, so the
+  report is deterministic. The gate now leaves out runs already saved (local results or
+  Session B's fetched results, uploaded as the resume dataset): remaining 17 runs, google $3.46
+  of $7.70 allowed, mistral $5.22 of $5.77, total $8.68 of $14.31; PASSED.
 
 ## Phase log
 

@@ -415,6 +415,28 @@ def test_exit_codes_are_reported_honestly() -> None:
     assert runner.step_status(2, True) == "stopped: spend ceiling"
     assert runner.step_status(2, False) == "failed"  # click usage errors also exit 2
     assert runner.step_status(1, False) == "failed"
+    assert runner.step_status(5, False) == "finished: some runs failed"  # D60
+
+
+def test_failed_runs_do_not_stop_the_later_steps(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ablate exits 5 when some runs failed and the others were saved (D60): the report still
+    runs, and the session is not complete."""
+    import os
+    import sys
+
+    codes = iter([5, 0])
+    monkeypatch.setattr(
+        runner,
+        "step_command",
+        lambda args: [sys.executable, "-c", f"raise SystemExit({next(codes)})"],
+    )
+    res = runner.run_steps(_two_step_session(), dict(os.environ), tmp_path / "logs")
+    assert [(r["status"], r["exit_code"]) for r in res] == [
+        ("finished: some runs failed", 5),
+        ("ok", 0),
+    ]
 
 
 def test_review_fetch_downloads_only_the_pack(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -34,7 +34,7 @@ def _stub_parsed(manifest: Path) -> dict[str, object]:
 
 def test_the_sweep_is_25_runs_and_13_text_indexes() -> None:
     runs = sweep_configs(DEFAULT_BASE_CONFIG)
-    assert len(runs) == 25 and runs[0][0] == "base"
+    assert len(runs) == 26 and runs[0][0] == "base"  # the vision arm since D59
     idx = text_indexes(DEFAULT_BASE_CONFIG)
     assert len(idx) == 13
     shared = next(arms for arms, _ in idx.values() if "base" in arms)

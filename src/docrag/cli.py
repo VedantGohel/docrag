@@ -574,7 +574,13 @@ def gate_cmd(
         t.add_row(c["check"], "yes" if c["ok"] else "NO", c["detail"])
     console.print(t)
     arm = res["vision_arm"]
-    if arm.get("extra_usd") is not None:
+    if arm.get("in_sweep"):
+        console.print(
+            "vision arm (ColQwen2.5 vs ColSmol): one of the sweep's runs; its cost and its page "
+            "check are part of the checks above",
+            markup=False,
+        )
+    elif arm.get("extra_usd") is not None:
         extra = ", ".join(f"{f} ${v:.2f}" for f, v in sorted(arm["extra_usd"].items()))
         console.print(
             f"vision arm (ColQwen2.5 vs ColSmol): extra {extra}; validation {arm['validation']}; "

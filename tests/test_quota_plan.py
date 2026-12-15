@@ -95,7 +95,8 @@ def test_plan_workload_matches_the_corpus_and_the_arms(
     arms = plan.arms
     n_small = sum(a["questions"] for a in arms if a["answer_role"] == "answerer")
     bc = math.ceil(150 * cfg.planning.vision_subset_share)
-    assert loads[("ablation: answers", small)].calls == n_small == 23 * 150 + 2 * bc - 150
+    # pipeline_B, pipeline_C and vision_colqwen (D59) answer the vision subset only
+    assert loads[("ablation: answers", small)].calls == n_small == 23 * 150 + 3 * bc - 150
     assert loads[("ablation: answers", large)].calls == 150
     assert loads[("ablation: query transforms", small)].calls == 3 * 150
     assert loads[("ablation: judge", gemini)].calls == sum(a["judged"] for a in arms)
@@ -110,8 +111,8 @@ def test_plan_workload_matches_the_corpus_and_the_arms(
     assert totals[cfg.models.llm("chart_vlm").usage_key]["calls"] == 1
     judge_rpd = cfg.models.llm("judge").limits.rpd
     assert phase_days(plan.loads, PHASE_ENRICH) == 1
-    assert phase_days(plan.loads, PHASE_SWEEP) == -(-1412 // judge_rpd)  # judge calls
-    assert phase_days(plan.loads, PHASE_SWEEP, rpd_override=100) == 15
+    assert phase_days(plan.loads, PHASE_SWEEP) == -(-1560 // judge_rpd)  # judge calls
+    assert phase_days(plan.loads, PHASE_SWEEP, rpd_override=100) == 16
     assert phase_days(plan.loads, PHASE_ENRICH, rpd_override=100) == 2
 
 
@@ -175,10 +176,10 @@ def test_lower_daily_limit_lengthens_the_plan(parsed_doc: ParsedDocument, tmp_pa
     base.write_text(yaml.safe_dump(data), encoding="utf-8")
     result = CliRunner().invoke(app, ["quota-plan", "--base", str(base)])
     assert result.exit_code == 0, result.output
-    assert "quota days: 1 (enrichment + questions) + 3 (sweep) = 4" in result.output
+    assert "quota days: 1 (enrichment + questions) + 4 (sweep) = 5" in result.output
     md = (get_settings().results_dir / "tables" / "quota_plan.md").read_text(encoding="utf-8")
-    assert "**Bottom line: 4 quota days**" in md and "requests/day 500" in md
-    assert "(day 2 of 3)" in md and "same command again" in md
+    assert "**Bottom line: 5 quota days**" in md and "requests/day 500" in md
+    assert "(day 2 of 4)" in md and "same command again" in md
 
 
 def test_paid_base_has_no_quota_days_beyond_one_per_phase(

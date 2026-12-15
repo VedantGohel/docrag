@@ -1,0 +1,8 @@
+# Vision arm (PROGRESS.md D42, D59): the vision retriever, ColQwen2.5 instead of ColSmol,
+# compared with pipeline_B (one factor: vision.embedder; everything else as in pipeline_B). It
+# waited in configs/ablations_optional/ until its page embeddings passed the strict float32 check
+# (Session A3, D57: min cosine 0.99999994 vs 0.9999) and `docrag gate` found its extra cost within
+# the budget rule (2026-12-15); then it joined the sweep as one extra run.
+run: {name: vision_colqwen, reference: pipeline_B}
+pipeline: B
+vision: {embedder: colqwen2.5}

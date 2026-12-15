@@ -687,6 +687,25 @@ Profile name: `cpu_api` (see `results/env.json`).
   keep indexes in their temp folder (a developer's DOCRAG_INDEX_DIR pointed them at the local
   scratch index). Session B runs again at the fixed commit (its indexes were on the scratch disk
   and are rebuilt, about 1 h); results stay on results-draft until the owner approves.
+- **D59 (Session A3 passed; the vision arm joins the sweep; 2026-12-15)** Session A3 (0bd3f55)
+  ran 04:35-10:10 UTC alongside Session B's first run, so Kaggle allowed a second GPU session.
+  It was pushed with `--accelerator NvidiaL4X1`, but Kaggle ran it on **2 x T4** (its summary), so
+  the placement fix ran as designed: ColQwen2.5 float32 spread over both GPUs (`device_map` auto).
+  Benchmark (float32 only, 24 pages): ok, 2.40 s/page, no NaN/inf, 755 patches per page, GPU peak
+  8.2 + 7.9 GiB; A's failed float32 run and its float16 run are kept under "superseded".
+  `embed-all`: **6,344 pages** in float32 (the same count as ColSmol) in 307.6 min, no CPU
+  fallback. **Check against CPU float32: passed**, n = 5 pages, per-page mean patch cosine
+  **min 0.99999994, mean 0.99999999**, lowest patch 0.99997, threshold 0.9999, no NaN/inf, no
+  missing page, no patch-count mismatch; A2's failed float16 check (min 0.9895) is kept on
+  record as superseded. The text embedders and ColSmol stay at 1.000000. 5.55 h, $0.
+  `docrag gate`: PASSED, the vision arm included (validation passed; extra google $0.20, mistral
+  $0.36: google $5.29 of $7.71 allowed, mistral $6.01 of $6.17). Since Session B's first run
+  finished no run (D58), the arm joins the sweep itself instead of a later session: the file
+  moves from `configs/ablations_optional/` to `configs/ablations/` (26 runs; ablate runs it last,
+  alphabetically, and skips finished runs), the gate now validates every page embedder a run of
+  the sweep uses, and Session B mounts A3 as well (sources A, A2, A3: only A3's output is
+  copied, as it carries A2's and A's). Same models, prompts, limits and caps; the arm is the one
+  approved extra run, within the cost rule.
 
 ## Phase log
 

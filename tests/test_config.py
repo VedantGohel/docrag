@@ -8,6 +8,7 @@ from docrag.config import (
     ABLATIONS_DIR,
     DEFAULT_BASE_CONFIG,
     ablation_factor,
+    arm_factor,
     deep_merge,
     diff_factors,
     expand_dotted,
@@ -79,7 +80,7 @@ def test_every_ablation_arm_varies_exactly_one_factor() -> None:
         arm = load_config(DEFAULT_BASE_CONFIG, [f])
         if arm.run.arm_kind == "baseline":
             continue
-        factor = ablation_factor(base, arm)
+        factor = arm_factor(DEFAULT_BASE_CONFIG, base, arm)  # against run.reference if set
         assert factor
         assert arm.run_hash() not in seen, f"{f.name} duplicates {seen[arm.run_hash()]}"
         seen[arm.run_hash()] = f.name

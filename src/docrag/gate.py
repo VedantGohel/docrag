@@ -14,9 +14,11 @@ Session B without asking, checked from files on this laptop (read-only).
   min(usable credit ``planning.provider_credit_usd``, family spend ceiling) - spend so far;
   the total ceiling is checked the same way.
 
-The optional ColQwen2.5 vision arm (``configs/ablations_optional/vision_colqwen.yaml``) passes
-only if the sweep plus its extra cost passes the same budget rule and its page embeddings were
-validated too.
+The ColQwen2.5 vision arm (``vision_colqwen.yaml``) waited in ``configs/ablations_optional/``:
+there it passes only if the sweep plus its extra cost passes the same budget rule and its page
+embeddings were validated too. It joined the sweep (``configs/ablations/``, PROGRESS.md D59), so
+its cost is part of the sweep's projection and its page embedder part of the sweep's validation:
+every page embedder a run of the sweep uses is checked.
 """
 
 from __future__ import annotations
@@ -29,7 +31,24 @@ from docrag.config import REPO_ROOT, PipelineConfig, get_settings, load_config
 from docrag.utils.cost import estimate_text
 
 OPTIONAL_ARMS = REPO_ROOT / "configs" / "ablations_optional"
-VISION_ARM = OPTIONAL_ARMS / "vision_colqwen.yaml"
+VISION_ARM = OPTIONAL_ARMS / "vision_colqwen.yaml"  # while it waits outside the sweep
+VISION_ARM_IN_SWEEP = REPO_ROOT / "configs" / "ablations" / "vision_colqwen.yaml"
+
+
+def vision_arm_file() -> Path:
+    """The vision arm's config, in the sweep or still waiting outside it."""
+    return VISION_ARM_IN_SWEEP if VISION_ARM_IN_SWEEP.exists() else VISION_ARM
+
+
+def sweep_page_embedders(base: Path, inline: dict[str, Any] | None = None) -> list[str]:
+    """The page embedders the sweep's runs use (pipelines B and C), and the base config's."""
+    from docrag.index.index_plan import sweep_configs
+
+    runs = sweep_configs(base, inline)
+    used = {c.vision.embedder for _, c in runs if c.pipeline in ("B", "C")}
+    return sorted(used | {runs[0][1].vision.embedder})
+
+
 TEXT_EMBEDDERS = ("bge-m3", "bge-small", "e5-base")
 USABLE = (None, "usable on free mode", "usable (paid plan)")
 
@@ -254,7 +273,7 @@ def run_gate(
     for s in ("0", "E", "A"):
         done, detail = _session_done(s)
         checks.append(_check(f"session {s}", done, detail))
-    val_ok, val_detail = _validation([*TEXT_EMBEDDERS, cfg.vision.embedder])
+    val_ok, val_detail = _validation([*TEXT_EMBEDDERS, *sweep_page_embedders(base, inline)])
     checks.append(_check("Session A validation", val_ok, val_detail))
 
     stops = get_usage_store().stops()
@@ -302,7 +321,10 @@ def run_gate(
     sweep_ok = all(c["ok"] for c in checks)
 
     arm: dict[str, Any] = {"considered": vision_arm}
-    if vision_arm and VISION_ARM.exists():
+    if VISION_ARM_IN_SWEEP.exists():
+        # one of the sweep's runs: its cost and its page check are in the checks above
+        arm.update({"in_sweep": True, "ok": sweep_ok, "validation": "checked with the sweep"})
+    elif vision_arm and VISION_ARM.exists():
         arm_cfg = load_config(base, [VISION_ARM], {**inline, "planning.goldset_size": n_plan})
         extra = arm_cost_by_family(cfg, VISION_ARM.stem, arm_cfg)
         with_arm = {f: sweep.get(f, 0.0) + extra.get(f, 0.0) for f in set(sweep) | set(extra)}

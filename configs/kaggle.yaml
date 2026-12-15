@@ -155,9 +155,10 @@ sessions:
     what: Every index of the sweep from Session A's cache, the ablation sweep (base, baseline and every arm on the verified goldset, LLM judge included), the report and a demo screenshot
     gpu: true
     datasets: [raw, state, eval]
-    # A's output carries E's and Session 0's data; A2's carries A's plus the ColQwen2.5 pages, so
-    # A's data is not copied twice (runner: a source inside a later source's output)
-    sources: ["A", "A2"]
+    # A's output carries E's and Session 0's data; A2's carries A's, and A3's carries A2's plus the
+    # float32 ColQwen2.5 pages the vision arm uses (D59): only A3's output is copied (runner: a
+    # source inside a later source's output), A's and A2's are mounted for their ledgers
+    sources: ["A", "A2", "A3"]
     required_secrets: [MISTRAL_API_KEY, GEMINI_API_KEY]
     scratch: true                  # data, cache and indexes on /tmp; the output is results/ only
     steps:

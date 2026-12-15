@@ -337,19 +337,19 @@ def run_gate(
     )
 
     spend = spend if spend is not None else spend_status()
-    done: list[str] = []
+    finished: list[str] = []
     if sweep is None:
         sweep = sweep_cost_by_family(base, cfg)
-        done = finished_runs(base, inline)
-        if done:  # the rerun skips them: only the runs still to do are costed
-            held = finished_cost_by_family(base, cfg, done, inline)
+        finished = finished_runs(base, inline)
+        if finished:  # the rerun skips them: only the runs still to do are costed
+            held = finished_cost_by_family(base, cfg, finished, inline)
             sweep = {f: max(0.0, v - held.get(f, 0.0)) for f, v in sweep.items()}
     budget_ok, budget = _budget(sweep, spend, cfg)
     checks.append(
         _check(
             f"budget ({p.gate_headroom:.0%} headroom)",
             budget_ok,
-            (f"{len(done)} finished runs not costed again; " if done else "")
+            (f"{len(finished)} finished runs not costed again; " if finished else "")
             + "; ".join(
                 f"{r['family']}: ${r['sweep_usd']:.2f} vs ${r['allowed_usd']:.2f} allowed"
                 if r["allowed_usd"] is not None
@@ -384,7 +384,7 @@ def run_gate(
     result = {
         "checks": checks,
         "sweep_usd": {f: round(v, 4) for f, v in sweep.items()},
-        "finished_runs": done,
+        "finished_runs": finished,
         "budget": budget,
         "spend_estimates": spend.get("estimates", []),
         "goldset_verified": n_gold,

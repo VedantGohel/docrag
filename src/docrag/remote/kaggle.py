@@ -245,9 +245,11 @@ def dataset_exists(ref: str) -> bool:
     return run(["datasets", "status", ref], timeout=300).returncode == 0
 
 
-# Sub-folders go up as zip archives, which Kaggle unpacks into the same paths (the CLI's
-# default, "skip", leaves them out without a word: docrag-e-resume, all folders, was never
-# created on 2026-12-11); files are kept as they are, never converted to CSV.
+# Sub-folders go up as zip archives (the CLI's default, "skip", leaves them out without a
+# word: docrag-e-resume, all folders, was never created on 2026-12-11); files are kept as they
+# are, never converted to CSV. Kaggle unpacks an archive into the dataset's TOP LEVEL, not into
+# a folder of its name: docrag-b-resume's results/ arrived as runs.duckdb and runs/ (2026-12-15,
+# PROGRESS.md D61), so the runner reads both layouts.
 UPLOAD_MODE = ["-r", "zip", "-t"]
 
 

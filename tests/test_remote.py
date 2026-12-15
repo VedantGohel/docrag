@@ -185,9 +185,11 @@ def test_sources_are_copied_without_their_ledgers(tmp_path: Path) -> None:
     assert not (work / "data/cache/spend").exists() and not (work / "data/cache/usage").exists()
 
 
-def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path) -> None:
+@pytest.mark.parametrize("layout", ["results/", ""])
+def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path, layout: str) -> None:
     """Session B: data and cache on scratch, results in the output, the eval set where the
-    config reads it, the resume dataset's runs restored. Session A (marked incomplete: its
+    config reads it, the resume dataset's runs restored (from results/ as staged, or from the
+    top level, where Kaggle unpacked the upload's results.zip in run 3, D61). Session A (marked incomplete: its
     ColQwen2.5 step failed), A2 and A3 are all mounted; A's data comes with A2's output and
     A2's with A3's, each started from a copy of the one before, so only A3's is copied."""
     repo, inputs = tmp_path / "repo", tmp_path / "input"
@@ -209,8 +211,8 @@ def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path) -> None:
         "docrag-sa3-colqwen-float32/results/tables/embed_validation.md": "ok + colqwen float32",
         "docrag-eval/goldset.jsonl": '{"qid": "q1"}\n{"qid": "q2"}\n',
         "docrag-eval/chart_labels.json": '{"c1": {}}',
-        "docrag-b-resume/results/runs.duckdb": "db",
-        "docrag-b-resume/results/runs/base.json": "{}",
+        f"docrag-b-resume/{layout}runs.duckdb": "db",
+        f"docrag-b-resume/{layout}runs/base.json": "{}",
     }
     for rel, text in files.items():
         (inputs / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -239,6 +241,40 @@ def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path) -> None:
     assert summary["resumed"] == ["runs.duckdb", "runs"]
     assert (work / "results/runs/base.json").exists()
     assert set(summary["disk"]) == {"output", "scratch"}
+
+
+def test_resume_results_are_found_in_either_layout(tmp_path: Path) -> None:
+    staged, unpacked, empty = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    for d in (staged / "results", unpacked, empty):
+        d.mkdir(parents=True)
+    (staged / "results" / "runs.duckdb").write_text("db", encoding="utf-8")
+    (unpacked / "runs.duckdb").write_text("db", encoding="utf-8")
+    (empty / "readme.txt").write_text("x", encoding="utf-8")
+    assert runner.resume_results_dir(staged) == staged / "results"
+    assert runner.resume_results_dir(unpacked) == unpacked
+    assert runner.resume_results_dir(empty) is None
+
+
+def test_an_attached_resume_dataset_that_restores_nothing_stops_the_session(
+    tmp_path: Path,
+) -> None:
+    """Restoring nothing would quietly redo, and pay for, every finished run (run 3, D61)."""
+    repo, inputs = tmp_path / "repo", tmp_path / "input"
+    work, scratch = tmp_path / "working", tmp_path / "scratch"
+    files = {
+        "docrag-eval/goldset.jsonl": '{"qid": "q1"}\n',
+        "docrag-eval/chart_labels.json": "{}",
+        "docrag-b-resume/somewhere/else/runs.duckdb": "db",
+    }
+    for rel, text in files.items():
+        (inputs / rel).parent.mkdir(parents=True, exist_ok=True)
+        (inputs / rel).write_text(text, encoding="utf-8")
+    cfg = load_remote_config()
+    s = cfg.sessions["B"]
+    s.steps, s.gpu, s.datasets, s.sources = [["config", "show"]], False, ["state", "eval"], []
+    with pytest.raises(RuntimeError, match="holds nothing to restore"):
+        runner.main("B", cfg=cfg, input_root=inputs, work=work, repo=repo, scratch=scratch)
+    get_settings.cache_clear()
 
 
 def test_scratch_refuses_to_start_a_copy_that_cannot_fit(

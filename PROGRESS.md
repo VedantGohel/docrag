@@ -918,6 +918,52 @@ Profile name: `cpu_api` (see `results/env.json`).
     - A new test parses the stream exactly as the page does; it fails on the old code.
   - **Next.** A second run of Session D needs the owner's approval (gate worst case: Mistral
     $0.0011).
+- **D69 (Session D's screenshot shows a copied context tag counted as ungrounded; 2026-12-20)**
+  - **The run.** The owner started Session D again from the editor at `7847fd9` (queued 16:38
+    UTC, running 17:03 UTC, T4 x2, 0.85 h, MISTRAL_API_KEY only). All three steps ran:
+    - `index`: ok in 330 s.
+    - `demo-screenshot`: ok in 138 s.
+    - `report`: ok in 11 s.
+
+    It spent $0.0004, so the total is $4.6799. Its summary, `demo.png` and `demo.json` are in
+    `data/kaggle/outputs/D/`.
+  - **What the screenshot shows.**
+    - The answer to "What was Apple's total net sales in fiscal 2024?" is "$391,035", which is
+      correct (millions).
+    - Its one citation is `element_id=AAPL_2024:p38:table0`. The page strikes it out as
+      ungrounded and draws no source region.
+  - **The cause.**
+    - Context blocks are tagged `[element_id=X]`, or `[element_ids=X; Y]` for a chunk of several
+      elements.
+    - The model copied the whole tag into `citations`.
+    - The verifier compared each cited string with the shown ids exactly, so a cited element
+      that was shown counted as ungrounded.
+  - **What it may have done to the sweep.**
+    - The results database keeps only counts per answer (`n_cited`, `n_ungrounded`,
+      `citation_precision`). Session B kept its cache on `/tmp` (scratch), so the sweep's cited
+      strings are not saved anywhere and cannot be re-checked.
+    - The counts follow the pattern a copied tag would leave:
+      - Text arms: 26-45% of answers have an ungrounded citation (base 57 of 150). In almost
+        all of them every citation is ungrounded.
+      - `pipeline_B`: 3 of 150. `vision_colqwen`: 3 of 150. `generator_alt` (Mistral Large):
+        1 of 150.
+    - So the sweep's citation precision and ungrounded-citation rate are not reliable as
+      published. This touches the `CitPrec` and `Ungrnd` columns of `runs_overview`,
+      `per_category_citation_precision.md` and `runs.json`.
+    - Untouched: accuracy, the judge, refusals, recall, nDCG and MRR. None of them reads the
+      citations, and no significance test or finding uses the citation metrics.
+  - **The fix.**
+    - Before the check, the verifier reduces each cited string to the well-formed element ids
+      inside it (`normalize_citations`).
+    - A string that is itself a shown id is kept as it is.
+    - A string with no id inside stays ungrounded and is kept. The answer is never rewritten.
+    - The API reports the normalized ids, so the page draws the region.
+    - A new test, built from the demo's own citation, fails on the old code.
+  - **Next (the owner's decision).**
+    - Whether the README takes this screenshot or a retake after the fix: a third Session D
+      run, gate worst case Mistral $0.0011.
+    - How the sweep's citation metrics are reported: as unreliable with this note, or measured
+      again by re-answering, which is a paid run.
 
 ## Phase log
 

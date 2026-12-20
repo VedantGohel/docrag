@@ -300,6 +300,22 @@ def test_chart_hallucination_and_judge_kappa_come_from_the_db(synthetic: dict[st
     assert report["per_run"] == {"base": {"n": 10, "agree": 9}}
     assert report["families"]["text pipelines"]["n"] == 10
     assert f"**{expected['kappa']}**" in (tables / "judge_validation.md").read_text("utf-8")
+    # the one label that differs from the verdict is listed with its gold answer and prediction
+    flipped = synthetic["labels"][0]
+    assert report["disagreements"] == [
+        {
+            "item": flipped["item"],
+            "qid": flipped["qid"],
+            "run": "base",
+            "gold": "gold",
+            "predicted": "predicted",
+            "judge": "correct" if flipped["judge_correct"] else "incorrect",
+            "author": "correct" if flipped["human_correct"] else "incorrect",
+        }
+    ]
+    md = (tables / "judge_validation.md").read_text("utf-8")
+    assert f"| {flipped['item']} | {flipped['qid']} | base | gold | predicted |" in md
+    assert md.index("the author kept") < md.index("Disagreements")
 
 
 def test_report_tables_are_deterministic(synthetic: dict[str, Any], tmp_path: Path) -> None:

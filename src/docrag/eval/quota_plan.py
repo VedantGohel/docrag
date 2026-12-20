@@ -259,6 +259,21 @@ def arm_cost_by_family(cfg: PipelineConfig, name: str, arm: PipelineConfig) -> d
     return out
 
 
+def demo_cost_by_family(cfg: PipelineConfig, questions: int = 1) -> dict[str, float]:
+    """Upper-bound cost of the demo screenshot (``docrag demo-screenshot``, Session D): one
+    answer with ``cfg`` (and its query transform, if it has one), at the same per-call bounds
+    as the sweep's; nothing is judged."""
+    a = {**arm_workload("demo", cfg, cfg.planning), "questions": questions, "judged": 0}
+    out: dict[str, float] = {}
+    for stage, _role, model, _calls, t_in, t_out in arm_loads(
+        a, _sweep_prompts(cfg), cfg.planning.output_tokens
+    ):
+        if stage == "ablation: judge":
+            continue
+        out[model.family] = out.get(model.family, 0.0) + cost_at_config_prices(model, t_in, t_out)
+    return out
+
+
 def _answer_input_tokens(arm: PipelineConfig, prompt_tokens: int) -> int:
     """Upper bound per answer: the full context budget, the prompt, and every image slot."""
     model = arm.answerer_model

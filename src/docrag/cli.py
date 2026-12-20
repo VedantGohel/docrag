@@ -563,10 +563,39 @@ def gate_cmd(
             help="Also check the optional ColQwen2.5 vision arm (its extra cost and validation)",
         ),
     ] = True,
+    demo: Annotated[
+        bool,
+        typer.Option(
+            "--demo",
+            help="Cost the demo session (Session D: one answer with the base config, worst "
+            "case) instead of the sweep's runs still to do -> data/kaggle/gate_demo.json",
+        ),
+    ] = False,
 ) -> None:
     """Check every condition for starting the sweep (Session B) -> data/kaggle/gate.json."""
     from docrag.gate import run_gate
 
+    if demo:
+        from docrag.eval.quota_plan import demo_cost_by_family
+
+        worst = demo_cost_by_family(load_config(base))
+        res = run_gate(base, vision_arm=False, sweep=worst, out_name="gate_demo.json")
+        t = Table(title="Gate before the demo session (D): one answer, worst case")
+        for col in ("check", "ok", "detail"):
+            t.add_column(col, overflow="fold")
+        for c in res["checks"]:
+            t.add_row(c["check"], "yes" if c["ok"] else "NO", c["detail"])
+        console.print(t)
+        console.print(
+            "demo worst case: "
+            + ", ".join(f"{f} ${v:.4f}" for f, v in sorted(worst.items()))
+            + "; gate: "
+            + ("PASSED" if res["sweep_ok"] else "NOT passed"),
+            markup=False,
+        )
+        if not res["sweep_ok"]:
+            raise typer.Exit(1)
+        return
     res = run_gate(base, vision_arm=vision_arm)
     t = Table(title="Gate before the sweep")
     for col in ("check", "ok", "detail"):

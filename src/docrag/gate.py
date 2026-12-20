@@ -276,7 +276,11 @@ def run_gate(
     spend: dict[str, Any] | None = None,
     sweep: dict[str, float] | None = None,
     inline: dict[str, Any] | None = None,
+    out_name: str = "gate.json",
 ) -> dict[str, Any]:
+    """Every check, with ``sweep`` (worst case per family) costed against the balances: the
+    sweep's runs still to do by default; ``docrag gate --demo`` passes Session D's one answer
+    instead and writes ``gate_demo.json``, so the sweep's own record stays as it is."""
     from docrag.eval.quota_plan import arm_cost_by_family
     from docrag.status import spend_status
     from docrag.utils.usage import get_usage_store
@@ -391,7 +395,7 @@ def run_gate(
         "sweep_ok": sweep_ok,
         "vision_arm": arm,
     }
-    out = settings.data_dir / "kaggle" / "gate.json"
+    out = settings.data_dir / "kaggle" / out_name
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=1), encoding="utf-8")
     return result

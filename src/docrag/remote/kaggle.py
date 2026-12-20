@@ -356,9 +356,9 @@ def editor_steps(cfg: RemoteConfig, session: str, accelerator: str | None = None
         f"on kaggle.com open the notebook {s.slug!r} ({s.title}) -> Edit{hurry}; in the editor "
         f"Add-ons -> Secrets -> make sure {', '.join(cfg.secrets)} are ticked; Settings -> "
         f"Accelerator {acc}, Internet On; run no cell; Save Version -> Save & Run All (Commit) "
-        "-> Save. That starts the batch run (a new version). Then in Active Events stop only "
-        f"the {s.title!r} entry that is the editor/draft session (it appeared when you clicked "
-        f"Edit), never the {s.title!r} version that is queued or running"
+        "-> Save. That starts the batch run (a new version). Then stop the editor session with "
+        "the power button inside the editor (its draft session ends; the batch run goes on); "
+        f"never stop the {s.title!r} version that is queued or running"
     )
 
 

@@ -480,8 +480,9 @@ def run_steps(s: SessionConfig, env: dict[str, str], logs: Path) -> list[dict[st
         with open(logs / f"step{i:02d}.log", "w", encoding="utf-8") as log:
             proc = subprocess.Popen(
                 step_command(list(args)),
-                # unbuffered: a stopped step keeps its last lines
-                env={**step_env(list(args), env), "PYTHONUNBUFFERED": "1"},
+                # unbuffered: a stopped step keeps its last lines; MPLBACKEND: Kaggle's notebook
+                # exports an inline backend the project environment lacks (D66)
+                env={**step_env(list(args), env), "PYTHONUNBUFFERED": "1", "MPLBACKEND": "Agg"},
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,

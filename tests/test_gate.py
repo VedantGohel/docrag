@@ -250,3 +250,38 @@ def test_a_page_embedder_with_no_working_gpu_configuration_fails_validation() ->
     assert not res["sweep_ok"]  # the vision arm, one of the sweep's runs, uses ColQwen2.5
     detail = _by_name(res)["Session A validation"]["detail"]
     assert "colqwen2.5 benchmark: no working GPU configuration" in detail
+
+
+def test_the_demo_session_is_costed_as_one_answer_and_gated_on_its_own_record() -> None:
+    """Session D (D66): one answer with the base config at the sweep's per-call bounds, no judge
+    call; `docrag gate --demo` writes gate_demo.json and leaves the sweep's gate.json alone."""
+    from docrag.eval.quota_plan import (
+        _answer_input_tokens,
+        _sweep_prompts,
+        cost_at_config_prices,
+        demo_cost_by_family,
+    )
+
+    inline = _ready()
+    cfg = load_config(DEFAULT_BASE_CONFIG, inline=inline)
+    worst = demo_cost_by_family(cfg)
+    model = cfg.answerer_model
+    expected = cost_at_config_prices(
+        model,
+        _answer_input_tokens(cfg, _sweep_prompts(cfg)[0]),
+        cfg.planning.output_tokens["answer"] + model.reasoning_reserve_tokens,
+    )
+    assert cfg.retrieval.query_transform == "none"  # base: the answer is the only call
+    assert worst == {model.family: pytest.approx(expected)}
+    assert cfg.models.llm(cfg.eval.judge).family not in worst or model.family == (
+        cfg.models.llm(cfg.eval.judge).family
+    )
+    assert demo_cost_by_family(cfg, questions=10)[model.family] == pytest.approx(10 * expected)
+    kaggle = get_settings().data_dir / "kaggle"
+    res = run_gate(
+        DEFAULT_BASE_CONFIG, spend=SPEND, sweep=worst, inline=inline, out_name="gate_demo.json"
+    )
+    assert res["sweep_ok"], res["checks"]
+    assert (kaggle / "gate_demo.json").exists() and not (kaggle / "gate.json").exists()
+    row = next(r for r in res["budget"] if r["family"] == model.family)
+    assert row["sweep_usd"] == pytest.approx(expected, abs=1e-4) and row["fits"]

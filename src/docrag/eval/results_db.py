@@ -411,14 +411,17 @@ def replace_judge_validation(rows: Iterable[Mapping[str, Any]], path: Path | Non
 
 
 def fetch_judge_validation(path: Path | None = None) -> list[dict[str, Any]]:
-    """The stored judge-validation items with their run's name and config."""
+    """The stored judge-validation items with their run's name and config, and the gold answer
+    and prediction of the run each item was credited to (to list the disagreements)."""
     con = connect(path)
     try:
         rows = _fetch_dicts(
             con,
             "SELECT j.run_hash, j.qid, j.human_correct, j.judge_correct, j.labeler, j.item, "
-            "j.suggested, j.n_runs, j.verdicts_agree, r.run_name, r.config_json "
+            "j.suggested, j.n_runs, j.verdicts_agree, r.run_name, r.config_json, "
+            "q.gold, q.predicted "
             "FROM judge_validation j LEFT JOIN runs r ON j.run_hash = r.run_hash "
+            "LEFT JOIN question_results q ON j.run_hash = q.run_hash AND j.qid = q.qid "
             "ORDER BY j.item, j.run_hash, j.qid",
         )
     finally:

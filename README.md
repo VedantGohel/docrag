@@ -2,6 +2,26 @@
 
 [![ci](https://github.com/VedantGohel/docrag/actions/workflows/ci.yml/badge.svg)](https://github.com/VedantGohel/docrag/actions/workflows/ci.yml)
 
+**In short.** DocRAG answers questions about company annual reports (60 SEC 10-K filings from
+21 companies, 6,447 pages) and shows the table, chart or paragraph each answer comes from. It
+compares three ways of finding the right page: reading the parsed text (A), looking at page
+images (B), and both together (C). All three are tested on the same 150 questions, each checked
+by hand. Every number below links to the table it comes from.
+
+- **Pipeline C answers 76.0% of the questions correctly, against 54.7% for a naive baseline**
+  (Holm-corrected p < 0.001 over the three pipeline comparisons;
+  [`significance_vs_naive.md`](results/tables/significance_vs_naive.md),
+  [`runs_overview.md`](results/tables/runs_overview.md)).
+- **Changing pipeline B's page retriever from ColSmol-256M to ColQwen2.5 lifts it from 58.0% to
+  76.0%** (p < 0.001; [`significance.md`](results/tables/significance.md)).
+- **The LLM judge, which grades the free-text answers, agrees with the author on 98% of 50
+  sampled answers** (Cohen's kappa 0.959; [`judge_validation.md`](results/tables/judge_validation.md)).
+  The author kept the pre-screen's suggested label on all 50
+  ([how the labels were made](results/README.md#judge-validation-from-the-owners-labels)).
+
+*The demo screenshot (a single live answer from the serving default, with its cited region
+drawn on the page) is added here after Session D runs.*
+
 DocRAG answers questions over SEC 10-K filings whose answers live in prose, tables, or charts,
 and ships with an ablation harness that measures which design choices actually matter.
 Two retrieval pipelines are built and compared head to head, plus their fusion:
@@ -9,14 +29,74 @@ Two retrieval pipelines are built and compared head to head, plus their fusion:
 | Pipeline | What it does |
 |---|---|
 | **A. Parse-and-index** | Docling layout parsing → typed elements; tables as Markdown + HTML + LLM summary; charts read by a VLM into structured data tables; text chunking (4 strategies); BGE-M3 dense + BM25 hybrid with RRF; cross-encoder reranking; query transforms |
-| **B. Vision-native** | Page images embedded with a late-interaction retriever (ColSmol-256M on CPU, ColQwen2.5 on GPU) stored as Qdrant multivectors; pages passed as images to the VLM answerer |
+| **B. Vision-native** | Page images embedded with a late-interaction retriever (ColSmol-256M; ColQwen2.5 in the vision_colqwen arm), stored as float32 page files and searched with exact MaxSim (PROGRESS.md D63); pages passed as images to the answerer |
 | **C. Fusion** | A's and B's candidate lists fused with RRF before reranking |
 
 Every answer cites element ids that are programmatically verified against the retrieved set;
 ungrounded citations are reported as a metric, never dropped.
 
-![demo](docs/img/demo.png)
-*(screenshot placeholder — captured once the real index is built)*
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph offline["Built once, on a Kaggle GPU"]
+    pdf["60 filings (PDF)"] --> parse["Docling layout parse:<br/>text, tables, charts"]
+    parse --> enrich["tables as Markdown/HTML + summary;<br/>charts read by a VLM"]
+    enrich --> tidx["text index:<br/>BGE-M3 dense + BM25"]
+    pdf --> pages["page images"] --> pidx["page index:<br/>ColSmol-256M or ColQwen2.5,<br/>float32 page files"]
+  end
+  q["question"] --> a["A: hybrid search,<br/>RRF"]
+  q --> b["B: exact MaxSim<br/>over pages"]
+  tidx -.-> a
+  pidx -.-> b
+  a --> rr["cross-encoder<br/>rerank"]
+  a --> c["C: RRF fusion<br/>of A and B"]
+  b --> c
+  c --> rr
+  rr --> ans["answerer<br/>(Mistral Small 4)"]
+  b --> ans
+  ans --> chk["citation check:<br/>cited ids vs shown ids"]
+  chk --> out["answer + cited regions"]
+  subgraph harness["Evaluation harness"]
+    gold["150 hand-checked questions"] --> score["numbers and yes/no by match;<br/>unanswerables by the refusal check;<br/>free text by the LLM judge"]
+    score --> tests["paired tests vs base and vs the naive baseline,<br/>Holm-corrected"]
+  end
+  out --> score
+```
+
+Pipeline A reranks its own candidates; pipeline B passes its pages straight to the answerer as
+images; pipeline C fuses both lists, then reranks. The 26 runs of the sweep change one design
+choice at a time (chunking, tables, charts, embedder, retrieval mode, reranker, query
+transform, pipeline, page retriever, top-k, answer model).
+
+## Reproduce
+
+| What | How | Hardware | Cost |
+|---|---|---|---|
+| Every table and figure from the stored results | `uv sync`, then `uv run docrag report` (reads `results/runs.duckdb`) | any CPU, no key | $0 |
+| The API on a tiny offline sample | `uv run docrag sample`, then `DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml uv run docrag serve` | any CPU, no key | $0 |
+| The whole evaluation: parse, embed, index, 26 runs, judge | the Kaggle sessions in [docs/KAGGLE.md](docs/KAGGLE.md), each `uv run docrag kaggle push <session>` and started from the Kaggle editor | Kaggle T4 x2 | $4.68 of metered API spend for the whole project so far: Google $1.00, Mistral $3.68 (`docrag spend`, 2026-12-20; [Limitations](#limitations-honest-list-updated-as-results-come-in)) |
+
+## Engineering notes
+
+- **A 47 GB memory blow-up, replaced by exact search over page files.** Embedded Qdrant reloaded
+  a page-index collection as Python lists, then float64 arrays: about 47 GB for ColSmol's
+  8.53 GB collection on a ~30 GB machine, so the OS killed the sweep ([PROGRESS.md](PROGRESS.md)
+  D58, D62). The page vectors now sit in float32 page files, searched with exact MaxSim over
+  memory-mapped windows (D63). Before the rerun, the page files gave the same top 10 as Qdrant on 20 of 20
+  questions with both page retrievers ([`results/README.md`](results/README.md)). In the sweep the
+  largest run peaked at 8,553 MB ([`run_processes.md`](results/tables/run_processes.md)).
+- **A citation bug, found by the live demo.** The demo screenshot showed a correct answer whose
+  citation was struck out as ungrounded: the model had copied the whole context tag
+  (`element_id=...`) and the verifier compared strings exactly ([PROGRESS.md](PROGRESS.md) D69).
+  The fix lives in the one function that the API and the evaluation share, with tests on the
+  real string. The sweep's citation metrics are disclosed as bounds
+  ([`citation_bug_bounds.md`](results/tables/citation_bug_bounds.md)); see Limitations.
+- **Run-to-run reproducibility.** Nine runs were repeated in two sessions: retrieval was
+  identical for all 1,350 questions, and the judge scored the 360 answers that were identical
+  in both the same. The answerer is not deterministic at temperature 0: accuracy moved by at
+  most one question of 150 per run
+  ([`reproducibility_run2_vs_run3.md`](results/reproducibility_run2_vs_run3.md)).
 
 ## Status
 

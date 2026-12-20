@@ -178,7 +178,8 @@ def compare_page_search(
         store.upsert_pages(items)
         if store.count() != len(positions):
             raise RuntimeError(f"Qdrant holds {store.count()} pages, expected {len(positions)}")
-        rows = []
+        rows: list[dict[str, Any]] = []
+        diffs: list[float] = []
         for qi, qv in enumerate(queries):
             hits = store.search(qv, k=len(positions))
             qd = sorted(((pos_of[c], s) for c, s in hits), key=lambda t: (-t[1], t[0]))[:k]
@@ -186,6 +187,7 @@ def compare_page_search(
             ids_q = [chunk_ids[i] for i, _ in qd]
             ids_o = [chunk_ids[i] for i, _ in ours]
             diff = max((abs(a[1] - b[1]) for a, b in zip(qd, ours, strict=False)), default=0.0)
+            diffs.append(diff)
             rows.append(
                 {
                     "query": qi,
@@ -198,7 +200,7 @@ def compare_page_search(
             )
     finally:
         client.close()
-    worst = max((r["max_score_diff"] for r in rows), default=0.0)
+    worst = max(diffs, default=0.0)
     ok = all(r["same_ids"] for r in rows) and worst <= tol
     return {
         "ok": ok,
@@ -490,9 +492,10 @@ def run_preflight(
     attempt("memory_smoke", lambda: memory_smoke(base, arms))
     spent_after = get_tracker().total_usd
     ok = all(bool(c.get("ok")) for c in checks.values()) and spent_after == spent_before
-    summary = {
+    passed = {k: bool(v.get("ok")) for k, v in checks.items()}
+    summary: dict[str, Any] = {
         "ok": ok,
-        "checks": {k: bool(v.get("ok")) for k, v in checks.items()},
+        "checks": passed,
         "spent_before_usd": spent_before,
         "spent_after_usd": spent_after,
         "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -500,7 +503,7 @@ def run_preflight(
     _write(out_dir / "preflight.json", summary)
     say(
         "pre-flight: "
-        + ", ".join(f"{k} {'ok' if v else 'FAILED'}" for k, v in summary["checks"].items())
+        + ", ".join(f"{k} {'ok' if v else 'FAILED'}" for k, v in passed.items())
         + f"; spend ${spent_before:.4f} -> ${spent_after:.4f}"
     )
     return summary

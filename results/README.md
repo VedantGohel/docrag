@@ -1,0 +1,67 @@
+# Results: provenance
+
+These are the official results of the ablation sweep: 26 runs on the 150 verified goldset
+questions (layout v3, `29c5c8b1ecc18fe4`), produced in two Kaggle sessions. The two-session
+setup and the page-index change between them are described in PROGRESS.md D62 and D63.
+
+## Where each run comes from
+
+| source | commit | date | runs |
+|---|---|---|---|
+| Session B run 3 | `e61a6a7` | 2026-12-15 | base, chart_caption, chart_none, chart_vlm_table_summary, chunking_fixed, chunking_parent, chunking_semantic, embedder_bge_small, embedder_e5_base, generator_alt, naive_baseline (11) |
+| Session B run 4 | `0ead624` | 2026-12-20 | pipeline_B, pipeline_C, vision_colqwen, qt_hyde, qt_multi_query, qt_rewrite, reranker_off, retrieval_dense, retrieval_sparse, table_repr_html, table_repr_linearized, table_repr_markdown, top_k_12, top_k_3, top_k_8 (15) |
+
+Each run's commit is recorded in `runs.git_commit` and in its run file (`runs/<run id>_<name>.json`).
+The run IDs did not change between the two commits; `tests/test_run_ids.py` pins all 26.
+
+Between `e61a6a7` and `0ead624`, only the page indexes changed. The two page-index arms store
+their page vectors as float32 page files, and search them with exact in-process MaxSim instead
+of embedded Qdrant. They also run each page-index arm in its own process. The text indexes,
+retrieval, generation, judging and scoring code are the same.
+
+## Checks before run 4's first API call (`parity/`)
+
+- **Restored runs.** Exactly run 3's 11 runs, by ID.
+- **Page search vs embedded Qdrant (3b).** Real page vectors of two filings (231 pages of MCD_2023
+  and META_2025), 20 goldset questions, top 10:
+  - ColSmol (pipeline B, pipeline C): the same top-10 for 20/20 questions, max score difference
+    8.35e-07.
+  - ColQwen2.5 (vision_colqwen): the same top-10 for 20/20 questions, max score difference
+    3.82e-07.
+  - Tolerance 1e-4. The stored vectors equal the cached ones for 231/231 pages.
+- **Base retrieval (3c).** Base's retrieval at `0ead624` is identical to the official base run's
+  for 150/150 questions.
+- **Memory smoke (3d).** Page search adds about 260 MB per page file. In the sweep, the
+  page-index runs peaked at 2,160 MB (pipeline_B), 5,676 MB (pipeline_C) and 8,553 MB
+  (vision_colqwen) (`tables/run_processes.md`).
+
+## Reproducibility
+
+`reproducibility_run2_vs_run3.md` compares the runs that sessions 2 and 3 both finished.
+Retrieval was identical, and the judge changed 0 verdicts on 360 identical answers. The Mistral
+answerer is not deterministic at temperature 0: about ±1 question per run.
+
+Run-4-vs-base comparisons therefore carry cross-session answerer noise of about ±1 question.
+
+## Notes for reading the tables
+
+- **generator_alt.** It has 2 no-answers: Mistral Large 4 used its whole output budget, 5,120
+  tokens, with stop_reason `length`. Under the rule set before the sweep (D60), a no-answer is
+  scored incorrect and counted. Its accuracy, 0.633, includes them.
+- **naive_baseline.** Its element-level metrics (element recall, nDCG, MRR) are not comparable:
+  only 6 of 185 gold element IDs can match its chunks. Compare it on page recall and accuracy.
+- **Page-retrieving runs** (pipeline_B, vision_colqwen, and the page part of pipeline_C). A
+  retrieved page carries every element on it, so their element recall is a page-level quantity
+  by construction (METHODOLOGY section 5). Compare pipelines on page recall.
+- **Significance.**
+  - Each run is compared with base, paired on the same questions: exact McNemar test and a
+    bootstrap 95% CI for accuracy, a sign-flip permutation test for the retrieval metrics.
+  - Holm's correction is applied across the 25 non-base runs, per metric.
+  - vision_colqwen vs pipeline_B is a family of one (raw p).
+- **Figures.** Run 4's in-session report step wrote the tables. It failed before drawing the
+  figures: Kaggle's notebook sets `MPLBACKEND` to an inline backend that the project
+  environment does not have. The figures in `figures/` were drawn on the laptop from the same
+  results database, with figure code identical to `0ead624`'s. Rebuilding the tables the same
+  way gives the same content (only the line endings differ on Windows).
+- **Not in this draft.** Run 4's demo screenshot (step 5 was not run), the judge-validation kappa
+  (pending), and the chart-hallucination tables (their labels live in the laptop's database).

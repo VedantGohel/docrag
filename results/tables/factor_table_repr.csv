@@ -1,0 +1,5 @@
+arm,accuracy,acc:text_lookup,acc:table_lookup,acc:chart_reading,acc:multi_hop,acc:numeric_computation,acc:unanswerable,ElRec@5,nDCG@10,CitPrec,p50ms,$/q,NoAns
+base,0.6667,0.9333,0.7027,0.6579,0.4091,0.5333,0.5,0.581,0.5631,0.6036,4430.7989,0.0006,0
+table_repr_html,0.66,0.9333,0.6216,0.7105,0.4091,0.4667,0.625,0.5739,0.4781,0.6364,1641.5586,0.0006,0
+table_repr_linearized,0.6933,0.9333,0.6486,0.7368,0.4091,0.6,0.75,0.5951,0.5002,0.594,2732.0729,0.0006,0
+table_repr_markdown,0.6867,0.9333,0.6757,0.7632,0.4091,0.4667,0.625,0.581,0.4854,0.5865,2528.8744,0.0006,0

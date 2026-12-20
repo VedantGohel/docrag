@@ -1,0 +1,19 @@
+{
+ "arm": "pipeline_B",
+ "embedder": "colsmol-256m",
+ "pages": 6447,
+ "patches": 7343133,
+ "file_mb": 3585.5,
+ "queries": 5,
+ "seconds_per_query": [
+  17.143,
+  7.644,
+  5.951,
+  6.048,
+  5.924
+ ],
+ "rss_before_search_mb": 1515.1,
+ "search_peak_mb": 1773.9,
+ "search_added_mb": 258.8,
+ "process_peak_mb": 9595.8
+}

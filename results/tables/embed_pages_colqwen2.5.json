@@ -1,0 +1,16 @@
+{
+ "embedder": "colqwen2.5",
+ "hf_id": "vidore/colqwen2.5-v0.2",
+ "device": "cuda",
+ "dtype": "float32",
+ "device_map": "auto",
+ "namespace": "vemb:vidore/colqwen2.5-v0.2",
+ "pages": 6344,
+ "seconds": 18439.4,
+ "cpu_float32_fallback": {
+  "pages": 0,
+  "limit": 40,
+  "seconds": 0,
+  "list": []
+ }
+}

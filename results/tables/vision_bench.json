@@ -1,0 +1,113 @@
+{
+ "pages": [
+  "AAPL_2023 p1",
+  "ABBV_2023 p86",
+  "ADBE_2023 p1",
+  "ADBE_2025 p64",
+  "CSCO_2023 p28",
+  "CSCO_2025 p73",
+  "GOOGL_2025 p31",
+  "JNJ_2024 p62",
+  "KO_2023 p69",
+  "KO_2025 p46",
+  "LLY_2024 p49",
+  "MCD_2023 p90",
+  "META_2025 p30",
+  "MRK_2024 p17",
+  "MRK_2025 p139",
+  "MSFT_2025 p21",
+  "NKE_2024 p85",
+  "NVDA_2024 p55",
+  "PEP_2024 p12",
+  "PFE_2023 p2",
+  "PFE_2024 p131",
+  "PG_2024 p32",
+  "TMO_2024 p66",
+  "UNH_2024 p83"
+ ],
+ "total_pages": 6447,
+ "runs": [
+  {
+   "candidate": "colsmol-256m float32 (single)",
+   "embedder": "colsmol-256m",
+   "cuda_dtype": "float32",
+   "device_map": "single",
+   "hf_id": "vidore/colSmol-256M",
+   "pages": 24,
+   "load_seconds": 24.1,
+   "seconds_per_page": 1.637,
+   "full_corpus_hours": 2.93,
+   "nonfinite_pages": 0,
+   "patches_per_page": 1139.0,
+   "gpu_peak_gib": [
+    3.83,
+    0.0
+   ],
+   "status": "ok"
+  },
+  {
+   "candidate": "colqwen2.5 float32 (auto)",
+   "embedder": "colqwen2.5",
+   "cuda_dtype": "float32",
+   "device_map": "auto",
+   "hf_id": "vidore/colqwen2.5-v0.2",
+   "pages": 24,
+   "load_seconds": 76.3,
+   "seconds_per_page": 2.401,
+   "full_corpus_hours": 4.3,
+   "nonfinite_pages": 0,
+   "patches_per_page": 755.0,
+   "gpu_peak_gib": [
+    8.15,
+    7.89
+   ],
+   "status": "ok"
+  }
+ ],
+ "selected": {
+  "colsmol-256m": {
+   "candidate": "colsmol-256m float32 (single)",
+   "hf_id": "vidore/colSmol-256M",
+   "cuda_dtype": "float32",
+   "device_map": "single",
+   "seconds_per_page": 1.637
+  },
+  "colqwen2.5": {
+   "candidate": "colqwen2.5 float32 (auto)",
+   "hf_id": "vidore/colqwen2.5-v0.2",
+   "cuda_dtype": "float32",
+   "device_map": "auto",
+   "seconds_per_page": 2.401
+  }
+ },
+ "colqwen_fp16_vs_fp32_mean_patch_cosine": null,
+ "superseded": [
+  {
+   "candidate": "colqwen2.5 float32 (auto)",
+   "embedder": "colqwen2.5",
+   "cuda_dtype": "float32",
+   "device_map": "auto",
+   "hf_id": "vidore/colqwen2.5-v0.2",
+   "pages": 24,
+   "status": "error: RuntimeError: Expected all tensors to be on the same device, but found at least two devices, cuda:1 and cuda:0!"
+  },
+  {
+   "candidate": "colqwen2.5 float16 (single)",
+   "embedder": "colqwen2.5",
+   "cuda_dtype": "float16",
+   "device_map": "single",
+   "hf_id": "vidore/colqwen2.5-v0.2",
+   "pages": 24,
+   "load_seconds": 10.1,
+   "seconds_per_page": 0.876,
+   "full_corpus_hours": 1.57,
+   "nonfinite_pages": 0,
+   "patches_per_page": 755.0,
+   "gpu_peak_gib": [
+    14.1,
+    7.34
+   ],
+   "status": "ok"
+  }
+ ]
+}

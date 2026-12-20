@@ -1,0 +1,49 @@
+{
+ "ok": true,
+ "limit_mb": 8192,
+ "arms": {
+  "pipeline_B": {
+   "arm": "pipeline_B",
+   "embedder": "colsmol-256m",
+   "pages": 6447,
+   "patches": 7343133,
+   "file_mb": 3585.5,
+   "queries": 5,
+   "seconds_per_query": [
+    17.143,
+    7.644,
+    5.951,
+    6.048,
+    5.924
+   ],
+   "rss_before_search_mb": 1515.1,
+   "search_peak_mb": 1773.9,
+   "search_added_mb": 258.8,
+   "process_peak_mb": 9595.8,
+   "ok": true,
+   "child_peak_rss_mb": 9595.8
+  },
+  "vision_colqwen": {
+   "arm": "vision_colqwen",
+   "embedder": "colqwen2.5",
+   "pages": 6447,
+   "patches": 4867485,
+   "file_mb": 2376.7,
+   "queries": 5,
+   "seconds_per_query": [
+    12.018,
+    12.486,
+    4.146,
+    4.094,
+    4.133
+   ],
+   "rss_before_search_mb": 1788.2,
+   "search_peak_mb": 2045.8,
+   "search_added_mb": 257.6,
+   "process_peak_mb": 9595.8,
+   "ok": true,
+   "child_peak_rss_mb": 9595.8
+  }
+ },
+ "seconds": 129.3
+}

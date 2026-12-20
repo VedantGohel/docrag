@@ -1,0 +1,48 @@
+{
+ "ok": true,
+ "problems": [],
+ "runs": [
+  "0093f6a12e1ab6f3",
+  "02bfcf5506620c97",
+  "0fd31c85f31bf840",
+  "4c38d754e5bce3fb",
+  "73cf8bba8fcee7ec",
+  "8b21c6a741795a4c",
+  "8bb6ece876939dac",
+  "bf7005842b602c79",
+  "cafe0c649ab8d142",
+  "eb2c7a4d8017b6cc",
+  "faab79ee8e3ca600"
+ ],
+ "expected": [
+  "0093f6a12e1ab6f3",
+  "02bfcf5506620c97",
+  "0fd31c85f31bf840",
+  "4c38d754e5bce3fb",
+  "73cf8bba8fcee7ec",
+  "8b21c6a741795a4c",
+  "8bb6ece876939dac",
+  "bf7005842b602c79",
+  "cafe0c649ab8d142",
+  "eb2c7a4d8017b6cc",
+  "faab79ee8e3ca600"
+ ],
+ "cache_entries": {
+  "chart_vlm": 340,
+  "emb:BAAI/bge-m3": 135521,
+  "emb:BAAI/bge-small-en-v1.5": 25086,
+  "emb:intfloat/e5-base-v2": 25086,
+  "qgen": 132,
+  "table_summary": 9262,
+  "vemb:vidore/colSmol-256M": 6344,
+  "vemb:vidore/colqwen2.5-v0.2": 6344,
+  "vemb:vidore/colqwen2.5-v0.2@float16": 6344
+ },
+ "cache_entries_total": 214459,
+ "sweep_llm_replies": {
+  "answer": 0,
+  "judge": 0,
+  "qt": 0
+ },
+ "seconds": 20.2
+}

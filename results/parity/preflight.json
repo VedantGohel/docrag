@@ -1,0 +1,13 @@
+{
+ "ok": true,
+ "checks": {
+  "restored_state": true,
+  "page_search_parity_pipeline_B": true,
+  "page_search_parity_vision_colqwen": true,
+  "base_retrieval_parity": true,
+  "memory_smoke": true
+ },
+ "spent_before_usd": 3.338964,
+ "spent_after_usd": 3.338964,
+ "finished_at": "2026-12-20T10:40:18Z"
+}

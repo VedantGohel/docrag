@@ -1,0 +1,4 @@
+arm,accuracy,acc:text_lookup,acc:table_lookup,acc:chart_reading,acc:multi_hop,acc:numeric_computation,acc:unanswerable,ElRec@5,nDCG@10,CitPrec,p50ms,$/q,NoAns
+base,0.6667,0.9333,0.7027,0.6579,0.4091,0.5333,0.5,0.581,0.5631,0.6036,4430.7989,0.0006,0
+retrieval_dense,0.6267,0.7333,0.6486,0.7105,0.2727,0.6,0.75,0.5,0.505,0.629,1801.5482,0.0006,0
+retrieval_sparse,0.66,0.8667,0.6757,0.6053,0.3636,0.6667,0.875,0.5387,0.5186,0.6385,1980.8113,0.0006,0

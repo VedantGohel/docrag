@@ -938,32 +938,62 @@ Profile name: `cpu_api` (see `results/env.json`).
     - The model copied the whole tag into `citations`.
     - The verifier compared each cited string with the shown ids exactly, so a cited element
       that was shown counted as ungrounded.
-  - **What it may have done to the sweep.**
-    - The results database keeps only counts per answer (`n_cited`, `n_ungrounded`,
-      `citation_precision`). Session B kept its cache on `/tmp` (scratch), so the sweep's cited
-      strings are not saved anywhere and cannot be re-checked.
-    - The counts follow the pattern a copied tag would leave:
-      - Text arms: 26-45% of answers have an ungrounded citation (base 57 of 150). In almost
-        all of them every citation is ungrounded.
-      - `pipeline_B`: 3 of 150. `vision_colqwen`: 3 of 150. `generator_alt` (Mistral Large):
+  - **Where a citation string is read.** In one place: `verify_citations` in
+    `generate/citations.py`.
+    - The API calls it for `/query`, both JSON and stream.
+    - The eval calls it in `runner.py`, through the same function.
+    - The demo page does not read citation strings itself. It shows the API's `citations`,
+      `ungrounded_citations` and `cited_elements`.
+    - The answerer only strips whitespace. The prompt and the verifier did not change between
+      the sweep's two commits (`e61a6a7`, `0ead624`) and `7847fd9`.
+  - **What it did to the sweep.**
+    - The results database and the per-run JSON files keep only counts per answer (`n_cited`,
+      `n_ungrounded`, `citation_precision`), not the cited strings. None of the 3,900 stored
+      answer texts contains an element id.
+    - Session B kept its reply cache on `/tmp` (scratch), so the strings are not saved
+      anywhere. The forms the models produced cannot be counted, and the metrics cannot be
+      recomputed without calling the models again.
+    - What the counts show, over 26 runs:
+      - 4,930 citations, 1,462 flagged ungrounded.
+      - 1,169 answers have a flagged citation. In 1,123 of them every citation is flagged.
+      - Text arms: 26-45% of answers flagged (base: 57 of 150, 70 of 194 citations).
+      - `pipeline_B` and `vision_colqwen`: 3 of 150 each. `generator_alt` (Mistral Large):
         1 of 150.
+    - Bounds on citation precision. Official values: 0.525 to 0.992. If every all-flagged
+      answer was a copied tag, every run would be at 0.985 to 1.000.
     - So the sweep's citation precision and ungrounded-citation rate are not reliable as
       published. This touches the `CitPrec` and `Ungrnd` columns of `runs_overview`,
       `per_category_citation_precision.md` and `runs.json`.
-    - Untouched: accuracy, the judge, refusals, recall, nDCG and MRR. None of them reads the
-      citations, and no significance test or finding uses the citation metrics.
+    - Untouched: accuracy, numeric and boolean matching, the judge, refusals, no-answers,
+      recall, nDCG and MRR.
+      - Correctness reads only the answer text.
+      - The judge gets the question, the gold answer and the answer text.
+      - Refusal is the model's own `refused` flag.
+      - A no-answer is a cut-off or invalid reply.
+      - No significance test or finding uses the citation metrics.
+  - **Units (ADV-017).** "$391,035" carries no unit (Apple reports millions).
+    - The numeric match takes the last number and accepts it at x1, x10^3, x10^6, x10^9 or
+      x10^12, so a missing or wrong unit is not penalized.
+    - Every run used the same `eval` settings (tolerance 0.01), so this applies alike to all
+      26 runs.
+    - About half of the correct numeric answers in each run name no unit.
   - **The fix.**
     - Before the check, the verifier reduces each cited string to the well-formed element ids
-      inside it (`normalize_citations`).
+      inside it (`normalize_citations`). This covers a copied `element_id=` or `element_ids=`
+      prefix, brackets, quotes and whitespace, because none of them is part of an id. It does
+      not rely on a list of forms; the one real form on record is Session D's.
     - A string that is itself a shown id is kept as it is.
     - A string with no id inside stays ungrounded and is kept. The answer is never rewritten.
     - The API reports the normalized ids, so the page draws the region.
-    - A new test, built from the demo's own citation, fails on the old code.
-  - **Next (the owner's decision).**
-    - Whether the README takes this screenshot or a retake after the fix: a third Session D
-      run, gate worst case Mistral $0.0011.
-    - How the sweep's citation metrics are reported: as unreliable with this note, or measured
-      again by re-answering, which is a paid run.
+    - Two tests use the demo's exact form, and both fail on the old code:
+      - a unit test on `verify_citations`;
+      - an API test that streams an answer citing `element_id=<id>` and parses it the way the
+        page does.
+    - Session D's log does not hold the stream payload, so there was nothing to replay.
+  - **Official results.** Not changed. Recomputing them needs model calls (ADV-018 stop (b)).
+    Re-answering all 26 runs costs about $3.21 at the sweep's measured costs ($0.68 of it
+    `generator_alt`), against $0.50 approved. The re-answered texts may also differ from the
+    judged ones. The owner decides.
 
 ## Phase log
 

@@ -9,7 +9,7 @@ Two retrieval pipelines are built and compared head to head, plus their fusion:
 | Pipeline | What it does |
 |---|---|
 | **A. Parse-and-index** | Docling layout parsing → typed elements; tables as Markdown + HTML + LLM summary; charts read by a VLM into structured data tables; text chunking (4 strategies); BGE-M3 dense + BM25 hybrid with RRF; cross-encoder reranking; query transforms |
-| **B. Vision-native** | Page images embedded with a late-interaction retriever (ColSmol-256M on CPU, ColQwen2.5 on GPU) stored as Qdrant multivectors; pages passed as images to the VLM answerer |
+| **B. Vision-native** | Page images embedded with a late-interaction retriever (ColSmol-256M; ColQwen2.5 in the vision_colqwen arm), stored as float32 page files and searched with exact MaxSim (PROGRESS.md D63); pages passed as images to the answerer |
 | **C. Fusion** | A's and B's candidate lists fused with RRF before reranking |
 
 Every answer cites element ids that are programmatically verified against the retrieved set;

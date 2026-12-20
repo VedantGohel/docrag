@@ -132,6 +132,44 @@ def test_the_demo_page_parses_every_streamed_event(client: TestClient) -> None:
     assert "the answer stream ended without an answer" in html
 
 
+def test_a_copied_context_tag_is_cited_and_drawn(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Session D's demo answer cited "element_id=AAPL_2024:p38:table0", the whole context tag;
+    the page struck it out as ungrounded and drew no region (D69). The answerer here cites
+    exactly that way; the page must get the plain id, grounded, with its region."""
+    import docrag.api.routes as routes
+    from docrag.schemas import Answer
+
+    real = routes.state.answerer.answer
+
+    def tagged(question: str, items):  # type: ignore[no-untyped-def]
+        ans, used = real(question, items)
+        first = next(e for it in used for e in it.element_ids)
+        return Answer(
+            answer=ans.answer,
+            citations=[f"element_id={first}"],
+            is_refusal=False,
+            raw=ans.raw,
+            usage=ans.usage,
+        ), used
+
+    monkeypatch.setattr(routes.state.answerer, "answer", tagged)
+    with client.stream(
+        "POST", "/query", json={"question": "Who is Bolt's auditor?", "stream": True}
+    ) as r:
+        raw = b"".join(r.iter_bytes()).decode("utf-8")
+    answer = next(d for ev, d in _parse_like_the_frontend(raw) if ev == "answer")
+    assert answer["ungrounded_citations"] == []
+    cited = answer["cited_elements"]
+    assert isinstance(cited, list) and len(cited) == 1
+    assert answer["citations"] == [cited[0]["element_id"]]
+    assert not str(cited[0]["element_id"]).startswith("element_id=")
+    assert 0.0 <= cited[0]["bbox"]["l"] <= cited[0]["bbox"]["r"] <= 1.0
+    d = client.post("/query", json={"question": "Who is Bolt's auditor?"}).json()
+    assert d["ungrounded_citations"] == [] and len(d["cited_elements"]) == 1
+
+
 def test_page_png_and_elements(client: TestClient) -> None:
     r = client.get("/docs/ACME_2024/page/1.png")
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"

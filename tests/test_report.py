@@ -394,6 +394,8 @@ def test_pipelines_are_compared_with_the_naive_baseline_in_their_own_family(
     assert text.index("anchors every comparison") < text.index("| run |")  # quote above table
     with open(tables / "significance_vs_naive.csv", encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
+    assert not any("element" in k or "ndcg" in k or "mrr" in k for k in rows[0])  # not comparable
+    assert {"p_accuracy_holm", "delta_page_recall@5", "p_page_recall@5_holm"} <= set(rows[0])
     pipelines = sorted(n for n, f, _ in synthetic["arms"] if f == "pipeline")
     assert [r["run"] for r in rows] == ["base", *pipelines]
     assert {r["vs"] for r in rows} == {"naive_baseline"}

@@ -31,6 +31,7 @@ from docrag.eval import results_db
 from docrag.eval.chart_labels import CHART_TYPES
 from docrag.eval.judge_validation import compute_agreement
 from docrag.eval.report import KEY_METRICS, SYSTEMS_COLUMNS, build_report
+from docrag.eval.significance import holm
 from docrag.gate import OPTIONAL_ARMS
 from docrag.schemas import CATEGORIES, QuestionScore, RunSummary
 
@@ -215,6 +216,10 @@ def test_report_file_inventory(synthetic: dict[str, Any]) -> None:
         "runs.json",
         "significance.md",
         "significance.csv",
+        "significance_vs_naive.md",
+        "significance_vs_naive.csv",
+        "scoring_scope.md",
+        "scoring_scope.csv",
     }
     expected |= {f"factor_{f}.csv" for f in FACTOR_GROUPS}
     for metric in ("accuracy", "element_recall_at_5", "page_recall_at_5", "citation_precision"):
@@ -376,3 +381,42 @@ def test_significance_compares_every_arm_with_base(synthetic: dict[str, Any]) ->
     arms = {name for name, _, _ in synthetic["arms"] if name != "base"}
     assert {a for a, vs in pairs if vs == "base"} == arms
     assert ("vision_colqwen", "pipeline_B") in pairs  # an arm with a reference: that run too
+
+
+def test_pipelines_are_compared_with_the_naive_baseline_in_their_own_family(
+    synthetic: dict[str, Any],
+) -> None:
+    tables: Path = synthetic["out"] / "tables"
+    text = (tables / "significance_vs_naive.md").read_text(encoding="utf-8")
+    assert '"The naive baseline (PyMuPDF text dump, fixed 512-token chunks, dense-only top-5, no ' \
+        'reranking) anchors every comparison."' in text  # fmt: skip
+    assert "commit 9aa4a26, 2026-09-18" in text
+    assert text.index("anchors every comparison") < text.index("| run |")  # quote above table
+    with open(tables / "significance_vs_naive.csv", encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    pipelines = sorted(n for n, f, _ in synthetic["arms"] if f == "pipeline")
+    assert [r["run"] for r in rows] == ["base", *pipelines]
+    assert {r["vs"] for r in rows} == {"naive_baseline"}
+    assert [r["pipeline"] for r in rows] == ["A", "B", "C"]
+    raw = [float(r["p_accuracy"]) for r in rows]
+    assert [float(r["p_accuracy_holm"]) for r in rows] == pytest.approx(holm(raw))
+    # the vs-base family keeps all its arms, naive_baseline among them
+    sig = (tables / "significance.md").read_text(encoding="utf-8")
+    assert "| naive_baseline | baseline | base |" in sig
+
+
+def test_scoring_scope_counts_how_every_answer_was_scored(synthetic: dict[str, Any]) -> None:
+    tables: Path = synthetic["out"] / "tables"
+    with open(tables / "scoring_scope.csv", encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    total = rows[-1]
+    assert total["run"] == "all runs" and len(rows) == len(synthetic["arms"]) + 1
+    n_cat = len(CATEGORIES) * 5
+    string_cats = sum(ANSWER_TYPE[c] == "string" for c in CATEGORIES)
+    assert int(total["answers"]) == n_cat * len(synthetic["arms"])
+    assert int(total["LLM judge"]) == 5 * string_cats * len(synthetic["arms"])
+    parts = ["LLM judge", "numeric", "boolean", "unanswerable", "string, not judged", "no-answers"]
+    assert all(sum(int(r[k]) for k in parts) == int(r["answers"]) for r in rows)
+    md = (tables / "scoring_scope.md").read_text(encoding="utf-8")
+    assert f"The LLM judge scored {int(total['LLM judge']):,} of the " in md
+    assert "Judge validation (`judge_validation.md`) covers the judged answers only." in md

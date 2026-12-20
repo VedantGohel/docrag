@@ -12,6 +12,10 @@ Every run answers the same verified goldset, so runs are compared on the questio
 Across the arms compared with the same run, p-values get Holm's step-down correction (one
 family per metric), since some of ~25 comparisons will look "significant" by chance at 0.05.
 Resampling uses fixed seeds, so the report is deterministic.
+
+A second, separate family is pre-specified by the FINDINGS skeleton (2026-09-18: the naive
+baseline "anchors every comparison"): pipelines A, B and C against the naive baseline, Holm
+over those three only (``anchor_rows``). It leaves the vs-base family as it is.
 """
 
 from __future__ import annotations
@@ -147,10 +151,42 @@ def significance_rows(
             rows.append(
                 {"run": r["run_name"], "factor": r.get("arm_factor"), "vs": ref["run_name"], **c}
             )
-    metrics = ["accuracy"] + [name for name, _, _ in RETRIEVAL_METRICS]
     for vs in {row["vs"] for row in rows}:
-        group = [row for row in rows if row["vs"] == vs]
-        for m in metrics:
-            for row, adj in zip(group, holm([row[f"p_{m}"] for row in group]), strict=True):
-                row[f"p_{m}_holm"] = adj
+        _add_holm([row for row in rows if row["vs"] == vs])
+    return rows
+
+
+def _add_holm(family: list[dict[str, Any]]) -> None:
+    """Holm-adjust every metric's p-values within one family of comparisons, in place."""
+    for m in ["accuracy"] + [name for name, _, _ in RETRIEVAL_METRICS]:
+        for row, adj in zip(family, holm([row[f"p_{m}"] for row in family]), strict=True):
+            row[f"p_{m}_holm"] = adj
+
+
+def anchor_rows(
+    runs: list[dict[str, Any]], questions: dict[str, list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """Pipelines A, B and C, each against the naive baseline: the family the FINDINGS skeleton
+    pre-specified ("the naive baseline anchors every comparison", 2026-09-18). Pipeline A is
+    base; B and C are the ``pipeline`` arms. No other arm joins this family, and Holm is applied
+    over these comparisons only, per metric. Empty without a naive baseline run."""
+    naive = next((r for r in runs if r.get("arm_factor") == "baseline"), None)
+    if naive is None:
+        return []
+    family = [r for r in runs if r.get("arm_factor") == "base"] + sorted(
+        (r for r in runs if r.get("arm_factor") == "pipeline"),
+        key=lambda r: ((r.get("config") or {}).get("pipeline") or "", r["run_name"]),
+    )
+    rows = []
+    for r in family:
+        c = compare(questions.get(r["run_hash"], []), questions.get(naive["run_hash"], []))
+        rows.append(
+            {
+                "run": r["run_name"],
+                "pipeline": (r.get("config") or {}).get("pipeline"),
+                "vs": naive["run_name"],
+                **c,
+            }
+        )
+    _add_holm(rows)
     return rows

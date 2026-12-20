@@ -158,7 +158,10 @@ tolerant of 1e3/1e6/1e9 scale differences; boolean match; LLM judge for string a
 refusal accuracy on unanswerables; false-refusal rate on answerables; citation precision
 (cited element ids that were actually shown); ungrounded-citation rate. `accuracy` counts a
 question correct when its type-appropriate check passes; unanswerables count as correct only
-when the system refused.
+when the system refused. A refusal to an answerable question is incorrect without a judge call,
+so the judge sees only string answers that are neither a refusal nor a no-answer;
+`results/tables/scoring_scope.md` counts, per run, how every answer was scored, and judge
+validation (section 6) covers the judged answers only.
 
 No-answers: an answerer reply that was billed but is unusable (cut off by the token cap,
 invalid JSON) is a no-answer. It counts as incorrect whatever the question type (an
@@ -179,7 +182,13 @@ permutation test (10,000 resamples). p-values are Holm-adjusted over all 25 non-
 compared with base, one family per metric, and the raw p is shown next to them. This family was
 set by the owner on 2026-12-20 (PROGRESS.md D62); the Holm paragraph was first written after
 run 2's results, so it is not a pre-registered choice. The vision arm vs pipeline B (ColQwen2.5
-vs ColSmol, `run.reference`) is a separate family of one (raw p). Resampling uses fixed seeds.
+vs ColSmol, `run.reference`) is a separate family of one (raw p). Pipelines A (base), B and C
+vs the naive baseline (`results/tables/significance_vs_naive.md`) are a third family: accuracy
+and page recall@5, Holm over those three comparisons only, no other arm in it. The FINDINGS
+skeleton pre-specified this anchor on 2026-09-18 (the naive baseline "anchors every
+comparison"); the table was added on 2026-12-20, after the results were known (PROGRESS.md
+D65). Element recall is not in it: the naive baseline's element ids are not comparable (section
+5). Resampling uses fixed seeds.
 Eleven runs, base among them, come from Session B run 3 and the other 15 from run 4, a
 separate session. The Mistral answerer is not deterministic at temperature 0 (about +-1
 question per run between sessions with identical retrieval and prompts), so a run-4 arm vs

@@ -834,6 +834,27 @@ Profile name: `cpu_api` (see `results/env.json`).
     Files go in `data/judge_validation/` (`data/eval/` is left as it is). The scored items go to
     the results database's `judge_validation` table (new columns: item, suggested, n_runs,
     verdicts_agree).
+- **D65 (pipelines A, B and C vs the naive baseline as their own family; how every answer was
+  scored; 2026-12-20)** Two report additions asked for by the owner's advisor after run 4. Both
+  are computed from the results database with no API call.
+  - **Anchor family.** The FINDINGS skeleton (9aa4a26, 2026-09-18, before any result) says the
+    naive baseline "anchors every comparison". New table `significance_vs_naive.md` (and
+    `.csv`), with that line quoted above it: pipelines A (base), B and C, each against
+    naive_baseline on the same 150 questions. It gives the accuracy difference with its paired
+    bootstrap 95% CI, wins/losses, the exact McNemar p, and Holm over these three only. Page
+    recall@5 gets its difference, sign-flip p and Holm. No other arm joins this family, and the
+    vs-base family (25 arms) is unchanged: its tables regenerate byte for byte. Element recall
+    is left out because naive_baseline's element ids are not comparable (D62 1b). The family was
+    pre-specified; the table itself was added after the results were known.
+  - **Scoring scope.** New table `scoring_scope.md` (and `.csv`) counts, per run and in total,
+    how each answer was scored:
+    - by the LLM judge: a string answer that was neither a refusal nor a no-answer;
+    - without the LLM: numeric by tolerance match, boolean by match, unanswerable by the refusal
+      check, a refusal to a string question as incorrect;
+    - as a no-answer.
+
+    Its note says that judge validation covers only the judged answers.
+    `results_db.fetch_question_rows` now also returns `judge_score`.
 
 ## Phase log
 

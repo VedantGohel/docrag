@@ -220,6 +220,8 @@ def test_report_file_inventory(synthetic: dict[str, Any]) -> None:
         "significance_vs_naive.csv",
         "scoring_scope.md",
         "scoring_scope.csv",
+        "citation_bug_bounds.md",
+        "citation_bug_bounds.csv",
     }
     expected |= {f"factor_{f}.csv" for f in FACTOR_GROUPS}
     for metric in ("accuracy", "element_recall_at_5", "page_recall_at_5", "citation_precision"):
@@ -344,6 +346,37 @@ def test_docrag_report_command_on_the_synthetic_db(tmp_path: Path) -> None:
         assert (settings.results_dir / "tables" / name).exists(), name
     for name in figures:
         assert (settings.results_dir / "figures" / name).exists(), name
+
+
+def test_citation_bounds_from_the_counts() -> None:
+    """D69: the exact check flagged copied tags; per run, the counts and both bounds."""
+    from docrag.eval.report import citation_bounds_md, citation_bounds_rows
+
+    def q(n_cited: int, n_ungrounded: int) -> dict[str, Any]:
+        prec = (n_cited - n_ungrounded) / n_cited if n_cited else None
+        return {"n_cited": n_cited, "n_ungrounded": n_ungrounded, "citation_precision": prec}
+
+    cfg = {"pipeline": "A", "generation": {"model": "answerer"},
+           "models": {"answerer": {"model": "small-1"}}}  # fmt: skip
+    runs = [{"run_name": "arm", "run_hash": "h1", "arm_factor": "chunking", "config": cfg}]
+    # all flagged, partly flagged, all grounded, no citations
+    qs = {"h1": [q(1, 1), q(2, 1), q(2, 0), q(0, 0)]}
+    (r,) = citation_bounds_rows(runs, qs)
+    assert (r["answers_with_citations"], r["answers_flagged"], r["answers_all_flagged"]) == (
+        3,
+        2,
+        1,
+    )
+    assert (r["citations"], r["citations_flagged"]) == (5, 2)
+    assert r["citprec_official"] == pytest.approx((0 + 0.5 + 1) / 3)
+    assert r["citprec_upper"] == pytest.approx((1 + 0.5 + 1) / 3)
+    assert r["ungrnd_official"] == pytest.approx(2 / 4) and r["ungrnd_lower"] == pytest.approx(
+        1 / 4
+    )
+    assert r["group"] == "pipeline A, small-1"
+    md = citation_bounds_md([r])
+    assert "| arm | h1 | 3 | 2 (1) | 2 / 5 | 0.500 | 0.833 | 0.500 | 0.250 |" in md
+    assert "| pipeline A, small-1 | arm |" in md and "D69" in md
 
 
 def test_report_on_an_empty_database_writes_only_what_it_can(tmp_path: Path) -> None:

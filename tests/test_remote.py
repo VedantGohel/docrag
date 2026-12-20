@@ -15,7 +15,9 @@ from typing import Any
 
 import pytest
 
+from docrag.cli import EXIT_CODE_RUNS_FAILED
 from docrag.config import get_settings
+from docrag.eval import cite_remeasure as cr
 from docrag.ledgers import FORMAT
 from docrag.remote import kaggle as kg
 from docrag.remote import runner
@@ -668,22 +670,43 @@ def test_the_deadline_still_stops_a_step_when_the_console_is_not_read(
 
 
 def test_the_demo_session_is_minimal_and_its_output_stays_apart() -> None:
-    """Session D (D66): base's text index, the screenshot (one answer call) and the report
-    redrawn from run 4's database, in its own output; nothing else, no other key."""
+    """Session D (D66, D71, D72): base's text index, the screenshot (one answer call), the
+    report redrawn from run 4's database and then the citation re-measure (no judge), one step
+    per arm, pipeline_C last, in its own output; no other key."""
     cfg = load_remote_config()
     d = cfg.session("D")
-    assert [a[0] for a in d.steps] == ["index", "demo-screenshot", "report"]
+    assert [a[0] for a in d.steps[:3]] == ["index", "demo-screenshot", "report"]
     demo = d.steps[1]
     assert demo[1] == "--install" and demo[2] == "--question"  # goldset c0216 (D69)
     assert demo[3].startswith("In Microsoft's fiscal 2025 Form 10-K: What is the total")
-    assert d.sources == ["A3", "B"]  # the corpus and cache; run 4's results database
+    # the re-measure after the screenshot: one step per arm; the two extra indexes keyless and
+    # allowed to fail (exit 5), so one arm's failure never costs another arm its result
+    assert d.steps[3:] == [
+        ["cite-remeasure", "--arm", "base"],
+        ["cite-remeasure", "--arm", "top_k_12"],
+        ["index", "--arm", "naive_baseline", "--keep-going"],
+        ["cite-remeasure", "--arm", "naive_baseline"],
+        ["index", "--arm", "pipeline_C", "--keep-going"],
+        ["cite-remeasure", "--arm", "pipeline_C"],
+    ]
+    assert [a[2] for a in d.steps if a[0] == "cite-remeasure"] == list(cr.REMEASURE_ARMS)
+    assert runner.RUNS_FAILED_CODE == EXIT_CODE_RUNS_FAILED  # "not a stop" in the runner
+    # the corpus and cache (A3, with A2's and A's inside); A's ColSmol page report for
+    # pipeline_C's page index; run 4's results database (B)
+    assert d.sources == ["A", "A2", "A3", "B"]
+    assert runner.carried_sources(cfg, d) == {"A": "A2", "A2": "A3"}  # copied in once
+    assert d.page_sources == {"colsmol-256m": "A"}
     assert d.required_secrets == ["MISTRAL_API_KEY"] and d.gpu and d.scratch
-    assert d.resume_dataset is None and not d.page_sources and not d.resume_runs
-    assert d.completes is None and "eval" not in d.datasets
-    assert runner.carried_sources(cfg, d) == {}  # A3's own output is copied in once
-    assert "index" in runner.KEYLESS_COMMANDS  # the index step gets no key
+    assert d.resume_dataset is None and not d.resume_runs and d.completes is None
+    assert d.datasets == ["raw", "state", "eval"]  # eval: the goldset for the re-measure (D71)
+    assert "index" in runner.KEYLESS_COMMANDS  # the index steps get no key
     assert {"results/demo/demo.png", "results/demo/demo.json"} <= set(d.summary_files)
-    assert d.time_budget_hours is not None and d.time_budget_hours <= 2.0
+    assert {f"results/tables/citation_remeasure{x}" for x in (".md", ".json")} | {
+        f"results/tables/citation_remeasure_{arm}{x}"
+        for arm in cr.REMEASURE_ARMS
+        for x in (".json", "_answers.jsonl")
+    } <= set(d.summary_files)
+    assert d.time_budget_hours is not None and d.time_budget_hours <= 3.0
 
 
 def test_editor_steps_end_with_the_editors_power_button() -> None:

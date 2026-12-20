@@ -296,14 +296,15 @@ def fetch_question_results(run_hash: str, path: Path | None = None) -> list[dict
 
 
 def fetch_question_rows(path: Path | None = None) -> dict[str, list[dict[str, Any]]]:
-    """Every run's per-question rows, by run hash (the paired tests, the no-answer counts and
-    how each answer was scored)."""
+    """Every run's per-question rows, by run hash (the paired tests, the no-answer counts, how
+    each answer was scored and the citation counts behind the D69 bounds)."""
     con = connect(path)
     try:
         rows = _fetch_dicts(
             con,
             "SELECT run_hash, qid, answer_type, correct, no_answer, judge_score, "
-            "element_recall_json, page_recall_json, ndcg10, mrr FROM question_results "
+            "element_recall_json, page_recall_json, ndcg10, mrr, citation_precision, "
+            "n_ungrounded, n_cited FROM question_results "
             "ORDER BY run_hash, qid",
         )
     finally:

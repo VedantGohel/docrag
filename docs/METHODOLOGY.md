@@ -158,7 +158,10 @@ tolerant of 1e3/1e6/1e9 scale differences; boolean match; LLM judge for string a
 refusal accuracy on unanswerables; false-refusal rate on answerables; citation precision
 (cited element ids that were actually shown); ungrounded-citation rate. `accuracy` counts a
 question correct when its type-appropriate check passes; unanswerables count as correct only
-when the system refused.
+when the system refused. A refusal to an answerable question is incorrect without a judge call,
+so the judge sees only string answers that are neither a refusal nor a no-answer;
+`results/tables/scoring_scope.md` counts, per run, how every answer was scored, and judge
+validation (section 6) covers the judged answers only.
 
 No-answers: an answerer reply that was billed but is unusable (cut off by the token cap,
 invalid JSON) is a no-answer. It counts as incorrect whatever the question type (an
@@ -179,7 +182,13 @@ permutation test (10,000 resamples). p-values are Holm-adjusted over all 25 non-
 compared with base, one family per metric, and the raw p is shown next to them. This family was
 set by the owner on 2026-12-20 (PROGRESS.md D62); the Holm paragraph was first written after
 run 2's results, so it is not a pre-registered choice. The vision arm vs pipeline B (ColQwen2.5
-vs ColSmol, `run.reference`) is a separate family of one (raw p). Resampling uses fixed seeds.
+vs ColSmol, `run.reference`) is a separate family of one (raw p). Pipelines A (base), B and C
+vs the naive baseline (`results/tables/significance_vs_naive.md`) are a third family: accuracy
+and page recall@5, Holm over those three comparisons only, no other arm in it. The FINDINGS
+skeleton pre-specified this anchor on 2026-09-18 (the naive baseline "anchors every
+comparison"); the table was added on 2026-12-20, after the results were known (PROGRESS.md
+D65). Element recall is not in it: the naive baseline's element ids are not comparable (section
+5). Resampling uses fixed seeds.
 Eleven runs, base among them, come from Session B run 3 and the other 15 from run 4, a
 separate session. The Mistral answerer is not deterministic at temperature 0 (about +-1
 question per run between sessions with identical retrieval and prompts), so a run-4 arm vs
@@ -193,13 +202,37 @@ answers), asserted at the start of every evaluation stage by
 tends to prefer that family's phrasing and errors (self-preference). Only string answers are
 judged; numeric, boolean and unanswerable questions are scored without the LLM.
 
-`docrag judge-validate` samples 50 judged string answers from the base run (seeded), shows the
-author the question, gold answer and prediction **without** the judge's verdict, and records the
-author's correct/incorrect label. After Session B the 50 items are pre-labelled with evidence in a
-separate pre-screen file, made without the judge's verdict too; `--assist` shows that suggestion,
-and the author confirms each label explicitly: the labels are the author's. The labels are stored in `results/runs.duckdb`, so `docrag report`
-regenerates the kappa table. Cohen's kappa between the author and the judge is reported in the README; if
-kappa < 0.6 the README says so and judge-based numbers are flagged as weak.
+`docrag judge-validate` checks the judge on the answers behind the reported results: a sample
+drawn from every official run, not from the base run alone (PROGRESS.md D64). The owner decided
+this on 2026-12-20, before the sample was drawn and before any judge-validation label existed.
+
+- **Pool.** Every judged string answer of the 26 runs in the results database. A no-answer (D60)
+  is never judged and is left out. Answers to the same question with the same prediction after
+  normalization (Unicode NFKC, whitespace runs collapsed to one space, ends stripped, casefolded)
+  are one item.
+- **Draw.** Once every run of the sweep is in the database, and only once. The items are sorted
+  by key and shuffled with seed 42. Each is credited to one of the runs that gave it and still
+  has room (at most 3 items per run; the same seeded generator picks the run), until 50 items
+  are drawn. Each item records the run it was drawn for and every run that gave it, and carries
+  no verdict. The sample file is written once and made read-only, and its SHA-256 goes into a
+  manifest before the pre-screen is written.
+- **Pre-screen.** One suggested label per item, with reasons and evidence, made from the frozen
+  sample (each record names the sample's SHA-256), never from the judge's verdict.
+- **Labels.** `--assist` shows only the question, the gold answer, the prediction, the evidence
+  and the suggestion: no verdict and no run name. The author types every label (Enter alone does
+  nothing). Only the author's labels are stored; the suggestions stay in the pre-screen file.
+- **Score.** The judge's verdicts are read from the results database only after the labels are
+  stored: for each item, the verdict on the run it was drawn for. Reported:
+  - raw agreement with a Wilson 95% interval, and Cohen's kappa;
+  - the 2x2 table (judge vs author) and the counts of each label;
+  - agreement by run family, by the run each item was drawn for: text pipelines; vision arms
+    (pipelines B and C, with either page embedder); generator_alt. A family with at least 10
+    items gets its agreement and interval; a smaller one gets its counts only;
+  - how often the author changed the suggestion;
+  - how many items' runs got different verdicts.
+
+The scored items are stored in `results/runs.duckdb`, so `docrag report` rebuilds the table. If
+kappa < 0.6, the README says so and flags the judge-based numbers as weak.
 
 Result: kappa = **[TBD]** on n = **[TBD]**.
 

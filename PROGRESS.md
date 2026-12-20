@@ -827,6 +827,47 @@ Profile name: `cpu_api` (see `results/env.json`).
     session before any API call.
   - No config key was added, so no run ID changed: `tests/test_run_ids.py` pins all 26 (run 3's
     11 and the 15 of its plan table).
+- **D64 (judge validation samples every official run; 2026-12-20)** The owner chose option A:
+  the 50 items for judge validation come from all 26 runs, not from the base run alone, so that
+  the validation covers the answers behind the reported results. The run-4 instructions meant
+  this; METHODOLOGY section 6 had said "from the base run". The change was made before the sample
+  was drawn and before any judge-validation label existed. METHODOLOGY section 6 holds the rules:
+  - **Pool.** Judged string answers only; no-answers are left out. One item per question id and
+    normalized prediction.
+  - **Draw.** Seed 42, at most 3 items per run, every producing run recorded. The draw happens
+    only after run 4 has ended and all 26 runs are in the results database.
+  - **Freeze.** The sample is frozen with its SHA-256 before the pre-screen is written.
+  - **Blind.** Neither the pre-screen nor the `--assist` screen shows a verdict. The owner types
+    every label, and only his labels are stored. The suggestions are kept apart, to count how
+    often he changed one. The verdicts are joined only when scoring.
+  - **Report.** Agreement with a Wilson 95% CI, kappa, the 2x2 table, the label counts, and
+    agreement by run family (text pipelines, vision arms, generator_alt) where n >= 10,
+    otherwise counts only.
+  - **Code.** `eval/judge_validation.py`, `docrag judge-validate --draw | --assist | --score`.
+    Files go in `data/judge_validation/` (`data/eval/` is left as it is). The scored items go to
+    the results database's `judge_validation` table (new columns: item, suggested, n_runs,
+    verdicts_agree).
+- **D65 (pipelines A, B and C vs the naive baseline as their own family; how every answer was
+  scored; 2026-12-20)** Two report additions asked for by the owner's advisor after run 4. Both
+  are computed from the results database with no API call.
+  - **Anchor family.** The FINDINGS skeleton (9aa4a26, 2026-09-18, before any result) says the
+    naive baseline "anchors every comparison". New table `significance_vs_naive.md` (and
+    `.csv`), with that line quoted above it: pipelines A (base), B and C, each against
+    naive_baseline on the same 150 questions. It gives the accuracy difference with its paired
+    bootstrap 95% CI, wins/losses, the exact McNemar p, and Holm over these three only. Page
+    recall@5 gets its difference, sign-flip p and Holm. No other arm joins this family, and the
+    vs-base family (25 arms) is unchanged: its tables regenerate byte for byte. Element recall
+    is left out because naive_baseline's element ids are not comparable (D62 1b). The family was
+    pre-specified; the table itself was added after the results were known.
+  - **Scoring scope.** New table `scoring_scope.md` (and `.csv`) counts, per run and in total,
+    how each answer was scored:
+    - by the LLM judge: a string answer that was neither a refusal nor a no-answer;
+    - without the LLM: numeric by tolerance match, boolean by match, unanswerable by the refusal
+      check, a refusal to a string question as incorrect;
+    - as a no-answer.
+
+    Its note says that judge validation covers only the judged answers.
+    `results_db.fetch_question_rows` now also returns `judge_score`.
 
 ## Phase log
 

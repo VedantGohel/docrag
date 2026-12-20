@@ -227,6 +227,103 @@ def significance_table(rows: list[dict[str, Any]]) -> tuple[list[str], list[list
     return headers, out
 
 
+ANCHOR_QUOTE = (
+    '> "The naive baseline (PyMuPDF text dump, fixed 512-token chunks, dense-only top-5, no '
+    'reranking) anchors every comparison."\n>\n> FINDINGS.md skeleton, commit 9aa4a26, '
+    "2026-09-18, written before any result."
+)
+
+ANCHOR_NOTE = (
+    "Pipelines A (base), B and C, each compared with the naive baseline on the same verified "
+    "questions (paired). Accuracy: exact McNemar test on the questions one run got right and "
+    "the other wrong (wins / losses), with a paired bootstrap 95% interval for the difference. "
+    "Page recall@5 (answerable questions): two-sided paired sign-flip permutation test. Holm "
+    "over these three comparisons only, per metric; no other arm is in this family. The "
+    "vs-base family (`significance.md`) is unchanged. A no-answer (D60) counts as incorrect."
+)
+
+
+def anchor_table(rows: list[dict[str, Any]]) -> tuple[list[str], list[list[str]]]:
+    headers = [
+        "run", "pipeline", "vs", "n", "Δacc", "95% CI", "wins/losses", "p", "p Holm",
+        "ΔPgRec@5", "p", "p Holm",
+    ]  # fmt: skip
+    out = []
+    for r in rows:
+        out.append(
+            [
+                r["run"],
+                r["pipeline"] or "",
+                r["vs"],
+                str(r["n_pairs"]),
+                _fmt_delta(r["delta_accuracy"]),
+                f"[{_fmt_delta(r['ci_low'])}, {_fmt_delta(r['ci_high'])}]",
+                f"{r['wins']}/{r['losses']}",
+                _fmt_p(r["p_accuracy"]),
+                _fmt_p(r["p_accuracy_holm"]),
+                _fmt_delta(r["delta_page_recall@5"]),
+                _fmt_p(r["p_page_recall@5"]),
+                _fmt_p(r["p_page_recall@5_holm"]),
+            ]
+        )
+    return headers, out
+
+
+SCOPE_COLUMNS = [
+    "answers",
+    "LLM judge",
+    "numeric",
+    "boolean",
+    "unanswerable",
+    "string, not judged",
+    "no-answers",
+]
+
+
+def scoring_scope(
+    runs: list[dict[str, Any]], questions: dict[str, list[dict[str, Any]]]
+) -> tuple[list[str], list[list[Any]]]:
+    """How each run's answers were scored: by the LLM judge (a string answer that was neither a
+    refusal nor a no-answer) or without it (numeric and boolean by match, unanswerable by the
+    refusal check, a refusal to a string question as incorrect), and the no-answers (D60),
+    which are never judged. One row per run and a total."""
+    headers = ["run", *SCOPE_COLUMNS]
+    rows: list[list[Any]] = []
+    total = dict.fromkeys(SCOPE_COLUMNS, 0)
+    for r in runs:
+        c = dict.fromkeys(SCOPE_COLUMNS, 0)
+        for q in questions.get(r["run_hash"], []):
+            c["answers"] += 1
+            if q.get("no_answer"):
+                c["no-answers"] += 1
+            elif q.get("judge_score") is not None:
+                c["LLM judge"] += 1
+            elif q.get("answer_type") in ("numeric", "boolean", "unanswerable"):
+                c[q["answer_type"]] += 1
+            else:
+                c["string, not judged"] += 1
+        rows.append([r["run_name"], *c.values()])
+        for k in SCOPE_COLUMNS:
+            total[k] += c[k]
+    rows.append(["all runs", *total.values()])
+    return headers, rows
+
+
+def scoring_scope_note(total: dict[str, int]) -> str:
+    n, judged, na = total["answers"], total["LLM judge"], total["no-answers"]
+    other = n - judged - na
+    share = f"{judged / n:.0%}" if n else "-"
+    return (
+        f"The LLM judge scored {judged:,} of the {n:,} answers ({share}): the string answers "
+        f"that were neither a refusal nor a no-answer. The other {other:,} were scored without "
+        f"the LLM: numeric answers by tolerance match ({total['numeric']:,}), boolean by match "
+        f"({total['boolean']:,}), unanswerable questions by the refusal check "
+        f"({total['unanswerable']:,}) and refusals to string questions as incorrect "
+        f"({total['string, not judged']:,}). {na:,} were no-answers (D60): incorrect, never "
+        "judged. Judge validation (`judge_validation.md`) covers the judged answers only."
+    )
+
+
 def run_process_table(
     runs: list[dict[str, Any]], meta: dict[str, dict[str, Any]], failed: list[dict[str, Any]]
 ) -> tuple[list[str], list[list[Any]]]:
@@ -325,7 +422,7 @@ def build_report(
     (tables / "ablations_by_factor.md").write_text("\n".join(parts), encoding="utf-8")
     written.append(tables / "ablations_by_factor.md")
 
-    from docrag.eval.significance import significance_rows
+    from docrag.eval.significance import anchor_rows, significance_rows
 
     sig = significance_rows(runs, questions)
     h, srows = significance_table(sig)
@@ -339,6 +436,37 @@ def build_report(
         [list(r.values()) for r in sig],
     )
     written += [tables / "significance.md", tables / "significance.csv"]
+
+    anchor = anchor_rows(runs, questions)
+    if anchor:
+        h, arows = anchor_table(anchor)
+        (tables / "significance_vs_naive.md").write_text(
+            "# Pipelines A, B and C vs the naive baseline\n\n"
+            + ANCHOR_QUOTE
+            + "\n\n"
+            + ANCHOR_NOTE
+            + "\n\n"
+            + md_table(h, arows),
+            encoding="utf-8",
+        )
+        write_csv(
+            tables / "significance_vs_naive.csv",
+            list(anchor[0].keys()),
+            [list(r.values()) for r in anchor],
+        )
+        written += [tables / "significance_vs_naive.md", tables / "significance_vs_naive.csv"]
+
+    h, rows = scoring_scope(runs, questions)
+    if runs:
+        (tables / "scoring_scope.md").write_text(
+            "# How the answers were scored\n\n"
+            + scoring_scope_note(dict(zip(h[1:], rows[-1][1:], strict=True)))
+            + "\n\n"
+            + md_table(h, [[_fmt(x) for x in r] for r in rows]),
+            encoding="utf-8",
+        )
+        write_csv(tables / "scoring_scope.csv", h, rows)
+        written += [tables / "scoring_scope.md", tables / "scoring_scope.csv"]
 
     h, rows = systems_table(runs)
     (tables / "systems.md").write_text(
@@ -359,11 +487,12 @@ def build_report(
 
         tolerance = next((c["tolerance"] for c in charts if c["tolerance"] is not None), None)
         written += write_chart_tables(charts, tolerance, tables, figures if with_figures else None)
-    judge_labels = results_db.fetch_judge_labels(db_path)
-    if judge_labels:
-        from docrag.eval.judge_validation import write_tables as write_judge_tables
+    from docrag.eval.judge_validation import rows_from_db
+    from docrag.eval.judge_validation import write_tables as write_judge_tables
 
-        written += write_judge_tables(judge_labels, tables)
+    judge_rows = rows_from_db(db_path)
+    if judge_rows:
+        written += write_judge_tables(judge_rows, tables)
 
     meta = results_db.fetch_run_meta(db_path)
     failed_dir = settings.results_dir / "runs" / "failed"

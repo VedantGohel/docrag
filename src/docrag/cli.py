@@ -744,21 +744,71 @@ def demo_screenshot(
 
 @app.command("judge-validate")
 def judge_validate(
-    run_hash: Annotated[
-        str | None, typer.Option(help="Run hash to validate (default: base run)")
+    draw: Annotated[
+        bool,
+        typer.Option(
+            "--draw",
+            help="Draw and freeze the sample, once, when every run of the sweep is in the "
+            "results database: 50 distinct judged answers from all runs, seed 42, at most 3 "
+            "per run, no verdicts (data/judge_validation/sample.jsonl and its manifest)",
+        ),
+    ] = False,
+    assist: Annotated[
+        bool,
+        typer.Option(
+            "--assist",
+            help="Show the pre-screen's suggested label, reasons and evidence for each answer "
+            "(data/judge_validation/prescreen.jsonl, made from the frozen sample); every label "
+            "is typed, Enter alone does nothing",
+        ),
+    ] = False,
+    score_only: Annotated[
+        bool,
+        typer.Option(
+            "--score",
+            help="Only join the judge's verdicts to the labels stored so far and write the "
+            "tables (labeling does this by itself once every item is labeled)",
+        ),
+    ] = False,
+    prescreen: Annotated[
+        Path | None,
+        typer.Option(help="Pre-screen file (default data/judge_validation/prescreen.jsonl)"),
     ] = None,
-    n: Annotated[int, typer.Option(help="Sample size")] = 50,
     labeler: Annotated[str, typer.Option()] = "human",
     base: BaseOpt = DEFAULT_BASE_CONFIG,
 ) -> None:
-    """Label a sample of judged answers by hand and compute Cohen's kappa vs the LLM judge."""
-    from docrag.eval.judge_validation import run_labeling, write_report
+    """Label a frozen sample of judged answers by hand; agreement and Cohen's kappa vs the judge."""
+    from docrag.eval import judge_validation as jv
+    from docrag.eval.runner import load_goldset
 
     cfg = load_config(base, inline={"run.arm_kind": "base"})
     cfg.assert_eval_families()
-    rh = run_hash or cfg.run_hash()
-    labels = run_labeling(rh, n=n, labeler=labeler)
-    console.print(f"wrote {write_report(labels, rh)}")
+    if draw:
+        expected = jv.sweep_runs(base)
+        jv.sweep_in_db(expected)  # before anything else is read
+        questions = {g.qid: g.question for g in load_goldset(cfg.eval.goldset)}
+        items, info = jv.draw_sample(expected, questions)
+        path = jv.freeze_sample(items, info, expected)
+        _, manifest = jv.load_sample(path.parent)
+        console.print(
+            f"froze {path}: {len(items)} items from {len(expected)} runs, SHA-256 "
+            f"{manifest['sha256']}; no verdicts in it",
+            markup=False,
+        )
+        console.print_json(json.dumps({k: info[k] for k in ("pool", "families")}))
+        return
+    if not score_only:
+        labels = jv.run_labeling(labeler=labeler, assist=assist, prescreen_path=prescreen)
+        items, _ = jv.load_sample()
+        if any(it.item not in labels for it in items):
+            console.print(
+                "the judge's verdicts are joined once every item is labeled (or with --score)",
+                markup=False,
+            )
+            return
+    report, paths = jv.score(prescreen_path=prescreen)
+    console.print_json(json.dumps(report))
+    console.print(f"wrote {paths[0]}", markup=False)
 
 
 @app.command("chart-label")

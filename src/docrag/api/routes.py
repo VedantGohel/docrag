@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
@@ -251,6 +251,22 @@ async def answer_events(question: str) -> AsyncIterator[dict[str, Any]]:
         ),
     }
     yield {"event": "done", "data": "{}"}
+
+
+@router.get("/ready")
+async def ready() -> Any:
+    """Readiness (D70): 200 once the pipeline is loaded; 503 with the reason while it loads or
+    when it failed. Docker's healthcheck uses it. ``/health`` is liveness: it always answers."""
+    if state.ready:
+        return {"ready": True, "run_hash": state.cfg.run_hash() if state.cfg else None}
+    return JSONResponse(
+        {
+            "ready": False,
+            "status": "error" if state.error else "loading",
+            "error": state.error,
+        },
+        status_code=503,
+    )
 
 
 @router.get("/health")

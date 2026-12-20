@@ -2,12 +2,13 @@
 # Key-free smoke test of the Docker image (PROGRESS.md D70). CI runs it on every push.
 #
 #   1. The image's default command starts with no data and no key. /health answers and says
-#      why the pipeline is not ready, and /query answers 503 with that reason, not a hang.
+#      why the pipeline is not ready; /ready and /query answer 503 with that reason, no hang.
 #   2. `docrag sample` writes, parses and indexes the offline sample into a data volume: three
 #      synthetic filings, stub models, no key, no download.
 #   3. The default command serves the sample (DOCRAG_STUB=1, DOCRAG_CONFIG=configs/sample.yaml).
-#      /health reports ready, Docker's own HEALTHCHECK turns healthy, a page image renders, and
-#      one JSON and one streamed /query return an answer whose citation is grounded and drawn.
+#      /health and /ready report ready, Docker's HEALTHCHECK (on /ready) turns healthy, a page
+#      image renders, and one JSON and one streamed /query return an answer whose citation is
+#      grounded and drawn.
 #
 # Usage: scripts/docker_smoke.sh [image]     (default: docrag:ci)
 set -euo pipefail
@@ -61,7 +62,10 @@ wait_for 120 'd["status"] == "error" and d["error"] and d["ready"] is False'
 code=$(post "$WORK/q1.json" "{\"question\": \"$QUESTION\"}")
 echo "POST /query -> $code: $(cat "$WORK/q1.json")"
 test "$code" = 503
-python3 -c "import json, sys; assert json.load(open(sys.argv[1]))['detail']" "$WORK/q1.json"
+python3 -c "import json, sys; assert 'docrag index' in json.load(open(sys.argv[1]))['detail']" "$WORK/q1.json"
+code=$(curl -sS --max-time 10 -o "$WORK/ready1.json" -w '%{http_code}' "$URL/ready")
+echo "GET /ready -> $code: $(cat "$WORK/ready1.json")"
+test "$code" = 503
 docker rm -f "$NAME" >/dev/null
 
 step "2. docrag sample: the offline sample into a data volume (stub models, no key)"
@@ -72,6 +76,9 @@ docker run -d --name "$NAME" -p "$PORT:8000" -v "$VOLUME:/app/data" \
   -e DOCRAG_STUB=1 -e DOCRAG_CONFIG=configs/sample.yaml "$IMAGE" >/dev/null
 wait_for 180 'd["status"] == "ok" and d["ready"] is True and d["stub"] is True'
 
+code=$(curl -sS --max-time 10 -o "$WORK/ready3.json" -w '%{http_code}' "$URL/ready")
+echo "GET /ready -> $code: $(cat "$WORK/ready3.json")"
+test "$code" = 200
 curl -fsS --max-time 10 "$URL/config" -o "$WORK/config.json"
 python3 - "$WORK/config.json" <<'PY'
 import json, sys

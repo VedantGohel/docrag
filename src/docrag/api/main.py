@@ -1,7 +1,8 @@
 """FastAPI service for DocRAG.
 
 * ``POST /query``                     - answer a question (JSON, or SSE stream with ``stream=true``)
-* ``GET  /health``                    - liveness/readiness incl. model + vector store status
+* ``GET  /health``                    - liveness: status, model + vector store, always 200
+* ``GET  /ready``                     - readiness: 200 once the pipeline is loaded, else 503
 * ``GET  /docs/{doc_id}/page/{n}.png`` - rendered page image (used by the demo to draw citations)
 * ``GET  /config``                    - resolved pipeline config + run hash
 * ``GET  /metrics``                   - latency percentiles, counts, spend, cache stats
@@ -92,6 +93,14 @@ class AppState:
                     self.cfg.run_hash(),
                     self.stub,
                 )
+            except FileNotFoundError as e:
+                # Most often the index of the served config is not built (D70)
+                self.error = (
+                    f"a file the pipeline needs is missing: {e.filename or e}. Build the index "
+                    "with `docrag ingest` and `docrag index` (`docrag sample` builds the "
+                    "offline sample)"
+                )
+                log.exception("pipeline failed to load")
             except Exception as e:
                 self.error = f"{type(e).__name__}: {e}"
                 log.exception("pipeline failed to load")

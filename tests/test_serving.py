@@ -96,6 +96,20 @@ def test_what_the_api_serves(
     assert serving_overrides() == (served, overrides)
 
 
+def test_a_missing_index_is_explained(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D70: with no index built (the tests' empty data folders), the API says what to run
+    instead of a bare FileNotFoundError."""
+    from docrag.api.main import AppState
+
+    monkeypatch.setenv("DOCRAG_STUB", "1")
+    monkeypatch.delenv("DOCRAG_ARM", raising=False)
+    monkeypatch.delenv("DOCRAG_CONFIG", raising=False)
+    st = AppState()
+    st.load()
+    assert not st.ready and st.error is not None
+    assert "is missing" in st.error and "docrag index" in st.error and "docrag sample" in st.error
+
+
 def test_the_offline_sample_is_apart_from_the_real_corpus() -> None:
     sample = load_config(DEFAULT_BASE_CONFIG, [SAMPLE_CONFIG])
     assert sample.run_hash() not in OFFICIAL_RUN_IDS.values()

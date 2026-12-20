@@ -38,7 +38,7 @@ services:
       - ./results:/app/results
       - models_cache:/app/models
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/ready"]  # D70
       interval: 30s
       timeout: 5s
       retries: 5

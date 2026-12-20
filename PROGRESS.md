@@ -1043,6 +1043,17 @@ Profile name: `cpu_api` (see `results/env.json`).
     - Health turns ready; Docker's HEALTHCHECK turns healthy; a page image renders.
     - One JSON and one streamed query return an answer whose citation is grounded and drawn.
     - The README says "tested in CI" only once this job is green.
+  - **What the first run of the job found.** It passed (image 4.04 GB, built in 6.6 min), and
+    it showed two things to fix:
+    - Docker's healthcheck read `/health`, which always answers 200. A container whose pipeline
+      failed to load showed as healthy.
+    - A missing index showed as a bare `FileNotFoundError` for a `meta.json`.
+  - **The fixes.**
+    - `/ready` answers 200 only once the pipeline is loaded, and 503 with the reason
+      otherwise. The image's HEALTHCHECK and docker-compose use it; `/health` stays liveness.
+    - A missing file now says what to run (`docrag ingest`, `docrag index`, or `docrag sample`
+      for the offline sample).
+    - The smoke test checks both.
 
 ## Phase log
 

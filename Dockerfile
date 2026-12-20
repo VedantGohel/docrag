@@ -36,6 +36,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
 RUN mkdir -p /app/data /app/results /app/models && chown -R docrag:docrag /app
 USER docrag
 EXPOSE 8000
+# /ready: 200 only once the pipeline is loaded (D70); /health is liveness and always answers
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=5 \
-    CMD curl -fsS http://localhost:8000/health || exit 1
+    CMD curl -fsS http://localhost:8000/ready || exit 1
 CMD ["uvicorn", "docrag.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "20"]

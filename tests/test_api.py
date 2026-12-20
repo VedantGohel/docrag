@@ -51,6 +51,22 @@ def test_health_and_config(client: TestClient) -> None:
     assert "x-request-id" in client.get("/health").headers
 
 
+def test_ready_is_503_until_the_pipeline_is_loaded(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D70: Docker's healthcheck reads /ready; /health is liveness and always answers 200."""
+    import docrag.api.routes as routes
+
+    r = client.get("/ready")
+    assert r.status_code == 200 and r.json()["ready"] is True
+    monkeypatch.setattr(routes.state, "ready", False)
+    monkeypatch.setattr(routes.state, "error", "a file the pipeline needs is missing: x")
+    r = client.get("/ready")
+    assert r.status_code == 503
+    assert r.json() == {"ready": False, "status": "error", "error": routes.state.error}
+    assert client.get("/health").status_code == 200
+
+
 def test_query_json(client: TestClient) -> None:
     r = client.post("/query", json={"question": "How many manufacturing plants does Bolt operate?"})
     assert r.status_code == 200, r.text

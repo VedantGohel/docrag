@@ -108,7 +108,7 @@ def test_an_os_kill_of_the_child_is_a_failed_run_and_the_sweep_goes_on(
     assert {r["run_name"] for r in results_db.fetch_runs()} == {"top_k_3"}
     build_report(with_figures=False, include_stub=True)
     table = (get_settings().results_dir / "tables" / "run_processes.md").read_text("utf-8")
-    assert "FAILED: killed by signal 9" in table
+    assert "FAILED: the child process was killed by signal 9" in table
 
 
 def test_a_spend_ceiling_stop_in_the_child_stops_the_sweep(

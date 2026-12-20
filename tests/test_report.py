@@ -30,7 +30,7 @@ from docrag.config import (
 from docrag.eval import results_db
 from docrag.eval.chart_labels import CHART_TYPES
 from docrag.eval.judge_validation import compute_agreement
-from docrag.eval.report import KEY_METRICS, SYSTEMS_COLUMNS, build_report
+from docrag.eval.report import KEY_METRICS, SYSTEMS_COLUMNS, SYSTEMS_NOTE, build_report
 from docrag.eval.significance import holm
 from docrag.gate import OPTIONAL_ARMS
 from docrag.schemas import CATEGORIES, QuestionScore, RunSummary
@@ -282,6 +282,10 @@ def test_systems_table_has_tokens_next_to_cost(synthetic: dict[str, Any]) -> Non
     assert all(float(r[headers.index("input tokens / query")]) > 0 for r in rows)
     assert all(float(r[headers.index("cost / query (USD)")]) == 0.0 for r in rows)
     assert all(float(r[headers.index("index size (MB)")]) > 0 for r in rows)
+    # the note states that cost is metered spend on paid tiers, not 0 on free tiers (D67)
+    md = (synthetic["out"] / "tables" / "systems.md").read_text(encoding="utf-8")
+    assert SYSTEMS_NOTE in md and "Cost per query is metered" in md
+    assert "free" not in md.lower()
 
 
 def test_chart_hallucination_and_judge_kappa_come_from_the_db(synthetic: dict[str, Any]) -> None:

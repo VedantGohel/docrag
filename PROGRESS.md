@@ -896,6 +896,18 @@ Profile name: `cpu_api` (see `results/env.json`).
     the existing lines: item, question, run, gold answer, prediction, judge verdict and the
     author's label. The gold answer and prediction come from the credited run's row. The
     existing lines, among them the pre-screen disclosure, are unchanged.
+- **D67 (the systems note states metered spend; judge validation stays pass 1; 2026-12-20)**
+  - **Systems note.** `systems.md` said "Cost is 0 on free API tiers". That note was written
+    before both providers moved to paid tiers (D38, D40). The note (`report.SYSTEMS_NOTE`) now
+    says cost per query is metered: every API call of the run (query transform, answer and
+    judge) at its provider's price. A reply replayed from the content cache counts with its
+    original cost and latency, so a run's cost is what it costs from scratch. The spend actually
+    charged is in the spend ledger. Only the note changes; no number does.
+  - **Judge-validation labels.** `labels.json` records the 50 labels as stored between 13:35:07
+    and 13:38:26 UTC. The advisor proposed a second labelling pass without the pre-screen's
+    suggestions. The owner answered: "I've done it manually, took the time for first to
+    understand then searched immediately." Owner decision: pass 1 stays the reported judge
+    validation, unchanged, with the "kept 50 of 50" disclosure. There is no second pass.
 
 ## Phase log
 

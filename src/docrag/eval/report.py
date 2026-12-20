@@ -153,14 +153,24 @@ SYSTEMS_COLUMNS = [
     ("judge_tokens_per_query", "judge tokens / query"),
     ("cost_per_query_usd", "cost / query (USD)"),
 ]
+# The note above the systems table (D67). Both providers bill every call (paid tiers, D38, D40),
+# so the cost column is metered spend, not 0.
+SYSTEMS_NOTE = (
+    "Tokens per query cover query transform + answer generation; judge tokens are evaluation "
+    "overhead. Latency excludes time spent waiting for rate limits. Cost per query is metered: "
+    "every API call of the run (query transform, answer and judge) at its provider's price. Both "
+    "providers bill these calls (paid tiers; PROGRESS.md D38, D40). A reply replayed from the "
+    "content cache counts with its original cost and latency, so a run's cost is what it costs "
+    "from scratch; the spend actually charged is in the spend ledger (`docrag spend`)."
+)
 
 
 def systems_table(runs: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:
     """Latency, tokens and cost per query, index size and ingestion time per arm.
 
     Tokens per query are the system's own (query transform + answer); the judge's tokens are
-    evaluation overhead and get their own column. Cost includes the judge call. On free API
-    tiers cost is 0 and tokens are the meaningful resource number.
+    evaluation overhead and get their own column. Cost is metered and includes the judge call
+    (``SYSTEMS_NOTE``).
     """
     headers = (
         ["arm", "factor"]
@@ -480,9 +490,9 @@ def build_report(
     h, rows = systems_table(runs)
     (tables / "systems.md").write_text(
         "# Systems: latency, tokens and cost per query\n\n"
-        "Tokens per query cover query transform + answer generation; judge tokens are "
-        "evaluation overhead. Latency excludes time spent waiting for free-tier rate limits. "
-        "Cost is 0 on free API tiers.\n\n" + md_table(h, [[_fmt(x) for x in r] for r in rows]),
+        + SYSTEMS_NOTE
+        + "\n\n"
+        + md_table(h, [[_fmt(x) for x in r] for r in rows]),
         encoding="utf-8",
     )
     write_csv(tables / "systems.csv", h, rows)

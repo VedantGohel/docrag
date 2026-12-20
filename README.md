@@ -30,7 +30,7 @@ ungrounded citations are reported as a metric, never dropped.
 | 5 Vision-native | done: page indexes of ColSmol-256M (pipelines B and C) and ColQwen2.5 (the vision_colqwen arm), searched with exact MaxSim over float32 page files (PROGRESS.md D63) |
 | 6 Retrieval / fusion / generation | done: pipelines A, B and C ran in the sweep |
 | 7 Metrics, judge, ablations | done: 26 official runs (Session B runs 3 and 4), significance tests and judge validation; see "Headline results" |
-| 8 Deployment | API + frontend done; the demo screenshot comes from Session D; Docker files written but untested (no Docker on this host) |
+| 8 Deployment | API + demo page done; the API serves `configs/serve.yaml` (the top_k_12 arm) by default; the Docker image is built and smoke-tested in CI (no key: stub models and the offline sample); the demo screenshot comes from Session D |
 
 Corpus numbers: `results/tables/corpus_stats.md` (`docrag corpus-stats`). API workload and
 calendar: `results/tables/quota_plan.md` (`docrag quota-plan`). CPU time and disk for the
@@ -105,6 +105,14 @@ Linux/macOS: `make setup`, `make acquire LIMIT=3`, `make ingest STUB=1`, etc. Do
 `docker compose up --build` starts the app and Qdrant (`QDRANT_URL` is set automatically);
 without Docker, Qdrant runs in embedded local mode under `data/processed/qdrant`.
 
+To try the API with no key and no data, `docrag sample` writes, parses and indexes three
+synthetic filings with the stub models; then serve them with
+`DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml docrag serve`. CI does the same inside the
+Docker image on every push (`scripts/docker_smoke.sh`): the container starts, `/ready`
+turns ready, Docker's healthcheck (on `/ready`) passes, and a query returns an answer with a
+grounded, drawn citation. With no data or no key the API answers with the reason (503)
+instead of hanging; `/health` is liveness and always answers.
+
 ### The key-free layout pass
 
 Ingestion has two stages. `.\make.ps1 ingest -Stub` (= `uv run docrag ingest --stub`) runs
@@ -166,6 +174,21 @@ embedded once (the content cache cuts the BGE-M3 work ~4x), plus ~20 h for the v
 `docrag index-plan` projects this from the parsed corpus; `results/tables/index_plan.md` has
 the breakdown.
 
+### What the API serves
+
+`configs/serve.yaml` is the serving default: the `top_k_12` arm (pipeline A with 12 chunks
+to the answerer), the best measured configuration that needs no GPU page index. Its run
+hash is the `top_k_12` run's and it uses base's text index. It was measured at 0.760
+accuracy, tied best with `pipeline_C` and `vision_colqwen` (`results/tables/runs_overview.md`),
+but it was chosen on the same 150 questions it was measured on (there is no held-out set), so
+0.760 is an optimistic estimate.
+`base.yaml` and the arms are unchanged (`tests/test_serving.py` pins all 26 run ids).
+`docrag serve --arm <arm>` (or `DOCRAG_ARM`; `base` for base.yaml) serves an arm and
+`DOCRAG_CONFIG` an overlay file; `/config` reports which one is served. A request the
+model side cannot serve gets a status and the reason: 503 (a missing key, named; a quota,
+billing or spend stop), 502 (a failed call) or 504 (no answer within
+`DOCRAG_ANSWER_TIMEOUT_S`, default 120 s); the demo page shows it.
+
 ## Commands
 
 | Command | Purpose |
@@ -192,7 +215,8 @@ the breakdown.
 | `docrag chart-label` | chart ground truth → VLM hallucination rate by chart type |
 | `docrag chart-axis-score` | axis-read chart values vs the filing's own table (no API calls) |
 | `docrag report` | regenerate `results/tables` and `results/figures` deterministically |
-| `docrag serve` | FastAPI service + demo |
+| `docrag serve` | FastAPI service + demo (serves `configs/serve.yaml` by default) |
+| `docrag sample` | Offline sample: three synthetic filings, stub models, no key |
 
 ## Headline results
 
@@ -308,7 +332,9 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
   - The filings were re-rendered with UTF-8 and re-parsed before the questions were generated
     and the page indexes were embedded (PROGRESS.md D24, D34).
 * Cross-document reasoning is out of scope (future work).
-* Docker image not built/tested on the development host (no Docker Desktop).
+* The Docker image is built and smoke-tested in CI with the stub models and the offline
+  sample. A container with real models, keys and the full index has not been run (no
+  Docker on the development host; the real pipeline runs on Kaggle).
 
 ## Layout
 

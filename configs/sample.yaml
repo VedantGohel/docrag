@@ -1,0 +1,10 @@
+# The offline sample (PROGRESS.md D70): three synthetic two-page filings that `docrag sample`
+# writes next to the manifest below, parses and indexes with the stub models. No API key, no
+# model download, no real filings. It backs the Docker smoke test in CI and lets anyone try
+# the API:  docrag sample  then  DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml docrag serve
+# Nothing it produces is a result of this project.
+run: {name: sample}
+corpus: {manifest: data/sample/manifest.json}
+ingest: {parser: pymupdf_text, dpi: 72}
+chunking: {strategy: fixed, chunk_tokens: 96, overlap_tokens: 16}
+vision: {image_max_side: 512}

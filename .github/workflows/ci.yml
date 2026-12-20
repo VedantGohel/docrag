@@ -35,3 +35,23 @@ jobs:
         with:
           name: coverage
           path: coverage.xml
+
+  docker:
+    # The image builds and serves (PROGRESS.md D70): no keys, stub models, the offline sample.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: docrag:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Image size
+        run: docker image ls docrag:ci
+      - name: Smoke test the container (no keys, offline sample)
+        run: bash scripts/docker_smoke.sh docrag:ci

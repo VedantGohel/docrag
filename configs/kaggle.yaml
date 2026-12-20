@@ -188,7 +188,7 @@ sessions:
   D:
     slug: docrag-sd-demo
     title: DocRAG SD Demo
-    what: The demo screenshot Session B run 4 could not take (its report step failed on Kaggle's MPLBACKEND, D66) - base's text index from Session A's cache, one demo answer, and the report redrawn from run 4's results database into this session's own output; nothing here replaces the official results
+    what: The demo screenshot (D66; retaken after the citation fix, D69) - base's text index from Session A's cache, one live demo answer to goldset question c0216, and the report redrawn from run 4's results database into this session's own output; nothing here replaces the official results
     gpu: true
     datasets: [raw, state]
     # A3's output carries the parsed corpus and Session A's cache (A2's and A's data inside it);
@@ -198,7 +198,9 @@ sessions:
     scratch: true
     steps:
       - [index]                    # base's text index only, from the cache; no API key
-      - [demo-screenshot, --install]
+      # goldset c0216 (D69): a table answer with its unit; base answered it in the sweep with
+      # a grounded citation and the gold page retrieved. The screenshot is one live answer.
+      - [demo-screenshot, --install, --question, "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment as of June 30, 2025?"]
       - [report]                   # after the demo, so a report problem cannot cost the screenshot
     summary_files: [summary.json, summary.md, ledgers.json, results/demo/demo.png, results/demo/demo.json, results/tables/runs_overview.md, results/figures/accuracy_by_arm.png, results/figures/factor_panels.png]
     expected_hours: 1.0

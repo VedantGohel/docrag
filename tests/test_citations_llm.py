@@ -50,6 +50,43 @@ def test_verify_citations_falls_back_to_inline_ids() -> None:
     assert verify_citations(Answer(answer="no ids", citations=[]), shown).precision is None
 
 
+def test_verify_citations_reads_ids_out_of_copied_tags() -> None:
+    # D69: Session D's demo answer cited "element_id=AAPL_2024:p38:table0" (the whole context
+    # tag) and the page showed it as ungrounded
+    shown = [
+        _item("c1", ["AAPL_2024:p38:table0"]),
+        _item("c2", ["AAPL_2024:p40:text1", "AAPL_2024:p40:text2"]),
+    ]
+    ans = Answer(
+        answer="$391,035",
+        citations=[
+            "element_id=AAPL_2024:p38:table0",
+            "[element_ids=AAPL_2024:p40:text1; AAPL_2024:p40:text2]",
+            " AAPL_2024:p38:table0 ",
+            "element_id=AAPL_2024:p99:text0",
+            "the income statement",
+        ],
+    )
+    rep = verify_citations(ans, shown)
+    assert rep.cited == [
+        "AAPL_2024:p38:table0",
+        "AAPL_2024:p40:text1",
+        "AAPL_2024:p40:text2",
+        "AAPL_2024:p99:text0",
+        "the income statement",
+    ]
+    assert rep.grounded == ["AAPL_2024:p38:table0", "AAPL_2024:p40:text1", "AAPL_2024:p40:text2"]
+    # an id that was not shown, and a string naming no id, stay ungrounded and are kept
+    assert rep.ungrounded == ["AAPL_2024:p99:text0", "the income statement"]
+    assert ans.citations[0] == "element_id=AAPL_2024:p38:table0"  # the answer is not rewritten
+
+
+def test_a_shown_id_outside_the_pattern_still_matches_exactly() -> None:
+    shown = {"brk-b_2024:p3:text1"}
+    rep = verify_citations(Answer(answer="x", citations=["brk-b_2024:p3:text1"]), shown)
+    assert rep.grounded == ["brk-b_2024:p3:text1"] and rep.ungrounded == []
+
+
 def test_extract_inline_citations() -> None:
     assert extract_inline_citations(
         "see PG_2025:p12:table3 and PG_2025:p12:table3, PG_2025:p13:figure0"

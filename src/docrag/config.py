@@ -36,6 +36,10 @@ PAID_BASE_CONFIG = REPO_ROOT / "configs" / "base_paid.yaml"  # original Claude +
 # The value .env.example ships with; require_edgar_user_agent() refuses it.
 EDGAR_USER_AGENT_PLACEHOLDER = "DocRAG research Your Name your.email@example.com"
 ABLATIONS_DIR = REPO_ROOT / "configs" / "ablations"
+# What the API serves by default (D70): an overlay on base.yaml equal to the top_k_12 arm.
+SERVE_CONFIG = REPO_ROOT / "configs" / "serve.yaml"
+# The offline sample (D70): three synthetic filings, served with the stub models (no keys).
+SAMPLE_CONFIG = REPO_ROOT / "configs" / "sample.yaml"
 
 # Fields that never influence results and are excluded from the run hash.
 NON_FUNCTIONAL_RUN_FIELDS = {"name", "notes", "arm_kind", "reference"}

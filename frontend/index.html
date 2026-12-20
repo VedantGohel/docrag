@@ -128,7 +128,8 @@
     reset(); $('go').disabled = true; $('stage').textContent = 'sending…';
     try {
       const res = await fetch('/query', { method: 'POST', headers: { 'content-type': 'application/json', 'accept': 'text/event-stream' }, body: JSON.stringify({ question, stream: true }) });
-      if (!res.ok) { throw new Error(`${res.status} ${await res.text()}`); }
+      // a request the server could not serve says why (D70): FastAPI puts it in "detail"
+      if (!res.ok) { const t = await res.text(); let msg = t; try { msg = JSON.parse(t).detail || t; } catch (_) {} throw new Error(`${res.status}: ${msg}`); }
       await readSSE(res, onEvent);
       if (!$('meta').textContent && !$('err').textContent) $('err').textContent = 'the answer stream ended without an answer';
     } catch (e) { $('err').textContent = String(e); }
@@ -158,6 +159,7 @@
     else if (ev === 'retrieved') renderContext(d.context, []);
     else if (ev === 'answer_delta') $('answer').textContent += d.text;
     else if (ev === 'answer') finish(d);
+    else if (ev === 'error') { $('err').textContent = d.error; $('stage').textContent = ''; }  // D70
     else if (ev === 'done') $('stage').textContent = '';
   }
 

@@ -51,6 +51,22 @@ def test_health_and_config(client: TestClient) -> None:
     assert "x-request-id" in client.get("/health").headers
 
 
+def test_ready_is_503_until_the_pipeline_is_loaded(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D70: Docker's healthcheck reads /ready; /health is liveness and always answers 200."""
+    import docrag.api.routes as routes
+
+    r = client.get("/ready")
+    assert r.status_code == 200 and r.json()["ready"] is True
+    monkeypatch.setattr(routes.state, "ready", False)
+    monkeypatch.setattr(routes.state, "error", "a file the pipeline needs is missing: x")
+    r = client.get("/ready")
+    assert r.status_code == 503
+    assert r.json() == {"ready": False, "status": "error", "error": routes.state.error}
+    assert client.get("/health").status_code == 200
+
+
 def test_query_json(client: TestClient) -> None:
     r = client.post("/query", json={"question": "How many manufacturing plants does Bolt operate?"})
     assert r.status_code == 200, r.text
@@ -130,6 +146,142 @@ def test_the_demo_page_parses_every_streamed_event(client: TestClient) -> None:
     )
     assert ".replace(/\\r\\n/g, '\\n')" in html
     assert "the answer stream ended without an answer" in html
+
+
+def test_a_copied_context_tag_is_cited_and_drawn(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Session D's demo answer cited "element_id=AAPL_2024:p38:table0", the whole context tag;
+    the page struck it out as ungrounded and drew no region (D69). The answerer here cites
+    exactly that way; the page must get the plain id, grounded, with its region."""
+    import docrag.api.routes as routes
+    from docrag.schemas import Answer
+
+    real = routes.state.answerer.answer
+
+    def tagged(question: str, items):  # type: ignore[no-untyped-def]
+        ans, used = real(question, items)
+        first = next(e for it in used for e in it.element_ids)
+        return Answer(
+            answer=ans.answer,
+            citations=[f"element_id={first}"],
+            is_refusal=False,
+            raw=ans.raw,
+            usage=ans.usage,
+        ), used
+
+    monkeypatch.setattr(routes.state.answerer, "answer", tagged)
+    with client.stream(
+        "POST", "/query", json={"question": "Who is Bolt's auditor?", "stream": True}
+    ) as r:
+        raw = b"".join(r.iter_bytes()).decode("utf-8")
+    answer = next(d for ev, d in _parse_like_the_frontend(raw) if ev == "answer")
+    assert answer["ungrounded_citations"] == []
+    cited = answer["cited_elements"]
+    assert isinstance(cited, list) and len(cited) == 1
+    assert answer["citations"] == [cited[0]["element_id"]]
+    assert not str(cited[0]["element_id"]).startswith("element_id=")
+    assert 0.0 <= cited[0]["bbox"]["l"] <= cited[0]["bbox"]["r"] <= 1.0
+    d = client.post("/query", json={"question": "Who is Bolt's auditor?"}).json()
+    assert d["ungrounded_citations"] == [] and len(d["cited_elements"]) == 1
+
+
+def _stream(client: TestClient, question: str) -> list[tuple[str, dict[str, object]]]:
+    with client.stream("POST", "/query", json={"question": question, "stream": True}) as r:
+        assert r.status_code == 200
+        return _parse_like_the_frontend(b"".join(r.iter_bytes()).decode("utf-8"))
+
+
+def test_a_missing_key_is_a_clear_error_not_a_hang(client: TestClient) -> None:
+    """D70: the real answer model with no key (the tests blank every provider key) answers
+    503 naming the key, and the stream ends with an error event the page shows."""
+    import docrag.api.routes as routes
+    from docrag.generate.answerer import Answerer
+
+    cfg = routes.state.cfg
+    routes.state.answerer = Answerer(cfg, routes.state.retriever, stub=False)
+    key = cfg.models.llm(cfg.generation.model).api_key_env
+    assert key == "MISTRAL_API_KEY"
+    r = client.post("/query", json={"question": "Who is Bolt's auditor?"})
+    assert r.status_code == 503
+    assert "not configured" in r.json()["detail"] and key in r.json()["detail"]
+    events = _stream(client, "Who is Bolt's auditor?")
+    names = [ev for ev, _ in events]
+    assert names[-2:] == ["error", "done"] and "answer" not in names
+    err = events[-2][1]
+    assert err["status"] == 503 and key in str(err["error"])
+    html = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(
+        encoding="utf-8"
+    )
+    assert "ev === 'error'" in html and "JSON.parse(t).detail" in html
+
+
+@pytest.mark.parametrize(
+    ("exc", "status", "words"),
+    [
+        ("unavailable", 502, "the model call failed"),
+        ("billing", 503, "provider stopped"),
+        ("ceiling", 503, "spend ceiling"),
+    ],
+)
+def test_a_failed_model_call_is_a_clear_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, exc: str, status: int, words: str
+) -> None:
+    import docrag.api.routes as routes
+    from docrag.generate.llm import ProviderUnavailable
+    from docrag.utils.cost import SpendCeilingExceeded
+    from docrag.utils.usage import BillingStop
+
+    errors: dict[str, Exception] = {
+        "unavailable": ProviderUnavailable("mistral-small-2603: HTTP 503 from the provider"),
+        "billing": BillingStop("mistral-small-2603", 402, "no credits"),
+        "ceiling": SpendCeilingExceeded("mistral ceiling $8.00 reached"),
+    }
+
+    def fail(question: str, items):  # type: ignore[no-untyped-def]
+        raise errors[exc]
+
+    monkeypatch.setattr(routes.state.answerer, "answer", fail)
+    r = client.post("/query", json={"question": "Who is Bolt's auditor?"})
+    assert r.status_code == status and words in r.json()["detail"]
+    err = [d for ev, d in _stream(client, "Who is Bolt's auditor?") if ev == "error"]
+    assert err and err[0]["status"] == status and words in str(err[0]["error"])
+
+
+def test_a_model_that_does_not_answer_times_out(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    import docrag.api.routes as routes
+
+    monkeypatch.setenv("DOCRAG_ANSWER_TIMEOUT_S", "0.3")
+
+    def slow(question: str, items):  # type: ignore[no-untyped-def]
+        time.sleep(1.5)
+        raise AssertionError("never reached in time")
+
+    monkeypatch.setattr(routes.state.answerer, "answer", slow)
+    t0 = time.perf_counter()
+    r = client.post("/query", json={"question": "Who is Bolt's auditor?"})
+    assert r.status_code == 504 and "did not answer within" in r.json()["detail"]
+    err = [d for ev, d in _stream(client, "Who is Bolt's auditor?") if ev == "error"]
+    assert err and err[0]["status"] == 504
+    assert time.perf_counter() - t0 < 1.4 * 2  # each request returned before the model did
+
+
+def test_a_bug_in_the_stream_is_reported_not_silent(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import docrag.api.routes as routes
+
+    def broken(question: str, items):  # type: ignore[no-untyped-def]
+        raise ValueError("a bug")
+
+    monkeypatch.setattr(routes.state.answerer, "answer", broken)
+    err = [d for ev, d in _stream(client, "Who is Bolt's auditor?") if ev == "error"]
+    assert err and err[0]["status"] == 500 and "internal error" in str(err[0]["error"])
+    assert "a bug" not in str(err[0]["error"])  # no internals to the page
 
 
 def test_page_png_and_elements(client: TestClient) -> None:

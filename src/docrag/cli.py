@@ -739,7 +739,8 @@ def serve(
     arm: ArmOpt = None,
     reload: Annotated[bool, typer.Option()] = False,
 ) -> None:
-    """Start the FastAPI service."""
+    """Start the FastAPI service. It serves configs/serve.yaml (the top_k_12 arm, D70) unless
+    --arm names an arm (--arm base for base.yaml) or DOCRAG_CONFIG names an overlay file."""
     import os
 
     import uvicorn
@@ -747,6 +748,21 @@ def serve(
     if arm:
         os.environ["DOCRAG_ARM"] = arm
     uvicorn.run("docrag.api.main:app", host=host, port=port, reload=reload, log_config=None)
+
+
+@app.command()
+def sample() -> None:
+    """Write, parse and index the offline sample: three synthetic filings, stub models, no key
+    and no download (configs/sample.yaml, D70). Then serve it with
+    DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml docrag serve."""
+    from docrag.sample import prepare_sample
+
+    info = prepare_sample()
+    console.print(
+        f"sample ready: {info['n_docs']} filings, {info['n_pages']} pages, "
+        f"manifest {info['manifest']}, run {info['run_hash']}",
+        markup=False,
+    )
 
 
 @app.command("demo-screenshot")

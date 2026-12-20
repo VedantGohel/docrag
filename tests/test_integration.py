@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import fitz
 import pytest
 
 from docrag.config import DEFAULT_BASE_CONFIG, get_settings, load_config
@@ -22,32 +21,12 @@ from docrag.index.store import build_index, load_index, reset_qdrant
 from docrag.ingest.pipeline import ingest_corpus, load_parsed_corpus
 from docrag.retrieve.dense import DenseRetriever
 from docrag.retrieve.sparse import SparseRetriever
+from docrag.sample import SAMPLE_DOCS, make_pdf
 from docrag.schemas import GoldRecord
 
 pytestmark = pytest.mark.integration
 
-DOCS = {
-    "ACME_2024": [
-        "Item 7. Management's Discussion and Analysis\n\nTotal net sales were $391,035 million in fiscal 2024, "
-        "an increase of 2% compared with fiscal 2023. The increase was driven by higher Services revenue. "
-        "Gross margin percentage was 46.2%. Research and development expense grew to $31.4 billion.",
-        "Item 8. Financial Statements\n\nConsolidated Statements of Operations\n"
-        "Net sales 391,035 383,285\nCost of sales 210,352 214,137\nOperating income 123,216 114,301\n"
-        "The Company's effective tax rate was 24.1% in 2024. Cash and cash equivalents were $29.9 billion.",
-    ],
-    "BOLT_2024": [
-        "Item 1. Business\n\nBolt Corporation manufactures industrial fasteners and employs approximately 12,400 people. "
-        "The Company operates 14 manufacturing plants across three continents and sells to 1,900 customers.",
-        "Item 7. Results\n\nRevenue for fiscal 2024 was $4,820 million versus $4,510 million in fiscal 2023, "
-        "growth of 6.9%. Backlog reached a record $2.1 billion. The auditor is Ernst & Young LLP.",
-    ],
-    "CORE_2024": [
-        "Item 1A. Risk Factors\n\nCore Health depends on a single supplier for 38% of its active ingredients. "
-        "Approximately 61% of revenue is generated outside the United States.",
-        "Item 7. Liquidity\n\nFree cash flow was $1,150 million in fiscal 2024. Dividends paid totaled $412 million. "
-        "The Company repurchased 3.2 million shares for $480 million.",
-    ],
-}
+DOCS = SAMPLE_DOCS  # the offline sample's three filings (docrag.sample, D70)
 
 GOLD = [
     GoldRecord(
@@ -157,13 +136,7 @@ GOLD = [
 ]
 
 
-def _make_pdf(path: Path, pages: list[str]) -> None:
-    doc = fitz.open()
-    for text in pages:
-        page = doc.new_page(width=612, height=792)
-        page.insert_textbox(fitz.Rect(54, 54, 558, 738), text, fontsize=11, fontname="helv")
-    doc.save(str(path))
-    doc.close()
+_make_pdf = make_pdf
 
 
 @pytest.fixture

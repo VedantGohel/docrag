@@ -770,6 +770,15 @@ def judge_validate(
             "to this file, then stop; nothing is labeled"
         ),
     ] = None,
+    all_runs: Annotated[
+        bool,
+        typer.Option(
+            "--all-runs/--one-run",
+            help="Sample distinct judged answers from every run in the results database "
+            "(identical answers are one item, at most 3 per run, one pooled kappa) instead of "
+            "one run's answers",
+        ),
+    ] = False,
 ) -> None:
     """Label a sample of judged answers by hand and compute Cohen's kappa vs the LLM judge."""
     from docrag.eval.judge_validation import run_labeling, write_blind_sample, write_report
@@ -780,13 +789,19 @@ def judge_validate(
     rh = run_hash or cfg.run_hash()
     questions = {g.qid: g.question for g in load_goldset(cfg.eval.goldset)}
     if export_blind is not None:
-        path = write_blind_sample(rh, export_blind, questions, n=n)
+        path = write_blind_sample(rh, export_blind, questions, n=n, pooled=all_runs)
         console.print(f"wrote {path} (no judge verdicts)", markup=False)
         return
     labels = run_labeling(
-        rh, n=n, labeler=labeler, questions=questions, assist=assist, prescreen_path=prescreen
+        rh,
+        n=n,
+        labeler=labeler,
+        questions=questions,
+        assist=assist,
+        prescreen_path=prescreen,
+        pooled=all_runs,
     )
-    console.print(f"wrote {write_report(labels, rh)}")
+    console.print(f"wrote {write_report(labels, 'pooled' if all_runs else rh)}")
 
 
 @app.command("chart-label")

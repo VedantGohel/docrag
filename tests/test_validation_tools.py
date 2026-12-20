@@ -245,3 +245,63 @@ def test_assist_mode_shows_the_suggestion_and_the_author_types_every_label(
     assert "pre-screen suggests" in out and f"why {sample[0]['qid']}" in out
     assert f"Q {sample[0]['qid']}?" in out
     assert "judge reason" not in out  # the judge's rationale is never shown
+
+
+def _run(db: Path, run_hash: str, name: str, answers: dict[str, tuple[str, float]]) -> None:
+    scores = [
+        QuestionScore(
+            qid=qid, category="text_lookup", answer_type="string", difficulty="easy",
+            predicted=pred, gold=f"gold {qid}", correct=bool(js), judge_score=js,
+            judge_rationale="r",
+        )
+        for qid, (pred, js) in answers.items()
+    ]  # fmt: skip
+    summary = RunSummary(
+        run_hash=run_hash, run_name=name, arm_factor="x", arm_kind="arm", config={},
+        n_questions=len(scores), metrics={}, per_category={}, latency_p50_ms=1,
+        latency_p95_ms=2, cost_usd=0, index_size_mb=0, ingest_seconds=0, started_at="",
+        finished_at="",
+    )  # fmt: skip
+    results_db.upsert_run(summary, scores, path=db)
+
+
+def test_a_pooled_sample_merges_identical_answers_and_caps_each_run(tmp_path: Path) -> None:
+    from collections import Counter
+
+    from docrag.eval.judge_validation import item_key, sample_pooled
+
+    db = tmp_path / "runs.duckdb"
+    same = {f"q{i}": (f"answer {i}", float(i % 2)) for i in range(8)}
+    _run(db, "h1", "base", same)
+    _run(db, "h2", "chart_none", same)  # identical answers: the same 8 items
+    _run(db, "h3", "generator_alt", {f"q{i}": (f"other {i}", 1.0) for i in range(8)})
+    sample = sample_pooled(n=50, seed=42, per_run_cap=3, db_path=db)
+    keys = [s["item"] for s in sample]
+    assert len(keys) == len(set(keys)) == 9  # 16 distinct items, at most 3 credited per run
+    assert max(Counter(s["run_name"] for s in sample).values()) == 3
+    shared = [s for s in sample if s["predicted"].startswith("answer")]
+    assert all(s["runs"] == ["base", "chart_none"] and s["verdicts_agree"] for s in shared)
+    assert all(s["item"] == item_key(s["qid"], s["predicted"]) for s in sample)
+    assert sample == sample_pooled(n=50, seed=42, per_run_cap=3, db_path=db)  # seeded
+    assert len(sample_pooled(n=4, seed=42, per_run_cap=3, db_path=db)) == 4
+
+
+def test_pooled_labels_give_one_kappa_over_the_runs(tmp_path: Path) -> None:
+    from docrag.eval.judge_validation import sample_pooled, write_blind_sample
+
+    db = tmp_path / "runs.duckdb"
+    _run(db, "h1", "base", {f"q{i}": (f"a{i}", float(i % 2)) for i in range(6)})
+    _run(db, "h3", "generator_alt", {f"q{i}": (f"b{i}", 1.0) for i in range(6)})
+    blind = write_blind_sample("", tmp_path / "b.jsonl", {}, n=6, db_path=db, pooled=True)
+    rows = [json.loads(x) for x in blind.read_text(encoding="utf-8").splitlines()]
+    assert [r["item"] for r in rows] == [s["item"] for s in sample_pooled(n=6, db_path=db)]
+    assert "judge" not in blind.read_text(encoding="utf-8")
+    keys = iter(["y"] * 6)
+    labels = run_judge_labeling("", n=6, ask=lambda p, **kw: next(keys), db_path=db,
+                                labels_path=tmp_path / "l.json", pooled=True)  # fmt: skip
+    assert len(labels) == 6 and all(":" in k for k in labels)
+    md = write_report(labels, "pooled", out_dir=tmp_path / "tables", db_path=db)
+    text = md.read_text(encoding="utf-8")
+    assert "Pooled over 2 runs" in text and "on 6 distinct sampled" in text
+    stored = results_db.fetch_judge_labels(db)
+    assert sum(len(g) for g in stored.values()) == 6

@@ -13,8 +13,10 @@ only the author's labels are stored.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
+from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -62,7 +64,7 @@ BLIND_FIELDS = ("qid", "category", "answer_type", "gold", "predicted")
 def blind_view(row: Mapping[str, Any], question: str | None) -> dict[str, Any]:
     """What a pre-screen may see of a sampled answer: never the judge's score or rationale."""
     out = {k: row.get(k) for k in BLIND_FIELDS}
-    out["item"] = row["qid"]
+    out["item"] = row.get("item") or row["qid"]
     out["question"] = question
     return out
 
@@ -74,10 +76,15 @@ def write_blind_sample(
     n: int = 50,
     seed: int = 42,
     db_path: Path | None = None,
+    pooled: bool = False,
 ) -> Path:
     """The sample ``run_labeling`` will show, without the judge's verdicts: the input of the
     pre-screen."""
-    sample = sample_for_validation(run_hash, n, seed, db_path)
+    sample = (
+        sample_pooled(n, seed, db_path=db_path)
+        if pooled
+        else sample_for_validation(run_hash, n, seed, db_path)
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         "".join(
@@ -133,6 +140,63 @@ def sample_for_validation(
     return sorted(rows[:n], key=lambda r: r["qid"])
 
 
+def item_key(qid: str, predicted: Any) -> str:
+    """One distinct judged answer: the question and the exact prediction. The judge's reply is
+    cached by its exact prompt, so arms that gave the same answer got the same verdict."""
+    digest = hashlib.sha256(str(predicted or "").strip().encode("utf-8")).hexdigest()[:10]
+    return f"{qid}:{digest}"
+
+
+def sample_pooled(
+    n: int = 50,
+    seed: int = 42,
+    per_run_cap: int = 3,
+    db_path: Path | None = None,
+    include_stub: bool = False,
+) -> list[dict[str, Any]]:
+    """A seeded sample of distinct judged answers from every run in the database: identical
+    (question, prediction) pairs are one item; each item is credited to one of the runs that
+    gave it (a seeded choice), at most ``per_run_cap`` items per run; the item records every
+    run that gave it and whether their verdicts agree."""
+    runs = sorted(
+        (r for r in results_db.fetch_runs(db_path) if include_stub or not r.get("stub")),
+        key=lambda r: r["run_name"],
+    )
+    items: dict[str, dict[str, Any]] = {}
+    for r in runs:
+        for q in results_db.fetch_question_results(r["run_hash"], db_path):
+            if q.get("judge_score") is None:
+                continue
+            k = item_key(q["qid"], q["predicted"])
+            producer = (r["run_name"], r["run_hash"], q["judge_score"])
+            if k in items:
+                items[k]["producers"].append(producer)
+            else:
+                items[k] = {**q, "item": k, "producers": [producer]}
+    rng = random.Random(seed)
+    keys = sorted(items)
+    rng.shuffle(keys)
+    taken: list[dict[str, Any]] = []
+    per_run: Counter[str] = Counter()
+    for k in keys:
+        it = items[k]
+        name, run_hash, score = it["producers"][rng.randrange(len(it["producers"]))]
+        if per_run[name] >= per_run_cap:
+            continue
+        per_run[name] += 1
+        it |= {
+            "run_name": name,
+            "run_hash": run_hash,
+            "judge_score": score,
+            "runs": sorted({p[0] for p in it["producers"]}),
+            "verdicts_agree": len({p[2] for p in it["producers"]}) == 1,
+        }
+        taken.append(it)
+        if len(taken) == n:
+            break
+    return sorted(taken, key=lambda it: it["item"])
+
+
 def load_labels(path: Path) -> dict[str, dict[str, Any]]:
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
@@ -155,9 +219,13 @@ def run_labeling(
     questions: Mapping[str, str] | None = None,
     assist: bool = False,
     prescreen_path: Path | None = None,
+    pooled: bool = False,
 ) -> dict[str, dict[str, Any]]:
+    """Label the sample; ``pooled``: the distinct judged answers of every run
+    (:func:`sample_pooled`), keyed by item, else ``run_hash``'s answers keyed by qid."""
     settings = get_settings()
-    labels_path = labels_path or (settings.eval_dir / f"judge_labels_{run_hash}.json")
+    name = "pooled" if pooled else run_hash
+    labels_path = labels_path or (settings.eval_dir / f"judge_labels_{name}.json")
     ask = ask or (lambda prompt, **kw: Prompt.ask(prompt, **kw))
     questions = questions or {}
     recs: dict[str, JudgePrescreenRecord] = {}
@@ -166,34 +234,46 @@ def run_labeling(
         if not prescreen_path.exists():
             raise FileNotFoundError(f"--assist needs the pre-screen file {prescreen_path}")
         recs = load_prescreen(prescreen_path)
-    sample = sample_for_validation(run_hash, n, seed, db_path)
-    if assist and (missing := [r["qid"] for r in sample if r["qid"] not in recs]):
+    sample = (
+        sample_pooled(n, seed, db_path=db_path)
+        if pooled
+        else sample_for_validation(run_hash, n, seed, db_path)
+    )
+
+    def key(r: Mapping[str, Any]) -> str:
+        return str(r["item"]) if pooled else str(r["qid"])
+
+    if assist and (missing := [key(r) for r in sample if key(r) not in recs]):
         raise ValueError(
             f"the pre-screen has no suggestion for {len(missing)} items: {missing[:5]}"
         )
     labels = load_labels(labels_path)
-    pending = [r for r in sample if r["qid"] not in labels]
+    pending = [r for r in sample if key(r) not in labels]
     console.print(
-        f"run {run_hash}: {len(sample)} judged answers sampled, {len(pending)} pending. Keys: "
+        f"{'all runs' if pooled else 'run ' + run_hash}: {len(sample)} judged answers sampled, {len(pending)} pending. Keys: "
         "[y]es correct, [n]o incorrect, [s]kip, [q]uit"
         + ("; assist mode: type every label (Enter alone does nothing)" if assist else ""),
         markup=False,
     )
     for i, r in enumerate(pending, start=1):
-        body = _panel_body(r, questions.get(r["qid"]), recs.get(r["qid"]))
+        body = _panel_body(r, questions.get(r["qid"]), recs.get(key(r)))
         console.print(Panel(body, title=f"[{i}/{len(pending)}]", border_style="blue"))
-        key = _ask_label(ask, assist)
-        if key == "q":
+        typed = _ask_label(ask, assist)
+        if typed == "q":
             break
-        if key == "s":
+        if typed == "s":
             continue
-        labels[r["qid"]] = {
-            "human_correct": key == "y",
+        rec: dict[str, Any] = {
+            "human_correct": typed == "y",
             "judge_correct": bool(r["judge_score"]),
             "labeler": labeler,
         }
+        if pooled:
+            rec |= {"qid": r["qid"], "run_hash": r["run_hash"], "runs": r["runs"]}
+            rec["verdicts_agree"] = r["verdicts_agree"]
         if assist:  # what was suggested (agreement counts); never the label itself
-            labels[r["qid"]]["suggested"] = recs[r["qid"]].suggestion
+            rec["suggested"] = recs[key(r)].suggestion
+        labels[key(r)] = rec
         save_labels(labels_path, labels)
     save_labels(labels_path, labels)
     report = compute_kappa(labels)
@@ -243,6 +323,23 @@ def write_tables(labels_by_run: dict[str, dict[str, dict[str, Any]]], out_dir: P
     out_dir.mkdir(parents=True, exist_ok=True)
     reports = []
     md = ["# Judge validation", ""]
+    if len(labels_by_run) > 1:  # a pooled sample: one kappa over every labeled answer
+        pooled = {f"{rh}:{q}": v for rh, group in labels_by_run.items() for q, v in group.items()}
+        rep = compute_kappa(pooled)
+        rep["run_hash"] = "pooled"
+        reports.append(rep)
+        md += [
+            f"Pooled over {len(labels_by_run)} runs: human labels vs LLM-judge verdicts on "
+            f"{rep['n']} distinct sampled string answers.",
+            "",
+            f"- Cohen's kappa: **{rep['kappa']}**  ({rep['verdict']})",
+            f"- Raw agreement: {rep['agreement']}",
+            f"- Judge precision / recall vs human: {rep['judge_precision']} / {rep['judge_recall']}",
+            f"- Confusion (human=rows correct/incorrect, judge=cols): {rep['confusion']}",
+            "",
+            "Per run (items credited to it):",
+            "",
+        ]
     for run_hash, labels in sorted(labels_by_run.items()):
         rep = compute_kappa(labels)
         rep["run_hash"] = run_hash
@@ -271,5 +368,12 @@ def write_report(
     """Store the labels in the results DB (so ``docrag report`` can regenerate the table) and
     write the kappa report for every labeled run."""
     out_dir = out_dir or (get_settings().results_dir / "tables")
-    results_db.replace_judge_labels(run_hash, labels, db_path)
+    if run_hash == "pooled":  # each item under the run it was credited to, keyed by qid there
+        by_run: dict[str, dict[str, dict[str, Any]]] = {}
+        for v in labels.values():
+            by_run.setdefault(v["run_hash"], {})[v["qid"]] = v
+        for rh, group in by_run.items():
+            results_db.replace_judge_labels(rh, group, db_path)
+    else:
+        results_db.replace_judge_labels(run_hash, labels, db_path)
     return write_tables(results_db.fetch_judge_labels(db_path), out_dir)[0]

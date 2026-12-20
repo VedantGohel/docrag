@@ -28,6 +28,26 @@ dump, fixed 512-token chunks, dense-only top-5, no reranking) anchors every comp
     most one question of 150 (-0.007 to +0.007).
   - The run-4 arms are compared with base, which comes from run 3, so they carry this noise.
     Differences of one or two questions between arms are within it.
+- **Citation metrics are bounds, not measurements** (PROGRESS.md D69,
+  `results/tables/citation_bug_bounds.md`).
+  - The sweep's citation precision and ungrounded-citation rate undercount grounded citations
+    for the Mistral Small text arms. The verifier compared each cited string with the shown
+    element ids exactly. The model often copied the whole context tag (`element_id=...`), so a
+    citation of an element it had been shown counted as ungrounded. The fix came after the
+    sweep.
+  - In the 21 pipeline A runs answered by Mistral Small (base and its arms), 26% to 44% of
+    citations were flagged. In pipeline B's two runs (page images) 10 of 348 were, and in
+    generator_alt (Mistral Large) 1 of 185.
+  - The official values stay in every table. Citation precision is a lower bound and the
+    ungrounded rate an upper bound. If every answer whose citations were all flagged was
+    grounded, citation precision would be 0.985 to 1.000 in every run.
+  - Accuracy, the retrieval metrics, the significance tests and the judge do not use citations
+    and are unaffected. No finding below rests on citation precision; none will until it is
+    re-measured.
+  - Session D re-measures base, top_k_12 (the serving default), naive_baseline and pipeline_C
+    with new answers and the fixed check. They are reported apart, in
+    `results/tables/citation_remeasure.md` once it has run. Pipeline B's two runs and
+    generator_alt are barely affected and are not re-measured.
 
 ## How the comparisons are tested
 

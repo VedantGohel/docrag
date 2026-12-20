@@ -326,6 +326,24 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
 * Answerer noise. The Mistral answerer is not deterministic at temperature 0. The same run
   differed by at most one question of 150 between two sessions
   (`results/reproducibility_run2_vs_run3.md`).
+* Citation metrics of the sweep (PROGRESS.md D69). The sweep's citation precision and
+  ungrounded-citation rate undercount grounded citations for the Mistral Small text arms.
+  - The verifier compared each cited string with the shown element ids exactly. The model often
+    copied the whole context tag (`element_id=...`) instead of the bare id, so a citation of an
+    element it had been shown counted as ungrounded. The fix came after the sweep.
+  - In the 21 pipeline A runs answered by Mistral Small (base and its arms), 26% to 44% of
+    citations were flagged. In pipeline B's two runs (page images) 10 of 348 were, and in
+    generator_alt (Mistral Large) 1 of 185.
+  - The official values stay in every table. Citation precision is a lower bound and the
+    ungrounded rate an upper bound. `results/tables/citation_bug_bounds.md` shows the other
+    bound per run: citation precision 0.985 to 1.000 if every answer whose citations were all
+    flagged was grounded.
+  - Accuracy, the retrieval metrics, the significance tests and the judge do not use citations
+    and are unaffected. No claim rests on citation precision until it is re-measured.
+  - Session D re-measures base, top_k_12 (the serving default), naive_baseline and pipeline_C
+    with new answers and the fixed check. They are reported apart, in
+    `results/tables/citation_remeasure.md` once it has run. Pipeline B's two runs and
+    generator_alt are barely affected and are not re-measured.
 * Encoding. 54 of the 60 filings were first printed to PDF with a wrong character encoding, so
   apostrophes, quotes and dashes appeared garbled in their page images.
   - The parsed text is repaired on load (`ingest.repair_mojibake`).

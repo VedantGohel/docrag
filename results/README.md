@@ -53,6 +53,28 @@ Run-4-vs-base comparisons therefore carry cross-session answerer noise of about 
 - **Page-retrieving runs** (pipeline_B, vision_colqwen, and the page part of pipeline_C). A
   retrieved page carries every element on it, so their element recall is a page-level quantity
   by construction (METHODOLOGY section 5). Compare pipelines on page recall.
+- **Citation precision and the ungrounded rate (`CitPrec`, `Ungrnd`) are bounds** (PROGRESS.md
+  D69, `tables/citation_bug_bounds.md`).
+  - They undercount grounded citations for the Mistral Small text arms. The verifier compared
+    each cited string with the shown element ids exactly. The model often copied the whole
+    context tag (`element_id=...`), so a citation of an element it had been shown counted as
+    ungrounded. The fix came after the sweep.
+  - In the 21 pipeline A runs answered by Mistral Small (base and its arms), 26% to 44% of
+    citations were flagged. In pipeline B's two runs (page images) 10 of 348 were, and in
+    generator_alt (Mistral Large) 1 of 185.
+  - The official values stay in `runs_overview.md`, `ablations_by_factor.md`,
+    `per_category_citation_precision.md` and `runs.json`. Citation precision is a lower bound
+    and the ungrounded rate an upper bound; `citation_bug_bounds.md` shows the other bound per
+    run (citation precision 0.985 to 1.000 if every answer whose citations were all flagged was
+    grounded).
+  - The database and run files keep only counts per answer, not the cited strings, so the
+    official values cannot be recomputed without new answers.
+  - Accuracy, the retrieval metrics, the significance tests and the judge do not use citations
+    and are unaffected. No claim rests on citation precision until it is re-measured.
+  - Session D re-measures base, top_k_12 (the serving default), naive_baseline and pipeline_C
+    with new answers and the fixed check. They are reported apart, in
+    `tables/citation_remeasure.md` once it has run. Pipeline B's two runs and
+    generator_alt are barely affected and are not re-measured.
 - **Significance.**
   - Each run is compared with base, paired on the same questions: exact McNemar test and a
     bootstrap 95% CI for accuracy, a sign-flip permutation test for the retrieval metrics.

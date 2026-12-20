@@ -814,6 +814,26 @@ Profile name: `cpu_api` (see `results/env.json`).
     session before any API call.
   - No config key was added, so no run ID changed: `tests/test_run_ids.py` pins all 26 (run 3's
     11 and the 15 of its plan table).
+- **D64 (judge validation samples every official run; 2026-12-20)** The owner chose option A:
+  the 50 items for judge validation come from all 26 runs, not from the base run alone, so that
+  the validation covers the answers behind the reported results. The run-4 instructions meant
+  this; METHODOLOGY section 6 had said "from the base run". The change was made before the sample
+  was drawn and before any judge-validation label existed. METHODOLOGY section 6 holds the rules:
+  - **Pool.** Judged string answers only; no-answers are left out. One item per question id and
+    normalized prediction.
+  - **Draw.** Seed 42, at most 3 items per run, every producing run recorded. The draw happens
+    only after run 4 has ended and all 26 runs are in the results database.
+  - **Freeze.** The sample is frozen with its SHA-256 before the pre-screen is written.
+  - **Blind.** Neither the pre-screen nor the `--assist` screen shows a verdict. The owner types
+    every label, and only his labels are stored. The suggestions are kept apart, to count how
+    often he changed one. The verdicts are joined only when scoring.
+  - **Report.** Agreement with a Wilson 95% CI, kappa, the 2x2 table, the label counts, and
+    agreement by run family (text pipelines, vision arms, generator_alt) where n >= 10,
+    otherwise counts only.
+  - **Code.** `eval/judge_validation.py`, `docrag judge-validate --draw | --assist | --score`.
+    Files go in `data/judge_validation/` (`data/eval/` is left as it is). The scored items go to
+    the results database's `judge_validation` table (new columns: item, suggested, n_runs,
+    verdicts_agree).
 
 ## Phase log
 

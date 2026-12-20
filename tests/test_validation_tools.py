@@ -1,4 +1,4 @@
-"""Judge validation (kappa) and chart ground-truth scoring."""
+"""Chart ground-truth scoring (judge validation: tests/test_judge_validation.py)."""
 
 from __future__ import annotations
 
@@ -15,15 +15,7 @@ from docrag.eval.chart_labels import (
     score_labels,
     write_results,
 )
-from docrag.eval.judge_validation import (
-    compute_kappa,
-    sample_for_validation,
-    write_report,
-)
-from docrag.eval.judge_validation import (
-    run_labeling as run_judge_labeling,
-)
-from docrag.schemas import ParsedDocument, QuestionScore, RunSummary
+from docrag.schemas import ParsedDocument
 
 
 def test_compare_tables_counts() -> None:
@@ -94,59 +86,3 @@ def test_chart_labeling_scripted(parsed_doc: ParsedDocument, tmp_path: Path) -> 
     con = results_db.connect(tmp_path / "r.duckdb")
     assert con.execute("SELECT count(*) FROM chart_hallucination").fetchone()[0] == 1
     con.close()
-
-
-def test_kappa_report_and_labeling_cli(tmp_path: Path) -> None:
-    db = tmp_path / "runs.duckdb"
-    scores = [
-        QuestionScore(
-            qid=f"q{i}",
-            category="text_lookup",
-            answer_type="string",
-            difficulty="easy",
-            predicted=f"p{i}",
-            gold=f"g{i}",
-            correct=bool(i % 2),
-            judge_score=float(i % 2),
-            judge_rationale="r",
-        )
-        for i in range(10)
-    ]
-    summary = RunSummary(
-        run_hash="abc",
-        run_name="base",
-        arm_factor="base",
-        arm_kind="base",
-        config={},
-        n_questions=10,
-        metrics={},
-        per_category={},
-        latency_p50_ms=1,
-        latency_p95_ms=2,
-        cost_usd=0,
-        index_size_mb=0,
-        ingest_seconds=0,
-        started_at="",
-        finished_at="",
-    )
-    results_db.upsert_run(summary, scores, path=db)
-    sample = sample_for_validation("abc", n=6, seed=1, db_path=db)
-    assert len(sample) == 6 and all(s["judge_score"] is not None for s in sample)
-    # human agrees with the judge except on one item
-    decisions = iter(
-        ["y" if (s["judge_score"] == 1.0) != (k == 0) else "n" for k, s in enumerate(sample)]
-    )
-    labels = run_judge_labeling(
-        "abc",
-        n=6,
-        seed=1,
-        ask=lambda p, **kw: next(decisions),
-        db_path=db,
-        labels_path=tmp_path / "labels.json",
-    )
-    rep = compute_kappa(labels)
-    assert rep["n"] == 6 and rep["agreement"] == pytest.approx(5 / 6, abs=1e-3)
-    assert -1.0 <= rep["kappa"] <= 1.0
-    md = write_report(labels, "abc", out_dir=tmp_path / "tables")
-    assert "Cohen's kappa" in md.read_text(encoding="utf-8")
-    assert compute_kappa({})["kappa"] is None

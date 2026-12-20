@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -106,6 +106,12 @@ MIGRATIONS = (
     "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS no_answer_reason VARCHAR",
     # D63: the process that ran it (child or sweep), its peak memory, cache hits and misses
     "ALTER TABLE runs ADD COLUMN IF NOT EXISTS run_meta_json VARCHAR",
+    # D64: judge validation samples distinct answers from every run (one row per scored item,
+    # under the run it was drawn for)
+    "ALTER TABLE judge_validation ADD COLUMN IF NOT EXISTS item VARCHAR",
+    "ALTER TABLE judge_validation ADD COLUMN IF NOT EXISTS suggested VARCHAR",
+    "ALTER TABLE judge_validation ADD COLUMN IF NOT EXISTS n_runs INTEGER",
+    "ALTER TABLE judge_validation ADD COLUMN IF NOT EXISTS verdicts_agree BOOLEAN",
 )
 
 RUN_COLUMNS = (
@@ -376,45 +382,50 @@ def fetch_chart_hallucination(path: Path | None = None) -> list[dict[str, Any]]:
         con.close()
 
 
-def replace_judge_labels(
-    run_hash: str, labels: dict[str, dict[str, Any]], path: Path | None = None
-) -> None:
-    """Store human-vs-judge labels of one run (replaces that run's rows)."""
+def replace_judge_validation(rows: Iterable[Mapping[str, Any]], path: Path | None = None) -> None:
+    """Store the scored judge-validation items (replaces every stored row): the author's label,
+    the judge's verdict and the suggestion of each item, under the run it was drawn for."""
     con = connect(path)
     try:
-        con.execute("DELETE FROM judge_validation WHERE run_hash = ?", [run_hash])
-        for qid, v in sorted(labels.items()):
+        con.execute("DELETE FROM judge_validation")
+        for r in rows:
             con.execute(
                 "INSERT INTO judge_validation (run_hash, qid, human_correct, judge_correct, "
-                "labeler) VALUES (?, ?, ?, ?, ?)",
+                "labeler, item, suggested, n_runs, verdicts_agree) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
-                    run_hash,
-                    qid,
-                    bool(v["human_correct"]),
-                    bool(v["judge_correct"]),
-                    v.get("labeler", ""),
+                    r["run_hash"],
+                    r["qid"],
+                    bool(r["human_correct"]),
+                    bool(r["judge_correct"]),
+                    r.get("labeler", ""),
+                    r.get("item"),
+                    r.get("suggested"),
+                    r.get("n_runs"),
+                    r.get("verdicts_agree"),
                 ],
             )
     finally:
         con.close()
 
 
-def fetch_judge_labels(path: Path | None = None) -> dict[str, dict[str, dict[str, Any]]]:
-    """``{run_hash: {qid: {human_correct, judge_correct, labeler}}}``."""
+def fetch_judge_validation(path: Path | None = None) -> list[dict[str, Any]]:
+    """The stored judge-validation items with their run's name and config."""
     con = connect(path)
     try:
         rows = _fetch_dicts(
             con,
-            "SELECT run_hash, qid, human_correct, judge_correct, labeler FROM judge_validation "
-            "ORDER BY run_hash, qid",
+            "SELECT j.run_hash, j.qid, j.human_correct, j.judge_correct, j.labeler, j.item, "
+            "j.suggested, j.n_runs, j.verdicts_agree, r.run_name, r.config_json "
+            "FROM judge_validation j LEFT JOIN runs r ON j.run_hash = r.run_hash "
+            "ORDER BY j.item, j.run_hash, j.qid",
         )
     finally:
         con.close()
-    out: dict[str, dict[str, dict[str, Any]]] = {}
+    out = []
     for r in rows:
-        out.setdefault(r["run_hash"], {})[r["qid"]] = {
-            "human_correct": bool(r["human_correct"]),
-            "judge_correct": bool(r["judge_correct"]),
-            "labeler": r["labeler"],
-        }
+        r["human_correct"] = bool(r["human_correct"])
+        r["judge_correct"] = bool(r["judge_correct"])
+        r["run_name"] = r["run_name"] or r["run_hash"]
+        r["config"] = json.loads(r.pop("config_json") or "{}")
+        out.append(r)
     return out

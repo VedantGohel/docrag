@@ -29,7 +29,7 @@ from docrag.config import (
 )
 from docrag.eval import results_db
 from docrag.eval.chart_labels import CHART_TYPES
-from docrag.eval.judge_validation import compute_kappa
+from docrag.eval.judge_validation import compute_agreement
 from docrag.eval.report import KEY_METRICS, SYSTEMS_COLUMNS, build_report
 from docrag.gate import OPTIONAL_ARMS
 from docrag.schemas import CATEGORIES, QuestionScore, RunSummary
@@ -141,15 +141,21 @@ def build_synthetic_db(db: Path) -> dict[str, Any]:
         )
     results_db.replace_chart_hallucination(per_chart, 0.02, db)
     judged = [s for s in base_scores if s.judge_score is not None]
-    labels = {
-        s.qid: {
+    labels = [
+        {
+            "run_hash": base_cfg.run_hash(),
+            "qid": s.qid,
+            "item": f"{s.qid}:0",
             "human_correct": bool(s.judge_score) if k != 0 else not bool(s.judge_score),
             "judge_correct": bool(s.judge_score),
             "labeler": "tester",
+            "suggested": "correct",
+            "n_runs": 1,
+            "verdicts_agree": True,
         }
         for k, s in enumerate(judged)
-    }
-    results_db.replace_judge_labels(base_cfg.run_hash(), labels, db)
+    ]
+    results_db.replace_judge_validation(labels, db)
     return {"arms": arms, "n_charts": len(per_chart), "labels": labels, "base": base_cfg}
 
 
@@ -283,11 +289,11 @@ def test_chart_hallucination_and_judge_kappa_come_from_the_db(synthetic: dict[st
     md = (tables / "chart_hallucination.md").read_text(encoding="utf-8")
     assert "Tolerance: 2% relative" in md and f"{synthetic['n_charts']} hand-labeled charts" in md
 
-    expected = compute_kappa(synthetic["labels"])
+    expected = compute_agreement(synthetic["labels"])
     report = json.loads((tables / "judge_validation.json").read_text(encoding="utf-8"))
-    (run,) = report["runs"]
-    assert run["run_hash"] == synthetic["base"].run_hash()
-    assert run["kappa"] == expected["kappa"] and run["n"] == len(synthetic["labels"]) == 10
+    assert report["overall"] == expected and expected["n"] == len(synthetic["labels"]) == 10
+    assert report["per_run"] == {"base": {"n": 10, "agree": 9}}
+    assert report["families"]["text pipelines"]["n"] == 10
     assert f"**{expected['kappa']}**" in (tables / "judge_validation.md").read_text("utf-8")
 
 
@@ -323,17 +329,22 @@ def test_report_on_an_empty_database_writes_only_what_it_can(tmp_path: Path) -> 
     assert not list((tmp_path / "out" / "figures").iterdir())
 
 
-def test_judge_validate_with_too_few_labels_does_not_crash(tmp_path: Path) -> None:
-    from docrag.eval.judge_validation import write_report
+def test_judge_validation_with_too_few_labels_does_not_crash(tmp_path: Path) -> None:
+    from docrag.eval.judge_validation import rows_from_db, write_tables
 
     db = tmp_path / "runs.duckdb"
-    one = {"q1": {"human_correct": True, "judge_correct": True, "labeler": "t"}}
-    for labels in ({}, one):
-        md = write_report(labels, "abc", out_dir=tmp_path / "tables", db_path=db)
+    one = {"run_hash": "abc", "qid": "q1", "item": "q1:0", "human_correct": True,
+           "judge_correct": True, "labeler": "t", "suggested": None, "n_runs": 1,
+           "verdicts_agree": True}  # fmt: skip
+    for rows in ([], [one]):
+        results_db.replace_judge_validation(rows, db)
+        md = write_tables(rows_from_db(db), tmp_path / "tables")[0]
         text = md.read_text(encoding="utf-8")
-        if labels:
+        if rows:
             assert "not enough labels" in text and "**None**" in text
-    assert results_db.fetch_judge_labels(db) == {"abc": one}
+    (stored,) = rows_from_db(db)
+    assert stored["run_name"] == "abc" and stored["family"] == "text pipelines"  # no such run
+    assert {k: stored[k] for k in one} == one
 
 
 def test_an_arm_with_a_reference_is_compared_with_that_arm() -> None:

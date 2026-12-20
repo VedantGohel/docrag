@@ -343,6 +343,199 @@ def scoring_scope_note(total: dict[str, int]) -> str:
     )
 
 
+CITATION_BOUNDS_NOTE = (
+    "The sweep's verifier compared each cited string with the shown element ids exactly. The "
+    "answer model often copied the whole context tag (`element_id=AAPL_2024:p38:table0`) into "
+    "its citation, so an element it had been shown counted as ungrounded (PROGRESS.md D69, "
+    "fixed after the sweep). The results keep only counts per answer, not the cited strings, "
+    "so the official values cannot be recomputed. They stay in every table; read them as "
+    "bounds:\n\n"
+    "* **CitPrec official**: as in `runs_overview.md`. A lower bound: the bug counted grounded "
+    "citations as ungrounded.\n"
+    "* **CitPrec upper**: the same mean with every answer whose citations were *all* flagged "
+    "counted as fully grounded (the bug's pattern: the answer copied the tag for each "
+    "citation). Answers with only some citations flagged keep their official value. This is "
+    "the upper bound under that pattern; without it the only hard bound is 1.000.\n"
+    "* **Ungrnd official**: share of the answers with a flagged citation, as in "
+    "`runs_overview.md`. An upper bound.\n"
+    "* **Ungrnd lower**: only the answers with some citations grounded and some flagged.\n\n"
+    "Accuracy, the retrieval metrics (recall, nDCG, MRR), the significance tests and the judge "
+    "do not use citations and are unaffected. The re-measure with the fixed verifier (new "
+    "answers, D71, D72) is reported apart, in `citation_remeasure.md`."
+)
+
+CITATION_BOUNDS_COLUMNS = [
+    "run",
+    "run_hash",
+    "group",
+    "answers_with_citations",
+    "answers_flagged",
+    "answers_all_flagged",
+    "citations",
+    "citations_flagged",
+    "citprec_official",
+    "citprec_upper",
+    "ungrnd_official",
+    "ungrnd_lower",
+]
+
+
+def _mean_of(xs: list[float]) -> float | None:
+    return sum(xs) / len(xs) if xs else None
+
+
+def citation_group(run: dict[str, Any]) -> str:
+    """What the answerer read and which model answered: the bug shows by these (D69)."""
+    cfg = run.get("config") or {}
+    gen = (cfg.get("generation") or {}).get("model")
+    model = ((cfg.get("models") or {}).get(gen) or {}).get("model") or gen or "?"
+    kind = (
+        "naive baseline"
+        if run.get("arm_factor") == "baseline"
+        else f"pipeline {cfg.get('pipeline', '?')}"
+    )
+    return f"{kind}, {model}"
+
+
+def citation_bounds_rows(
+    runs: list[dict[str, Any]], questions: dict[str, list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """Per run: the answers and citations the sweep's exact check flagged, and the bounds on
+    citation precision and the ungrounded rate (D69)."""
+    out = []
+    for r in runs:
+        qs = questions.get(r["run_hash"], [])
+        cited = [q for q in qs if (q.get("n_cited") or 0) > 0]
+        flagged = [q for q in cited if (q.get("n_ungrounded") or 0) > 0]
+        all_flagged = [q for q in flagged if q["n_ungrounded"] == q["n_cited"]]
+        upper = [
+            1.0 if q in all_flagged else q["citation_precision"]
+            for q in qs
+            if q in all_flagged or q.get("citation_precision") is not None
+        ]
+        with_counts = [q for q in qs if q.get("n_ungrounded") is not None]
+        out.append(
+            {
+                "run": r["run_name"],
+                "run_hash": r["run_hash"],
+                "group": citation_group(r),
+                "answers_with_citations": len(cited),
+                "answers_flagged": len(flagged),
+                "answers_all_flagged": len(all_flagged),
+                "citations": sum(q["n_cited"] for q in cited),
+                "citations_flagged": sum(q["n_ungrounded"] for q in flagged),
+                "citprec_official": _mean_of(
+                    [q["citation_precision"] for q in qs if q.get("citation_precision") is not None]
+                ),
+                "citprec_upper": _mean_of(upper),
+                "ungrnd_official": _mean_of([float(q["n_ungrounded"] > 0) for q in with_counts]),
+                "ungrnd_lower": _mean_of(
+                    [float(0 < q["n_ungrounded"] < (q.get("n_cited") or 0)) for q in with_counts]
+                ),
+                "answers": len(qs),
+            }
+        )
+    return out
+
+
+def _span(vals: list[float], fmt: Any) -> str:
+    if not vals:
+        return "-"
+    lo, hi = fmt(min(vals)), fmt(max(vals))
+    return lo if lo == hi else f"{lo} to {hi}"
+
+
+def _pct(x: float) -> str:
+    return f"{100 * x:.0f}%" if x >= 0.095 else f"{100 * x:.1f}%"
+
+
+def citation_bounds_md(rows: list[dict[str, Any]]) -> str:
+    def f3(x: float | None) -> str:
+        return "-" if x is None else f"{x:.3f}"
+
+    per_run = [
+        [
+            r["run"],
+            r["run_hash"],
+            str(r["answers_with_citations"]),
+            f"{r['answers_flagged']} ({r['answers_all_flagged']})",
+            f"{r['citations_flagged']} / {r['citations']}",
+            f3(r["citprec_official"]),
+            f3(r["citprec_upper"]),
+            f3(r["ungrnd_official"]),
+            f3(r["ungrnd_lower"]),
+        ]
+        for r in sorted(rows, key=lambda r: (-r["citations_flagged"], r["run"]))
+    ]
+    per_run.append(
+        [
+            f"all {len(rows)} runs",
+            "",
+            str(sum(r["answers_with_citations"] for r in rows)),
+            f"{sum(r['answers_flagged'] for r in rows)} "
+            f"({sum(r['answers_all_flagged'] for r in rows)})",
+            f"{sum(r['citations_flagged'] for r in rows)} / {sum(r['citations'] for r in rows)}",
+            "",
+            "",
+            "",
+            "",
+        ]
+    )
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault(r["group"], []).append(r)
+    by_group = []
+    for name, rs in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        prec = [r["citprec_official"] for r in rs if r["citprec_official"] is not None]
+        upper = [r["citprec_upper"] for r in rs if r["citprec_upper"] is not None]
+        by_group.append(
+            [
+                name,
+                ", ".join(r["run"] for r in rs) if len(rs) <= 3 else f"{len(rs)} runs",
+                _span([r["answers_flagged"] / r["answers"] for r in rs if r["answers"]], _pct),
+                _span(
+                    [r["citations_flagged"] / r["citations"] for r in rs if r["citations"]], _pct
+                ),
+                f"{sum(r['citations_flagged'] for r in rs)} / {sum(r['citations'] for r in rs)}",
+                _span(prec, f3),
+                _span(upper, f3),
+            ]
+        )
+    return (
+        "# Citation metrics of the sweep: bounds after the D69 parser bug\n\n"
+        + CITATION_BOUNDS_NOTE
+        + "\n\n## By group (what the answerer read, which model answered)\n\n"
+        + md_table(
+            [
+                "group",
+                "runs",
+                "answers flagged",
+                "citations flagged",
+                "citations flagged, all runs",
+                "CitPrec official",
+                "CitPrec upper",
+            ],
+            by_group,
+        )
+        + "\n## Per run (flagged answers: those with a citation the exact check flagged; in "
+        "brackets, those with every citation flagged)\n\n"
+        + md_table(
+            [
+                "run",
+                "run_hash",
+                "answers with citations",
+                "answers flagged (all flagged)",
+                "citations flagged / cited",
+                "CitPrec official",
+                "CitPrec upper",
+                "Ungrnd official",
+                "Ungrnd lower",
+            ],
+            per_run,
+        )
+    )
+
+
 def run_process_table(
     runs: list[dict[str, Any]], meta: dict[str, dict[str, Any]], failed: list[dict[str, Any]]
 ) -> tuple[list[str], list[list[Any]]]:
@@ -486,6 +679,22 @@ def build_report(
         )
         write_csv(tables / "scoring_scope.csv", h, rows)
         written += [tables / "scoring_scope.md", tables / "scoring_scope.csv"]
+
+    if runs:  # D69: the sweep's citation metrics are bounds; the per-run counts and both bounds
+        bounds = citation_bounds_rows(runs, questions)
+        (tables / "citation_bug_bounds.md").write_text(citation_bounds_md(bounds), encoding="utf-8")
+        write_csv(
+            tables / "citation_bug_bounds.csv",
+            CITATION_BOUNDS_COLUMNS,
+            [
+                [
+                    round(v, 4) if isinstance(v, float) else v
+                    for v in (r[k] for k in CITATION_BOUNDS_COLUMNS)
+                ]
+                for r in bounds
+            ],
+        )
+        written += [tables / "citation_bug_bounds.md", tables / "citation_bug_bounds.csv"]
 
     h, rows = systems_table(runs)
     (tables / "systems.md").write_text(

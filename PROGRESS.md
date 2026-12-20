@@ -1094,6 +1094,64 @@ Profile name: `cpu_api` (see `results/env.json`).
     `naive_baseline` and `pipeline_C` have 22 and 25 flagged answers of 150. D69's bounds and
     base's counts are right. The per-run counts are in `results/tables/citation_bug_bounds.md`
     on results-draft.
+- **D72 (the re-measure covers the four headline systems, one Session D step each, cap $0.75;
+  2026-12-20)**
+  - **The decision (ADV-021).** The owner delegated: "Do what's the best for me taking in
+    consideration that this project is going to be used for job hunt and university admission
+    CV as well."
+    - Re-measure the four headline systems instead of two: base, `top_k_12` (the serving
+      default), `naive_baseline` and `pipeline_C`.
+    - `pipeline_B`, `vision_colqwen` and `generator_alt` had 4, 6 and 1 citations flagged of
+      163, 185 and 185. They are not re-measured; the disclosure says so.
+    - Same method as D71: the fixed verifier, the raw cited strings kept, no judge, reported
+      apart. Cap: $0.75 actual over all four; the gate must pass.
+  - **Session D's steps.**
+    1. `index`: base's text index (`top_k_12` uses it too). No key.
+    2. `demo-screenshot`: the serving default, goldset c0216.
+    3. `report`.
+    4. `cite-remeasure --arm base`.
+    5. `cite-remeasure --arm top_k_12`.
+    6. `index --arm naive_baseline --keep-going`. No key.
+    7. `cite-remeasure --arm naive_baseline`.
+    8. `index --arm pipeline_C --keep-going`: the page index from Session A's ColSmol vectors,
+       checked against A's report (D63). No key.
+    9. `cite-remeasure --arm pipeline_C`, last.
+  - **Isolation.**
+    - Each arm writes its own `citation_remeasure_<arm>.json` and `_answers.jsonl`.
+      `citation_remeasure.{md,json}` combine whatever arms are there.
+    - An arm that fails (a missing index, a model error) or stops at the cap is recorded and
+      exits with 5. A failed `index --keep-going` exits with 5 too. The runner does not stop on
+      5 (D60), so the next arm still runs.
+    - A quota, spend-ceiling or time-budget stop is recorded in the arm's file, then stops the
+      session as before.
+    - The cap is shared: each arm counts what the arms before it spent, from their files.
+  - **Sources.** Session D now mounts A, A2 and A3, as Session B did: only A3's output is
+    copied, with A2's and A's data inside it. `page_sources: {colsmol-256m: A}`.
+  - **A hard per-answer bound for the cap.**
+    - The planning's bound counts the expected 200 output tokens. The sweep's largest
+      answer-only costs (answers that were not judged) passed it: base $0.001128 and
+      `top_k_12` $0.001648, against $0.001064.
+    - The re-measure's bound takes the answerer's whole output budget (1,024 tokens) and
+      doubles the input bound (context budget, prompt, question, image slots). The sweep kept
+      no per-answer token counts to size a smaller margin from.
+    - Bound per answer: $0.002503 for the three text arms and $0.005203 for `pipeline_C`.
+      Uncapped worst case $1.91; the re-measure stops before $0.75, so it spends at most the
+      cap.
+    - `docrag gate --demo` costs Session D at the demo answer plus the $0.75 cap.
+  - **Expected cost.** About $0.46: the sweep's average cost of an answer that was not judged
+    ($0.000528, $0.000980, $0.000575 and $0.000966), 150 answers per arm.
+  - **Expected duration.** About 2 h on T4 x2, about 2 GPU hours.
+    - Run 2 of Session D took 0.85 h for 8 min of steps, so setup and copying take about
+      40 min.
+    - The re-measure answers one question at a time: at the sweep's mean latencies (5.0 s,
+      1.6 s, 1.1 s and 11.7 s) about 50 min.
+    - The two extra indexes and model loads: about 10 min. Time budget 3 h.
+  - **The bounds table is part of the report.**
+    - `docrag report` writes `citation_bug_bounds.{md,csv}` from the counts in the results
+      database, per run and by group (pipeline and answerer model). A test checks the counts and
+      both bounds on a small case.
+    - On run 4's database it gives the same counts and bounds as D69 for all 26 runs, so the
+      results-draft table is the report's own output.
 
 ## Phase log
 

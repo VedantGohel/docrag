@@ -9,6 +9,9 @@ string as the model wrote it. Each new answer is scored two ways:
 
 No judge is called and nothing is written to the results database. These are new answers, so
 they are reported apart from the official results ("re-measured after D69, new answers").
+
+Each arm is re-measured on its own (one Session D step each, D72) and writes its own files;
+``citation_remeasure.{json,md}`` combine whatever arms are there.
 """
 
 from __future__ import annotations
@@ -25,14 +28,51 @@ from docrag.utils.logging import get_logger
 
 log = get_logger("docrag.cite_remeasure")
 
-# The configurations the README features: base and the serving default (top_k_12, D70)
-REMEASURE_ARMS = ("base", "top_k_12")
-DEFAULT_CAP_USD = 0.50  # actual spend of the whole re-measure (ADV-020)
+# The four headline systems (ADV-021, D72): base, the serving default (top_k_12, D70), the
+# naive baseline and pipeline C, in Session D's order (pipeline C last: it loads page vectors).
+# pipeline_B, vision_colqwen and generator_alt had 2 to 6 citations flagged each; not re-measured.
+REMEASURE_ARMS = ("base", "top_k_12", "naive_baseline", "pipeline_C")
+DEFAULT_CAP_USD = 0.75  # actual spend of the whole re-measure, every arm together (ADV-021)
 TABLE = "citation_remeasure"
 
 
 def arm_config(arm: str, base: Path = DEFAULT_BASE_CONFIG) -> PipelineConfig:
     return load_config(base, [] if arm == "base" else [ABLATIONS_DIR / f"{arm}.yaml"])
+
+
+# The provider's tokenizer, and its count of image tokens, can exceed the context packer's
+# and the planning's estimates; the sweep kept no per-answer token counts to size this
+# from, so the bound doubles the input (D72)
+INPUT_MARGIN = 2.0
+
+
+def question_worst_usd(cfg: PipelineConfig) -> float:
+    """A hard bound on one re-measure answer, for the cap (D72): the answerer's input bound
+    (context budget, prompt, question and image slots) with ``INPUT_MARGIN``, and its whole
+    output budget (``max_tokens`` and any reasoning reserve), plus the query transform if the
+    configuration has one. The planning's bound counts the expected 200 output tokens, which
+    the sweep's longest answers passed."""
+    from docrag.eval.quota_plan import (
+        QUESTION_TOKENS,
+        _answer_input_tokens,
+        _sweep_prompts,
+        cost_at_config_prices,
+    )
+
+    answer_prompt, transform_prompt, _judge = _sweep_prompts(cfg)
+    m = cfg.answerer_model
+    out = max(m.max_tokens, cfg.generation.max_output_tokens) + m.reasoning_reserve_tokens
+    usd = cost_at_config_prices(
+        m, round(_answer_input_tokens(cfg, answer_prompt) * INPUT_MARGIN), out
+    )
+    if cfg.retrieval.query_transform != "none":
+        tm = cfg.models.llm(cfg.retrieval.transform_model)
+        usd += cost_at_config_prices(
+            tm,
+            round((transform_prompt + QUESTION_TOKENS) * INPUT_MARGIN),
+            tm.max_tokens + tm.reasoning_reserve_tokens,
+        )
+    return usd
 
 
 def citation_forms(raw: Sequence[str]) -> dict[str, int]:
@@ -112,46 +152,81 @@ def sweep_answers(db: Path, run_hash: str) -> dict[str, str]:
     return {q: p or "" for q, p in rows}
 
 
-def remeasure(
-    arms: Sequence[str] = REMEASURE_ARMS,
+def arm_path(out_dir: Path, arm: str) -> Path:
+    """One arm's summary; each arm is its own Session D step and writes only its own files."""
+    return out_dir / f"{TABLE}_{arm}.json"
+
+
+def answers_path(out_dir: Path, arm: str) -> Path:
+    return out_dir / f"{TABLE}_{arm}_answers.jsonl"
+
+
+def _read_arm(out_dir: Path, arm: str) -> dict[str, Any] | None:
+    p = arm_path(out_dir, arm)
+    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+
+
+def spent_by_other_arms(out_dir: Path, arm: str) -> float:
+    """What the arms already re-measured in this output spent: the cap covers all of them."""
+    total = 0.0
+    for p in sorted(out_dir.glob(f"{TABLE}_*.json")):
+        s = json.loads(p.read_text(encoding="utf-8"))
+        if s.get("arm") and s["arm"] != arm:
+            total += float(s.get("cost_usd") or 0.0)
+    return total
+
+
+def remeasure_arm(
+    arm: str,
     cap_usd: float = DEFAULT_CAP_USD,
     out_dir: Path | None = None,
     max_questions: int | None = None,
     base: Path = DEFAULT_BASE_CONFIG,
 ) -> dict[str, Any]:
-    """Re-answer the goldset for ``arms`` with the fixed verifier (no judge), stopping before a
-    question whose worst case would take the spend past ``cap_usd``."""
+    """Re-answer the goldset for one configuration with the fixed verifier (no judge), stopping
+    before a question whose worst case would take the re-measure's total spend (every arm in
+    ``out_dir``) past ``cap_usd``.
+
+    A failure (a missing index, a model error) is recorded in the arm's summary and returned,
+    so the other arms keep theirs. A quota, spend-ceiling or time-budget stop is recorded, then
+    raised: those stop the session."""
     from docrag.config import get_settings
-    from docrag.eval.quota_plan import demo_cost_by_family
     from docrag.eval.runner import answer_one, load_goldset
     from docrag.generate.answerer import Answerer
     from docrag.retrieve.router import build_retriever
+    from docrag.utils.budget import TimeBudgetStop, check_deadline
+    from docrag.utils.cost import SpendCeilingExceeded
+    from docrag.utils.usage import QuotaStop
 
     settings = get_settings()
     out_dir = out_dir or settings.results_dir / "tables"
     out_dir.mkdir(parents=True, exist_ok=True)
-    answers_path = out_dir / f"{TABLE}_answers.jsonl"
+    spent_before = spent_by_other_arms(out_dir, arm)
     spent = 0.0
-    stopped: str | None = None
-    result: dict[str, Any] = {"arms": {}, "cap_usd": cap_usd}
-    with open(answers_path, "w", encoding="utf-8") as fh:
-        for arm in arms:
+    rows: list[dict[str, Any]] = []
+    meta: dict[str, Any] = {"arm": arm, "run_hash": None, "questions": 0, "stopped": None}
+    meta["error"] = None
+    t0 = time.perf_counter()
+    try:
+        with open(answers_path(out_dir, arm), "w", encoding="utf-8") as fh:
             cfg = arm_config(arm, base)
+            meta["run_hash"] = cfg.run_hash()
             gold = load_goldset(cfg.eval.goldset)[:max_questions]
-            worst = sum(demo_cost_by_family(cfg).values())
+            meta["questions"] = len(gold)
+            worst = question_worst_usd(cfg)
+            meta["worst_case_per_question_usd"] = round(worst, 6)
             sweep = sweep_answers(settings.results_dir / "runs.duckdb", cfg.run_hash())
             retriever = build_retriever(cfg)
             answerer = Answerer(cfg, retriever)
-            rows: list[dict[str, Any]] = []
-            t0 = time.perf_counter()
             for i, g in enumerate(gold, start=1):
-                if spent + worst > cap_usd:
-                    stopped = (
-                        f"stopped before {arm} {g.qid}: ${spent:.4f} spent, a question's worst "
-                        f"case ${worst:.4f} would pass the ${cap_usd:.2f} cap"
+                if spent_before + spent + worst > cap_usd:
+                    meta["stopped"] = (
+                        f"stopped before {arm} {g.qid}: ${spent_before + spent:.4f} spent, a "
+                        f"question's worst case ${worst:.4f} would pass the ${cap_usd:.2f} cap"
                     )
-                    log.warning(stopped)
+                    log.warning(meta["stopped"])
                     break
+                check_deadline(f"cite-remeasure {arm} (before {g.qid})")
                 res = answer_one(g, retriever, answerer)
                 spent += res.cost_usd
                 rep = res.citation_report
@@ -179,20 +254,75 @@ def remeasure(
                 fh.flush()
                 if i % 25 == 0:
                     log.info("%s: %d/%d answered, $%.4f spent", arm, i, len(gold), spent)
-            summary = summarize(rows)
-            summary.update(
-                run_hash=cfg.run_hash(),
-                questions=len(gold),
-                worst_case_per_question_usd=round(worst, 6),
-                seconds=round(time.perf_counter() - t0, 1),
-            )
-            result["arms"][arm] = summary
-            if stopped:
-                break
-    result.update(spent_usd=round(spent, 6), stopped=stopped, complete=stopped is None)
+    except (QuotaStop, SpendCeilingExceeded, TimeBudgetStop) as e:
+        meta["stopped"] = f"{type(e).__name__}: {e}"
+        _save_arm(out_dir, cap_usd, meta, rows, spent, t0)
+        raise
+    except Exception as e:  # recorded; the other arms keep their results
+        log.exception("cite-remeasure %s failed", arm)
+        meta["error"] = f"{type(e).__name__}: {e}"
+    return _save_arm(out_dir, cap_usd, meta, rows, spent, t0)
+
+
+def _save_arm(
+    out_dir: Path,
+    cap_usd: float,
+    meta: dict[str, Any],
+    rows: list[dict[str, Any]],
+    spent: float,
+    t0: float,
+) -> dict[str, Any]:
+    summary = {**summarize(rows), **meta}
+    summary["cost_usd"] = round(spent, 6)
+    summary["seconds"] = round(time.perf_counter() - t0, 1)
+    summary["complete"] = (
+        meta["error"] is None and meta["stopped"] is None and summary["n"] == meta["questions"]
+    )
+    arm_path(out_dir, meta["arm"]).write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    write_combined(out_dir, cap_usd)
+    return summary
+
+
+def write_combined(out_dir: Path, cap_usd: float = DEFAULT_CAP_USD) -> dict[str, Any]:
+    """``citation_remeasure.{json,md}`` from every arm summary in ``out_dir``: the planned arms
+    in their order, then any other arm re-measured there."""
+    arms: dict[str, dict[str, Any]] = {}
+    for arm in REMEASURE_ARMS:
+        s = _read_arm(out_dir, arm)
+        if s is not None:
+            arms[arm] = s
+    for p in sorted(out_dir.glob(f"{TABLE}_*.json")):
+        s = json.loads(p.read_text(encoding="utf-8"))
+        if s.get("arm") and s["arm"] not in arms:
+            arms[s["arm"]] = s
+    result = {
+        "arms": arms,
+        "cap_usd": cap_usd,
+        "spent_usd": round(sum(float(s.get("cost_usd") or 0.0) for s in arms.values()), 6),
+        "not_run": [a for a in REMEASURE_ARMS if a not in arms],
+        "complete": all(a in arms and arms[a]["complete"] for a in REMEASURE_ARMS),
+    }
     (out_dir / f"{TABLE}.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     (out_dir / f"{TABLE}.md").write_text(render_md(result), encoding="utf-8")
     return result
+
+
+def remeasure(
+    arms: Sequence[str] = REMEASURE_ARMS,
+    cap_usd: float = DEFAULT_CAP_USD,
+    out_dir: Path | None = None,
+    max_questions: int | None = None,
+    base: Path = DEFAULT_BASE_CONFIG,
+) -> dict[str, Any]:
+    """``remeasure_arm`` for each arm in turn; a cap stop ends the loop (the cap is shared)."""
+    from docrag.config import get_settings
+
+    out_dir = out_dir or get_settings().results_dir / "tables"
+    for arm in arms:
+        s = remeasure_arm(arm, cap_usd, out_dir, max_questions, base)
+        if s["stopped"]:
+            break
+    return write_combined(out_dir, cap_usd)
 
 
 def _f(x: float | None) -> str:
@@ -203,8 +333,8 @@ def render_md(result: dict[str, Any]) -> str:
     lines = [
         "# Citation grounding, re-measured after D69 (new answers)",
         "",
-        "New answers to the goldset, made after the citation fix (PROGRESS.md D69, D71); no "
-        "judge. They are not the sweep's answers, so these numbers stand apart from the "
+        "New answers to the goldset, made after the citation fix (PROGRESS.md D69, D71, D72); "
+        "no judge. They are not the sweep's answers, so these numbers stand apart from the "
         "official results. Each answer is scored with the sweep's exact check and with the "
         "fixed check.",
         "",
@@ -213,6 +343,7 @@ def render_md(result: dict[str, Any]) -> str:
         "| $ |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
+    notes = []
     for arm, s in result["arms"].items():
         f = s["forms"]
         same = (
@@ -221,19 +352,26 @@ def render_md(result: dict[str, Any]) -> str:
             else "-"
         )
         lines.append(
-            f"| {arm} | {s['run_hash']} | {s['n']}/{s['questions']} | "
+            f"| {arm} | {s['run_hash'] or '-'} | {s['n']}/{s['questions']} | "
             f"{s['answers_with_citations']} | {s['raw_citations']} | {f['bare']} | {f['tag']} | "
             f"{f['other_wrapped']} | {f['no_id']} | {_f(s['citation_precision_exact'])} | "
             f"{_f(s['citation_precision_fixed'])} | {_f(s['ungrounded_rate_exact'])} | "
             f"{_f(s['ungrounded_rate_fixed'])} | {same} | {s['cost_usd']:.4f} |"
         )
+        if s.get("error"):
+            notes.append(f"- {arm} failed: {s['error']}")
+        elif s.get("stopped"):
+            notes.append(f"- {arm}: {s['stopped']}")
+    notes += [f"- {arm}: not run" for arm in result["not_run"]]
     lines += [
         "",
-        f"Spent ${result['spent_usd']:.4f} of the ${result['cap_usd']:.2f} cap"
-        + (f"; {result['stopped']}." if result["stopped"] else "; complete."),
+        f"Spent ${result['spent_usd']:.4f} of the ${result['cap_usd']:.2f} cap; "
+        + ("complete." if result["complete"] else "not complete:"),
+        *notes,
         "",
         "Forms: bare = exactly an element id; tag = a copied `element_id=` / `element_ids=` "
         "tag; other = ids inside other wrapping (brackets, quotes, several ids in one string); "
-        "no id = no element id at all (ungrounded under both checks).",
+        "no id = no element id at all (ungrounded under both checks). Each arm's answers, "
+        f"with the cited strings as written: `{TABLE}_<arm>_answers.jsonl`.",
     ]
     return "\n".join(lines) + "\n"

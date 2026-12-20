@@ -268,8 +268,35 @@ def index(
             "skipping the ones already built; resumable",
         ),
     ] = False,
+    keep_going: Annotated[
+        bool,
+        typer.Option(
+            "--keep-going",
+            help="A failed build exits with 5 instead of 1: the Kaggle runner then goes on to "
+            "the next step (D72)",
+        ),
+    ] = False,
 ) -> None:
     """Chunk, embed and store the parsed corpus for the given config (text + vision as needed)."""
+    if keep_going:
+        try:
+            _index(arm, base, limit, set_, stub, force, all_arms)
+        except Exception as e:
+            console.print(f"index FAILED: {type(e).__name__}: {e}", markup=False)
+            raise SystemExit(EXIT_CODE_RUNS_FAILED) from None
+        return
+    _index(arm, base, limit, set_, stub, force, all_arms)
+
+
+def _index(
+    arm: str | None,
+    base: Path,
+    limit: int | None,
+    set_: list[str] | None,
+    stub: bool,
+    force: bool,
+    all_arms: bool,
+) -> None:
     from docrag.eval.runner import ensure_indexes
     from docrag.index.store import build_index
     from docrag.ingest.pipeline import load_parsed_corpus
@@ -578,19 +605,32 @@ def gate_cmd(
     from docrag.gate import run_gate
 
     if demo:
-        from docrag.eval.cite_remeasure import DEFAULT_CAP_USD, REMEASURE_ARMS, arm_config
+        from docrag.eval.cite_remeasure import (
+            DEFAULT_CAP_USD,
+            REMEASURE_ARMS,
+            arm_config,
+            question_worst_usd,
+        )
         from docrag.eval.quota_plan import demo_cost_by_family
         from docrag.eval.runner import load_goldset
 
-        # one demo answer with the serving default (D70), then the re-measure's answers (D71)
+        # one demo answer with the serving default (D70), then the re-measure's answers (D71,
+        # D72) at a hard per-answer bound; the re-measure stops before its cap, so Session D
+        # can spend at most the cap on it
         worst = demo_cost_by_family(load_config(base, [SERVE_CONFIG]))
         remeasure_worst = 0.0
+        families: dict[str, float] = {}
         for arm_name in REMEASURE_ARMS:
             arm_cfg = arm_config(arm_name, base)
             n_q = len(load_goldset(arm_cfg.eval.goldset))
-            for fam, v in demo_cost_by_family(arm_cfg, n_q).items():
-                worst[fam] = worst.get(fam, 0.0) + v
-                remeasure_worst += v
+            v = n_q * question_worst_usd(arm_cfg)
+            fam = arm_cfg.answerer_model.family
+            families[fam] = families.get(fam, 0.0) + v
+            remeasure_worst += v
+            console.print(f"re-measure {arm_name}: {n_q} x ${v / n_q:.6f} = ${v:.4f}", markup=False)
+        capped = min(remeasure_worst, DEFAULT_CAP_USD)
+        for fam, v in families.items():
+            worst[fam] = worst.get(fam, 0.0) + v * capped / remeasure_worst
         res = run_gate(base, vision_arm=False, sweep=worst, out_name="gate_demo.json")
         t = Table(title="Gate before Session D: the demo answer and the citation re-measure")
         for col in ("check", "ok", "detail"):
@@ -601,7 +641,8 @@ def gate_cmd(
         console.print(
             "Session D worst case: "
             + ", ".join(f"{f} ${v:.4f}" for f, v in sorted(worst.items()))
-            + f" (citation re-measure ${remeasure_worst:.4f} of its ${DEFAULT_CAP_USD:.2f} cap)"
+            + f" (citation re-measure: ${remeasure_worst:.4f} uncapped, at most its "
+            f"${DEFAULT_CAP_USD:.2f} cap)"
             + "; gate: "
             + ("PASSED" if res["sweep_ok"] else "NOT passed"),
             markup=False,
@@ -785,32 +826,50 @@ def cite_remeasure(
         typer.Option(
             "--arm",
             "-a",
-            help="Configuration to re-measure (repeatable); default: base and top_k_12",
+            help="Configuration to re-measure (repeatable); default: base, top_k_12, "
+            "naive_baseline and pipeline_C, in that order",
         ),
     ] = None,
     cap_usd: Annotated[
-        float, typer.Option(help="Stop before the actual spend could pass this (USD)")
-    ] = 0.50,
+        float,
+        typer.Option(
+            help="Stop before the actual spend of every arm re-measured so far could pass this "
+            "(USD)"
+        ),
+    ] = 0.75,
     max_questions: Annotated[int | None, typer.Option("--max-questions", "-n")] = None,
 ) -> None:
     """Re-answer the goldset with the fixed citation check and keep every cited string as the
-    model wrote it; no judge (D71) -> results/tables/citation_remeasure.{md,json,_answers.jsonl}.
-    New answers, reported apart from the official results."""
-    from docrag.eval.cite_remeasure import REMEASURE_ARMS, remeasure
+    model wrote it; no judge (D71, D72) -> results/tables/citation_remeasure_<arm>.{json,
+    _answers.jsonl} and the combined citation_remeasure.{md,json}. New answers, reported apart
+    from the official results. An arm that fails or stops at the cap is recorded and the
+    command exits with 5, which the Kaggle runner does not treat as a stop."""
+    from docrag.config import get_settings
+    from docrag.eval.cite_remeasure import REMEASURE_ARMS, remeasure_arm, write_combined
 
-    res = remeasure(arm or list(REMEASURE_ARMS), cap_usd=cap_usd, max_questions=max_questions)
-    for name, s in res["arms"].items():
+    incomplete = []
+    for name in arm or list(REMEASURE_ARMS):
+        s = remeasure_arm(name, cap_usd=cap_usd, max_questions=max_questions)
         console.print(
             f"{name}: {s['n']}/{s['questions']} answered; citation precision exact "
             f"{s['citation_precision_exact']} -> fixed {s['citation_precision_fixed']}; "
-            f"forms {s['forms']}; ${s['cost_usd']:.4f}",
+            f"forms {s['forms']}; ${s['cost_usd']:.4f}"
+            + (f"; FAILED: {s['error']}" if s["error"] else "")
+            + (f"; {s['stopped']}" if s["stopped"] else ""),
             markup=False,
         )
+        if not s["complete"]:
+            incomplete.append(name)
+        if s["stopped"]:
+            break
+    res = write_combined(get_settings().results_dir / "tables", cap_usd)
     console.print(
-        f"spent ${res['spent_usd']:.4f} of ${res['cap_usd']:.2f}"
-        + (f"; {res['stopped']}" if res["stopped"] else "; complete"),
+        f"re-measure so far: ${res['spent_usd']:.4f} of ${res['cap_usd']:.2f}; "
+        + (f"not complete: {', '.join(incomplete)}" if incomplete else "these arms complete"),
         markup=False,
     )
+    if incomplete:
+        raise SystemExit(EXIT_CODE_RUNS_FAILED)
 
 
 @app.command("demo-screenshot")

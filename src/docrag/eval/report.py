@@ -359,11 +359,12 @@ def build_report(
 
         tolerance = next((c["tolerance"] for c in charts if c["tolerance"] is not None), None)
         written += write_chart_tables(charts, tolerance, tables, figures if with_figures else None)
-    judge_labels = results_db.fetch_judge_labels(db_path)
-    if judge_labels:
-        from docrag.eval.judge_validation import write_tables as write_judge_tables
+    from docrag.eval.judge_validation import rows_from_db
+    from docrag.eval.judge_validation import write_tables as write_judge_tables
 
-        written += write_judge_tables(judge_labels, tables)
+    judge_rows = rows_from_db(db_path)
+    if judge_rows:
+        written += write_judge_tables(judge_rows, tables)
 
     meta = results_db.fetch_run_meta(db_path)
     failed_dir = settings.results_dir / "runs" / "failed"

@@ -21,11 +21,11 @@ import yaml
 from PIL import Image
 
 from docrag.config import DEFAULT_BASE_CONFIG, get_settings, load_config, load_yaml
+from docrag.eval import judge_validation as jv
 from docrag.eval import results_db
 from docrag.eval.chart_labels import run_labeling as run_chart_labeling
 from docrag.eval.generate_candidates import generate_candidates
 from docrag.eval.judge import Judge
-from docrag.eval.judge_validation import run_labeling as run_judge_labeling
 from docrag.eval.runner import run_ablations, run_eval, run_key
 from docrag.generate.llm import LLMClient
 from docrag.generate.prompts import get_prompt
@@ -370,20 +370,21 @@ def test_judge_validation_makes_no_api_calls_and_resumes_from_its_label_file(
     )
     results_db.upsert_run(summary, scores, path=db)
     provider.allowed = 0  # any provider call would raise
-    labels_path = tmp_path / "labels.json"
-    first = iter(["y", "n", "q"])
-    labels = run_judge_labeling(
-        "abc", n=6, ask=lambda p, **kw: next(first), db_path=db, labels_path=labels_path
-    )
-    assert len(labels) == 2
+    out = tmp_path / "judge_validation"
+    items, info = jv.draw_sample({"base": "abc"}, {}, n=3, per_run_cap=6, db_path=db)
+    jv.freeze_sample(items, info, {"base": "abc"}, out_dir=out, db_path=db)
+    first = iter(["y", "q"])
+    labels = jv.run_labeling(out_dir=out, ask=lambda p, **kw: next(first))
+    assert len(labels) == 1
     asked: list[str] = []
 
     def ask(prompt: str, **kw: object) -> str:
         asked.append(prompt)
         return "y"
 
-    labels = run_judge_labeling("abc", n=6, ask=ask, db_path=db, labels_path=labels_path)
-    assert len(labels) == 6 and len(asked) == 4  # only the four unlabeled answers were shown
+    labels = jv.run_labeling(out_dir=out, ask=ask)
+    assert len(labels) == 3 and len(asked) == 2  # only the two unlabeled answers were shown
+    jv.score(out_dir=out, db_path=db, tables_dir=tmp_path / "tables")
     assert provider.calls == 0 and provider.refused == 0
 
 

@@ -236,13 +236,15 @@ def _real_runs() -> set[str]:
     return {str(r[0]) for r in rows}
 
 
-def _judge_labels(run_hash: str) -> int:
-    """Answers labeled so far by ``docrag judge-validate`` for the base run."""
-    from docrag.eval.judge_validation import load_labels
+def _judge_labels() -> int | None:
+    """Answers labeled so far by ``docrag judge-validate``; ``None`` before the sample is drawn."""
+    from docrag.eval.judge_validation import LABELS_FILE, SAMPLE_FILE, load_labels, validation_dir
 
-    path = get_settings().eval_dir / f"judge_labels_{run_hash}.json"
+    d = validation_dir()
+    if not (d / SAMPLE_FILE).exists():
+        return None
     try:
-        return len(load_labels(path))
+        return len(load_labels(d / LABELS_FILE))
     except (OSError, json.JSONDecodeError):
         return 0
 
@@ -528,14 +530,24 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
             "about 10 min",
             f"{len(configs) - len(pending)}/{len(configs)} runs on this laptop; next: {pending[0]}.",
         )
-    labels = _judge_labels(run_key(configs[0][1]))
+    labels = _judge_labels()
+    if labels is None:
+        return Step(
+            "Draw the judge-validation sample",
+            "uv run docrag judge-validate --draw",
+            f"Draws and freezes {p.judge_validation_sample} distinct judged answers from all "
+            f"{len(configs)} runs (seed 42, at most 3 per run, no verdicts in the file).",
+            LAPTOP,
+            "about 1 min",
+            "Every run is on this laptop; the sample is not drawn yet.",
+        )
     if labels < p.judge_validation_sample:
         left = p.judge_validation_sample - labels
         return Step(
             "Validate the judge",
-            "uv run docrag judge-validate",
-            "Label sampled string answers yourself, without seeing the judge's verdict; computes "
-            "Cohen's kappa.",
+            "uv run docrag judge-validate --assist",
+            "Label the frozen sample's answers yourself, without seeing the judge's verdict; "
+            "the verdicts are joined once every answer is labeled (agreement, Cohen's kappa).",
             YOU,
             _dur(left * p.judge_label_minutes_per_answer * 60),
             f"{labels}/{p.judge_validation_sample} answers labeled.",
@@ -544,7 +556,7 @@ def next_step(base: Path, inline: dict[str, Any] | None = None) -> Step:
     overview = settings.results_dir / "tables" / "runs_overview.md"
     newest = max(
         [settings.runs_db.stat().st_mtime]
-        + [f.stat().st_mtime for f in settings.eval_dir.glob("judge_labels_*.json")]
+        + [f.stat().st_mtime for f in (settings.data_dir / "judge_validation").glob("*.json")]
     )
     if not overview.exists() or overview.stat().st_mtime < newest:
         return Step(

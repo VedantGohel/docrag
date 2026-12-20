@@ -58,6 +58,28 @@ Run-4-vs-base comparisons therefore carry cross-session answerer noise of about 
     bootstrap 95% CI for accuracy, a sign-flip permutation test for the retrieval metrics.
   - Holm's correction is applied across the 25 non-base runs, per metric.
   - vision_colqwen vs pipeline_B is a family of one (raw p).
+  - Pipelines A (base), B and C vs naive_baseline are their own family
+    (`tables/significance_vs_naive.md`):
+    - accuracy and page recall@5, with Holm over those three comparisons only;
+    - the FINDINGS skeleton set this anchor on 2026-09-18, before any result (the naive
+      baseline "anchors every comparison"); the table was added on 2026-12-20, after the
+      results (D65);
+    - the bootstrap CI for accuracy is not adjusted for multiplicity: base's CI excludes 0 while
+      its Holm p is 0.055.
+- **What the LLM judge scored** (`tables/scoring_scope.md`).
+  - The LLM judge scored only 1,212 of the 3,900 answers (31%). These are the string answers
+    that were neither a refusal nor a no-answer.
+  - The other 2,686 were scored without the LLM:
+
+    | type | answers | scored by |
+    |---|---:|---|
+    | numeric | 2,365 | tolerance match |
+    | boolean | 26 | match |
+    | unanswerable | 208 | refusal check |
+    | refusals to string questions | 87 | scored incorrect (22 of them generator_alt's) |
+
+  - 2 were no-answers.
+  - Judge validation covers the judged string answers only.
 - **Figures.** Run 4's in-session report step wrote the tables. It failed before drawing the
   figures: Kaggle's notebook sets `MPLBACKEND` to an inline backend that the project
   environment does not have. The figures in `figures/` were drawn on the laptop from the same
@@ -76,7 +98,8 @@ The chart-reading tables come from the owner's hand labels, made on the laptop o
   `.json` and `tables/chart_axis_read_values.csv`. They cover the axis-read chart values,
   scored against the filing's own table.
 
-These files are the ones the tools wrote that day, unchanged.
+These files are the ones the tools wrote that day. The only change is line endings: git
+stores the text files with LF.
 
 The 34 label rows were later copied from the laptop's results database into run 4's. `docrag
 report` rebuilds `chart_hallucination.md` and `.csv` from them with identical content (checked

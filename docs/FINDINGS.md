@@ -45,9 +45,10 @@ dump, fixed 512-token chunks, dense-only top-5, no reranking) anchors every comp
     and are unaffected. No finding below rests on citation precision; none will until it is
     re-measured.
   - Session D re-measures base, top_k_12 (the serving default), naive_baseline and pipeline_C
-    with new answers and the fixed check. They are reported apart, in
-    `results/tables/citation_remeasure.md` once it has run. Pipeline B's two runs and
-    generator_alt are barely affected and are not re-measured.
+    with new answers and the fixed check. They are reported apart, in Session D's
+    `citation_remeasure.md` (written by `docrag cite-remeasure`, not by the report) once it
+    has run. Pipeline B's two runs and generator_alt are barely affected and are not
+    re-measured.
 
 ## How the comparisons are tested
 

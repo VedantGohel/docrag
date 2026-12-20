@@ -210,7 +210,8 @@ accuracy:
 | qt_hyde | 0.593 | 0.867 | 0.649 | 0.526 | 0.318 | 0.467 | 0.625 |
 
 Sources: `results/tables/significance.md`, `per_category_accuracy.md`, `systems.md`,
-`runs_overview.md`; factor panels `results/figures/factor_panels.png`.
+`runs_overview.md`; per factor `results/tables/factor_<factor>.csv`, figure
+`results/figures/factor_panels.png`.
 
 ## Null results
 

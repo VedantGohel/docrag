@@ -994,6 +994,14 @@ Profile name: `cpu_api` (see `results/env.json`).
     Re-answering all 26 runs costs about $3.21 at the sweep's measured costs ($0.68 of it
     `generator_alt`), against $0.50 approved. The re-answered texts may also differ from the
     judged ones. The owner decides.
+  - **The demo question (ADV-018).** Session D now asks goldset question c0216: "In Microsoft's
+    fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business
+    Processes segment as of June 30, 2025?"
+    - The demo serves base's config (run `8bb6ece876939dac`, the same hash as the sweep's base).
+    - In the sweep, base answered "$50,567 million": correct, its one citation grounded, the
+      gold page in the top 5.
+    - The gold element is one table, so the page has one clear region to draw.
+    - The screenshot is still one live answer, and the README caption will say so.
 
 ## Phase log
 

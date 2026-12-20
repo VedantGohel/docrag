@@ -672,7 +672,10 @@ def test_the_demo_session_is_minimal_and_its_output_stays_apart() -> None:
     redrawn from run 4's database, in its own output; nothing else, no other key."""
     cfg = load_remote_config()
     d = cfg.session("D")
-    assert d.steps == [["index"], ["demo-screenshot", "--install"], ["report"]]
+    assert [a[0] for a in d.steps] == ["index", "demo-screenshot", "report"]
+    demo = d.steps[1]
+    assert demo[1] == "--install" and demo[2] == "--question"  # goldset c0216 (D69)
+    assert demo[3].startswith("In Microsoft's fiscal 2025 Form 10-K: What is the total")
     assert d.sources == ["A3", "B"]  # the corpus and cache; run 4's results database
     assert d.required_secrets == ["MISTRAL_API_KEY"] and d.gpu and d.scratch
     assert d.resume_dataset is None and not d.page_sources and not d.resume_runs

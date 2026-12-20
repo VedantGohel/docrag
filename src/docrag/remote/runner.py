@@ -47,6 +47,14 @@ TIME_STOP_CODE = 4  # the session's time budget (DOCRAG_DEADLINE_TS) is used up
 # `docrag ablate`: some runs failed, the others were saved (D60). Not a stop: the later steps
 # (the report) still run, and the session is reported as not complete.
 RUNS_FAILED_CODE = 5
+# `docrag preflight` (D63): a check before the sweep's first API call failed; nothing was spent
+PREFLIGHT_FAIL_CODE = 6
+# Steps that must not spend: run without any API key in their environment (D63), so a call
+# they should not make fails instead of being paid for
+KEYLESS_COMMANDS = frozenset({"index", "preflight"})
+# Where the page-index build reads the declared page sources (index/vision_index.py)
+PAGE_SOURCES_ENV = "DOCRAG_PAGE_SOURCES"
+RESUME_RUNS_ENV = "DOCRAG_RESUME_RUNS"  # eval/preflight.py checks the restored runs again
 LEDGER_DIRS = {"spend", "usage"}  # under the cache dir; merged via ledgers.json, never copied
 EVAL_FILES = ("goldset.jsonl", "chart_labels.json")  # the eval dataset; goldset is required
 RESUME_FILES = ("runs.duckdb", "runs")  # under results/: what a rerun needs to skip done runs
@@ -222,6 +230,91 @@ def restore_results(src: Path, work: Path) -> list[str]:
     return restored
 
 
+def restored_run_ids(results_dir: Path) -> list[str]:
+    """The run IDs in ``results_dir/runs.duckdb``, read-only (none if it is missing)."""
+    db = results_dir / "runs.duckdb"
+    if not db.is_file():
+        return []
+    import duckdb
+
+    con = duckdb.connect(str(db), read_only=True)
+    try:
+        return sorted(str(r[0]) for r in con.execute("SELECT run_hash FROM runs").fetchall())
+    finally:
+        con.close()
+
+
+def check_restored_runs(results_dir: Path, expected: list[str]) -> list[str]:
+    """The restored runs must be exactly ``expected``, each with its per-run file (D63: run 4
+    resumes from run 3's 11 runs): anything else would redo, or double-count, official runs."""
+    got = restored_run_ids(results_dir)
+    echo(f"restored {len(got)} runs: {', '.join(got) or '-'}")
+    files = {p.name.split("_", 1)[0] for p in (results_dir / "runs").glob("*_*.json")}
+    problems = []
+    if got != sorted(expected):
+        missing = sorted(set(expected) - set(got))
+        extra = sorted(set(got) - set(expected))
+        problems.append(f"expected {len(expected)} runs; missing {missing}, unexpected {extra}")
+    if no_file := sorted(set(got) - files):
+        problems.append(f"no per-run file in runs/ for {no_file}")
+    if problems:
+        raise RuntimeError("the restored runs are not the expected ones: " + "; ".join(problems))
+    return got
+
+
+PAGE_REPORT = "results/tables/embed_pages_{embedder}.json"
+
+
+def declare_page_sources(
+    s: SessionConfig, sources: dict[str, Path], data_dir: Path
+) -> tuple[Path, dict[str, Any]]:
+    """Write ``page_sources.json``: for each page embedder, the session whose output holds its
+    page vectors, with that session's own report of them (D63). Stops before any step unless
+    every report is float32, without a CPU fallback, under a full-precision namespace; the
+    page-index build then checks the cached vectors against it and computes none itself."""
+    import hashlib
+
+    out: dict[str, Any] = {}
+    for emb, src in sorted(s.page_sources.items()):
+        root = sources.get(src)
+        if root is None:
+            raise FileNotFoundError(f"page vectors of {emb}: session {src}'s output is not mounted")
+        report = root / PAGE_REPORT.format(embedder=emb)
+        if not report.is_file():
+            raise FileNotFoundError(f"page vectors of {emb}: {report} is missing")
+        raw = report.read_bytes()
+        rep = json.loads(raw)
+        problems = []
+        if rep.get("embedder") != emb:
+            problems.append(f"the report is for {rep.get('embedder')!r}")
+        if rep.get("dtype") != "float32":
+            problems.append(f"dtype {rep.get('dtype')!r}, not float32")
+        if "@" in str(rep.get("namespace")):
+            problems.append(f"half-precision namespace {rep.get('namespace')!r}")
+        if (rep.get("cpu_float32_fallback") or {}).get("pages", 0):
+            problems.append("pages recomputed on the CPU after a half-precision failure")
+        if not int(rep.get("pages") or 0):
+            problems.append("no pages")
+        if problems:
+            raise RuntimeError(f"page vectors of {emb} from session {src}: " + "; ".join(problems))
+        summ_path = root / "summary.json"
+        summ = json.loads(summ_path.read_text(encoding="utf-8")) if summ_path.exists() else {}
+        out[emb] = {
+            "session": src,
+            "slug": summ.get("slug"),
+            "origin": summ.get("origin"),
+            "commit": summ.get("commit"),
+            "started_at": summ.get("started_at"),
+            "report_path": PAGE_REPORT.format(embedder=emb),
+            "report_sha256": hashlib.sha256(raw).hexdigest(),
+            "report": rep,
+        }
+    data_dir.mkdir(parents=True, exist_ok=True)
+    path = data_dir / "page_sources.json"
+    path.write_text(json.dumps(out, indent=1), encoding="utf-8")
+    return path, out
+
+
 class Echo:
     """The session's console (the notebook's stdout), never waited for.
 
@@ -305,6 +398,8 @@ def restore_cache(src: Path, data_dir: Path) -> dict[str, int]:
 def step_status(code: int, ceiling_line: bool) -> str:
     if code == 0:
         return "ok"
+    if code == PREFLIGHT_FAIL_CODE:
+        return "stopped: pre-flight check failed"
     if code == QUOTA_STOP_CODE:
         return "stopped: quota or billing"
     if code == TIME_STOP_CODE:
@@ -322,6 +417,13 @@ STOP_GRACE_S = 120.0  # after the interrupt, before the step is terminated (then
 def step_command(args: list[str]) -> list[str]:
     """The command of one step (a seam for tests)."""
     return [sys.executable, "-m", "docrag", *args]
+
+
+def step_env(args: list[str], env: dict[str, str]) -> dict[str, str]:
+    """The environment of one step: without any API key for a step that must not spend."""
+    if args and args[0] in KEYLESS_COMMANDS:
+        return {k: v for k, v in env.items() if not k.endswith("_API_KEY")}
+    return env
 
 
 def _stop_at_deadline(proc: subprocess.Popen[str], stopped: threading.Event) -> None:
@@ -378,7 +480,8 @@ def run_steps(s: SessionConfig, env: dict[str, str], logs: Path) -> list[dict[st
         with open(logs / f"step{i:02d}.log", "w", encoding="utf-8") as log:
             proc = subprocess.Popen(
                 step_command(list(args)),
-                env={**env, "PYTHONUNBUFFERED": "1"},  # a stopped step keeps its last lines
+                # unbuffered: a stopped step keeps its last lines
+                env={**step_env(list(args), env), "PYTHONUNBUFFERED": "1"},
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -624,6 +727,15 @@ def main(
         if res is not None and ((res / "cache").is_dir() or (res / "processed").is_dir()):
             extra["resumed_cache"] = restore_cache(res, Path(env["DOCRAG_DATA_DIR"]))
             echo(f"earlier cache restored: {extra['resumed_cache']}")
+        if s.resume_runs:
+            if not extra.get("resumed"):
+                raise RuntimeError(
+                    f"session {session} must resume from {len(s.resume_runs)} runs, but "
+                    f"{cfg.datasets[s.resume_dataset].slug} is not attached or holds no results "
+                    f"(push with --resume)"
+                )
+            extra["resumed_runs"] = check_restored_runs(work / "results", s.resume_runs)
+            env[RESUME_RUNS_ENV] = ",".join(sorted(s.resume_runs))
         if res is not None and not extra.get("resumed") and not extra.get("resumed_cache"):
             # attached on purpose (`push --resume`): restoring nothing would quietly redo,
             # and pay for, everything it holds, so stop before any step runs (D61)
@@ -632,6 +744,17 @@ def main(
                 "holds nothing to restore (no runs.duckdb in results/ or at its top level, no "
                 "cache/ or processed/): check its files with `kaggle datasets files`"
             )
+    if s.page_sources:
+        path, declared = declare_page_sources(s, sources, Path(env["DOCRAG_DATA_DIR"]))
+        env[PAGE_SOURCES_ENV] = str(path)
+        os.environ[PAGE_SOURCES_ENV] = str(path)
+        extra["page_sources"] = {
+            emb: {k: rec[k] for k in ("session", "origin", "commit", "report_sha256")}
+            | {"pages": rec["report"].get("pages"), "dtype": rec["report"].get("dtype")}
+            for emb, rec in declared.items()
+        }
+        for emb, rec in extra["page_sources"].items():
+            echo(f"page vectors of {emb}: session {rec['session']} ({rec['origin']}), {rec}")
     echo(f"disk: {disk_use({'output': work, 'scratch': data_root or work})}")
     from docrag.ledgers import import_ledgers
 

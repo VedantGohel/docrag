@@ -666,6 +666,32 @@ def ablate(
 
 
 @app.command()
+def preflight(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    docs: Annotated[
+        int, typer.Option(help="Filings in the real-data page-search parity check (3b)")
+    ] = 2,
+    queries: Annotated[int, typer.Option(help="Goldset questions in that check")] = 20,
+) -> None:
+    """Session B's checks before its first API call (PROGRESS.md D63): restored runs and
+    cache, page search vs embedded Qdrant on real page vectors, base retrieval vs the official
+    base run, and a memory smoke of each page file. Writes results/parity/; makes no API call;
+    exits 6 if any check fails."""
+    from docrag.eval.preflight import PREFLIGHT_FAIL_CODE, run_preflight
+
+    res = run_preflight(base, n_docs=docs, n_queries=queries)
+    if not res["ok"]:
+        failed = [k for k, v in res["checks"].items() if not v]
+        console.print(
+            f"PRE-FLIGHT FAILED: {', '.join(failed) or 'spend moved'} (results/parity/)",
+            markup=False,
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise SystemExit(PREFLIGHT_FAIL_CODE)
+
+
+@app.command()
 def report(
     include_stub: Annotated[
         bool, typer.Option(help="Also include runs made with the offline stub models")
@@ -1032,17 +1058,20 @@ def kaggle_upload(
         str,
         typer.Argument(
             help="eval: the verified goldset and chart labels (dataset docrag-eval, before "
-            "Session B); resume: Session B's fetched results (docrag-b-resume, for a rerun); "
+            "Session B); resume_run3: Session B's fetched results (docrag-b-resume-run3, for a "
+            "rerun; run 2's docrag-b-resume stays as it is); "
             "e_resume: what a stopped Session E left (docrag-e-resume, after `docrag kaggle "
             "fetch E --partial`)"
         ),
     ],
 ) -> None:
     """Create or update a private dataset for Session B (reads local files, never changes them)."""
-    from docrag.remote.kaggle import upload
+    from docrag.remote.kaggle import resume_kinds, upload
+    from docrag.remote.sessions import load_remote_config
 
-    if kind not in ("eval", "resume", "e_resume"):
-        raise typer.BadParameter("eval, resume or e_resume")
+    allowed = ["eval", *sorted(resume_kinds(load_remote_config()))]
+    if kind not in allowed:
+        raise typer.BadParameter(" or ".join(allowed))
     rec = upload(kind)
     console.print(
         f"{rec['dataset']}: {rec['action']}, {rec['files']} files, {_mb(rec['bytes'])}; ready",

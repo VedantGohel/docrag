@@ -49,6 +49,14 @@ class SessionConfig(StrictModel):
     # The earlier session whose unfinished steps this one runs (A2 for A): the gate counts
     # that session complete once this one ran every step it left undone
     completes: str | None = None
+    # Page embedder -> the earlier session (in ``sources``) whose output holds its page vectors
+    # (D63): the runner reads that session's own report (results/tables/embed_pages_<e>.json),
+    # refuses anything but float32 without a CPU fallback, and the page-index build then takes
+    # every vector from the cache, checked against that report, and computes none itself
+    page_sources: dict[str, str] = Field(default_factory=dict)
+    # The run IDs a `--resume` rerun must restore, no more and no fewer (D63: run 4 resumes
+    # from run 3's 11 runs); any other set stops the session before its first step
+    resume_runs: list[str] = Field(default_factory=list)
 
 
 class RemoteConfig(StrictModel):
@@ -83,6 +91,13 @@ def load_remote_config(path: Path = REMOTE_CONFIG) -> RemoteConfig:
             raise ValueError(f"session {name}: completes an unknown session {s.completes!r}")
         if s.resume_dataset is not None and s.resume_dataset not in cfg.datasets:
             raise ValueError(f"session {name}: unknown resume dataset {s.resume_dataset!r}")
+        for emb, src in s.page_sources.items():
+            if src not in s.sources:
+                raise ValueError(
+                    f"session {name}: page vectors of {emb} from {src!r}, not one of its sources"
+                )
+        if s.resume_runs and s.resume_dataset is None:
+            raise ValueError(f"session {name}: resume_runs without a resume dataset")
         for sec in s.required_secrets:
             if sec not in cfg.secrets:
                 raise ValueError(f"session {name}: secret {sec!r} is not in `secrets`")

@@ -104,6 +104,8 @@ MIGRATIONS = (
     # unusable reply failed the whole run then), so FALSE is their true value
     "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS no_answer BOOLEAN DEFAULT FALSE",
     "ALTER TABLE question_results ADD COLUMN IF NOT EXISTS no_answer_reason VARCHAR",
+    # D63: the process that ran it (child or sweep), its peak memory, cache hits and misses
+    "ALTER TABLE runs ADD COLUMN IF NOT EXISTS run_meta_json VARCHAR",
 )
 
 RUN_COLUMNS = (
@@ -302,6 +304,31 @@ def fetch_question_rows(path: Path | None = None) -> dict[str, list[dict[str, An
     for r in rows:
         out.setdefault(r["run_hash"], []).append(r)
     return out
+
+
+def set_run_meta(run_hash: str, meta: dict[str, Any], path: Path | None = None) -> None:
+    """Attach metadata about how a saved run was executed (D63); the run's results are not
+    touched."""
+    con = connect(path)
+    try:
+        con.execute(
+            "UPDATE runs SET run_meta_json = ? WHERE run_hash = ?",
+            [json.dumps(meta, default=str), run_hash],
+        )
+    finally:
+        con.close()
+
+
+def fetch_run_meta(path: Path | None = None) -> dict[str, dict[str, Any]]:
+    """run hash -> its metadata, for the runs that have it."""
+    con = connect(path)
+    try:
+        rows = con.execute(
+            "SELECT run_hash, run_meta_json FROM runs WHERE run_meta_json IS NOT NULL"
+        ).fetchall()
+    finally:
+        con.close()
+    return {h: json.loads(m) for h, m in rows}
 
 
 def _fetch_dicts(con: duckdb.DuckDBPyConnection, sql: str) -> list[dict[str, Any]]:

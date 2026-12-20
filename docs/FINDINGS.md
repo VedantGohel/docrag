@@ -348,8 +348,9 @@ Source: `results/tables/systems.md`, which has every arm and the ingest wall-clo
 - **Tokens.** Input and output tokens per query are the system's own: query transform plus answer
   generation. The judge's tokens are evaluation overhead and have their own column.
 - **Cost.** Both providers ran on paid tiers (see the README, "Models and API cost"). Cost per
-  query is metered at their prices and includes the judge call. The table's note that cost is 0
-  on free tiers predates the paid tiers.
+  query is metered at their prices and includes the judge call. A reply replayed from the content
+  cache counts with its original cost, so a run's cost is what it costs from scratch; the spend
+  actually charged is in the spend ledger (`systems.md`'s note, D67).
 - **Latency.** It is pipeline time plus provider time. Time spent waiting for rate limits is
   excluded, and calls replayed from the content cache count with their original duration.
   - The runs come from two sessions (`results/README.md`), so compare latency within a session.

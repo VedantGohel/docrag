@@ -130,6 +130,7 @@
       const res = await fetch('/query', { method: 'POST', headers: { 'content-type': 'application/json', 'accept': 'text/event-stream' }, body: JSON.stringify({ question, stream: true }) });
       if (!res.ok) { throw new Error(`${res.status} ${await res.text()}`); }
       await readSSE(res, onEvent);
+      if (!$('meta').textContent && !$('err').textContent) $('err').textContent = 'the answer stream ended without an answer';
     } catch (e) { $('err').textContent = String(e); }
     finally { $('go').disabled = false; }
   }
@@ -138,7 +139,7 @@
     const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
     while (true) {
       const { value, done } = await reader.read(); if (done) break;
-      buf += dec.decode(value, { stream: true });
+      buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, '\n');
       let idx;
       while ((idx = buf.indexOf('\n\n')) >= 0) {
         const raw = buf.slice(0, idx); buf = buf.slice(idx + 2);

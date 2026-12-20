@@ -92,6 +92,46 @@ def test_query_stream_sse(client: TestClient) -> None:
     assert final["answer"]
 
 
+def _parse_like_the_frontend(body: str) -> list[tuple[str, dict[str, object]]]:
+    """frontend/index.html's readSSE, without its CRLF repair: an event ends at a blank line
+    ("\\n\\n") and is made of "event:" and "data:" lines."""
+    out: list[tuple[str, dict[str, object]]] = []
+    buf = body
+    while (idx := buf.find("\n\n")) >= 0:
+        raw, buf = buf[:idx], buf[idx + 2 :]
+        ev, data = "message", ""
+        for line in raw.split("\n"):
+            if line.startswith("event:"):
+                ev = line[6:].strip()
+            elif line.startswith("data:"):
+                data += line[5:].strip()
+        if data:
+            out.append((ev, json.loads(data)))
+    return out
+
+
+def test_the_demo_page_parses_every_streamed_event(client: TestClient) -> None:
+    """Session D's demo waited 300 s for an answer that had arrived (D68): the stream used
+    "\\r\\n" line endings and the page's reader splits events at "\\n\\n". splitlines() above
+    accepts both, so only a parse done the page's way catches it."""
+    with client.stream(
+        "POST", "/query", json={"question": "Who is Bolt's auditor?", "stream": True}
+    ) as r:
+        raw = b"".join(r.iter_bytes()).decode("utf-8")
+    assert "\r" not in raw
+    events = _parse_like_the_frontend(raw)
+    names = [ev for ev, _ in events]
+    assert names[0] == "status" and names[-1] == "done" and "retrieved" in names
+    answer = next(d for ev, d in events if ev == "answer")
+    assert answer["answer"] and "latency_ms" in answer and "cited_elements" in answer
+    # the page also repairs CRLF itself, and says so when a stream ends without an answer
+    html = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(
+        encoding="utf-8"
+    )
+    assert ".replace(/\\r\\n/g, '\\n')" in html
+    assert "the answer stream ended without an answer" in html
+
+
 def test_page_png_and_elements(client: TestClient) -> None:
     r = client.get("/docs/ACME_2024/page/1.png")
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"

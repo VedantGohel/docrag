@@ -908,6 +908,29 @@ Profile name: `cpu_api` (see `results/env.json`).
     suggestions. The owner answered: "I've done it manually, took the time for first to
     understand then searched immediately." Owner decision: pass 1 stays the reported judge
     validation, unchanged, with the "kept 50 of 50" disclosure. There is no second pass.
+- **D68 (Session D ran; its demo page never parsed the answer stream; 2026-12-20)**
+  - **The run.** The owner started Session D from the editor at `b9d57cb` (T4 x2, 0.92 h,
+    MISTRAL_API_KEY only). It spent $0.0004, for one Mistral answer, so the total is $4.6795.
+    - `index`: ok in 325 s.
+    - `demo-screenshot`: failed after the page had waited 300 s for the answer.
+    - `report`: not run, because the runner stops at the first failure.
+
+    Its summary is in `data/kaggle/outputs/D/`. Nothing official changed.
+  - **The cause.**
+    - The answer arrived: Mistral replied at 15:30:11 UTC.
+    - sse-starlette ends each line of a server-sent event with "\r\n" by default, so events are
+      separated by "\r\n\r\n". The demo page's reader splits events at "\n\n", so it never parsed
+      one: no context, no answer and no `#meta`, which the screenshot waits for.
+    - The API test read the stream with `splitlines()`, which accepts both line endings, so it
+      passed.
+  - **The fix.**
+    - The API sends events with "\n" line endings (`sep="\n"`).
+    - The page's reader turns CRLF into LF before it splits.
+    - The page shows an error when a stream ends without an answer, so the demo fails in
+      seconds instead of after 300 s.
+    - A new test parses the stream exactly as the page does; it fails on the old code.
+  - **Next.** A second run of Session D needs the owner's approval (gate worst case: Mistral
+    $0.0011).
 
 ## Phase log
 

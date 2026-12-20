@@ -183,7 +183,9 @@ async def query(req: QueryRequest) -> Any:
         }
         yield {"event": "done", "data": "{}"}
 
-    return EventSourceResponse(events())
+    # "\n" line endings (D68): sse-starlette defaults to "\r\n", and the demo page's reader
+    # ends an event at a blank line "\n\n"; with "\r\n" it never parsed one.
+    return EventSourceResponse(events(), sep="\n")
 
 
 @router.get("/health")

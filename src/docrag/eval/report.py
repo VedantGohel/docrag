@@ -243,6 +243,15 @@ ANCHOR_NOTE = (
 )
 
 
+# Only the family's metrics: the naive baseline's element ids are not comparable, so element
+# recall, nDCG and MRR are not part of it (METHODOLOGY section 5).
+ANCHOR_CSV_COLUMNS = [
+    "run", "pipeline", "vs", "n_pairs", "delta_accuracy", "ci_low", "ci_high", "wins", "losses",
+    "p_accuracy", "p_accuracy_holm", "delta_page_recall@5", "p_page_recall@5",
+    "p_page_recall@5_holm",
+]  # fmt: skip
+
+
 def anchor_table(rows: list[dict[str, Any]]) -> tuple[list[str], list[list[str]]]:
     headers = [
         "run", "pipeline", "vs", "n", "Δacc", "95% CI", "wins/losses", "p", "p Holm",
@@ -451,8 +460,8 @@ def build_report(
         )
         write_csv(
             tables / "significance_vs_naive.csv",
-            list(anchor[0].keys()),
-            [list(r.values()) for r in anchor],
+            ANCHOR_CSV_COLUMNS,
+            [[r[k] for k in ANCHOR_CSV_COLUMNS] for r in anchor],
         )
         written += [tables / "significance_vs_naive.md", tables / "significance_vs_naive.csv"]
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -15,16 +16,20 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from docrag.api.main import FRONTEND, state
+from docrag.api.main import FRONTEND, serving_overrides, state
 from docrag.config import REPO_ROOT, get_settings
 from docrag.eval.metrics import percentile
 from docrag.generate.citations import verify_citations
+from docrag.generate.llm import LLMError, ProviderRateLimited
 from docrag.ingest.acquire import load_documents
 from docrag.ingest.render import page_image_path, render_document
 from docrag.schemas import RetrievedItem
-from docrag.utils.logging import request_id_var
+from docrag.utils.cost import SpendCeilingExceeded
+from docrag.utils.logging import get_logger, request_id_var
+from docrag.utils.usage import QuotaStop
 
 router = APIRouter()
+log = get_logger("docrag.api")
 
 
 class QueryRequest(BaseModel):
@@ -111,6 +116,36 @@ def _context_out(items: list[RetrievedItem]) -> list[ContextOut]:
     return out
 
 
+def answer_timeout_s() -> float:
+    """How long a request waits for retrieval or the answer model (D70). The model client may
+    retry for longer; the request answers 504 instead of hanging."""
+    return float(os.environ.get("DOCRAG_ANSWER_TIMEOUT_S", "120"))
+
+
+def provider_failure(e: BaseException) -> tuple[int, str] | None:
+    """HTTP status and a plain message for a request the model side could not serve (D70):
+    a missing key, a refused or failed call, a quota or spend stop, a timeout. ``None`` for
+    anything else, which is a bug and stays a 500."""
+    if isinstance(e, TimeoutError):
+        return 504, f"the model did not answer within {answer_timeout_s():.0f} s; try again"
+    if isinstance(e, SpendCeilingExceeded):
+        return 503, f"the spend ceiling is reached: {e}"
+    if isinstance(e, QuotaStop):
+        return 503, f"the model provider stopped this request: {e}"
+    if isinstance(e, LLMError):
+        msg = str(e)
+        if msg.startswith("missing API key"):
+            return 503, f"the answer model is not configured: {msg} (set it in the environment)"
+        if isinstance(e, ProviderRateLimited):
+            return 503, f"the model provider is rate-limiting requests: {msg}"
+        return 502, f"the model call failed: {msg}"
+    return None
+
+
+async def _in_thread(fn: Any, *args: Any) -> Any:
+    return await asyncio.wait_for(run_in_threadpool(fn, *args), timeout=answer_timeout_s())
+
+
 def _run_query(question: str) -> QueryResponse:
     assert state.cfg is not None
     t0 = time.perf_counter()
@@ -140,52 +175,82 @@ def _run_query(question: str) -> QueryResponse:
 async def query(req: QueryRequest) -> Any:
     _require_ready()
     if not req.stream:
-        return await run_in_threadpool(_run_query, req.question)
+        try:
+            return await _in_thread(_run_query, req.question)
+        except Exception as e:
+            failure = provider_failure(e)
+            if failure is None:
+                raise
+            state.record(0.0, error=True)
+            log.warning("query failed: %s", failure[1])
+            raise HTTPException(status_code=failure[0], detail=failure[1]) from e
 
     async def events() -> AsyncIterator[dict[str, Any]]:
-        yield {"event": "status", "data": json.dumps({"stage": "retrieving"})}
-        ro = await run_in_threadpool(state.retriever.retrieve, req.question)
-        yield {
-            "event": "retrieved",
-            "data": json.dumps(
-                {"queries": ro.queries, "context": [c.model_dump() for c in _context_out(ro.items)]}
-            ),
-        }
-        yield {"event": "status", "data": json.dumps({"stage": "generating"})}
-        t0 = time.perf_counter()
-        answer, used = await run_in_threadpool(state.answerer.answer, req.question, ro.items)
-        rep = verify_citations(answer, used)
-        # Deliver the answer progressively so the UI can render as it arrives.
-        words = answer.answer.split(" ")
-        for i in range(0, len(words), 4):
+        try:
+            async for ev in answer_events(req.question):
+                yield ev
+        except Exception as e:
+            # The page shows this message instead of waiting (D70); a bug is still logged.
+            failure = provider_failure(e)
+            if failure is None:
+                log.exception("query stream failed")
+                failure = (500, f"internal error (request {request_id_var.get() or '-'})")
+            else:
+                log.warning("query stream failed: %s", failure[1])
+            state.record(0.0, error=True)
             yield {
-                "event": "answer_delta",
-                "data": json.dumps({"text": " ".join(words[i : i + 4]) + " "}),
+                "event": "error",
+                "data": json.dumps({"status": failure[0], "error": failure[1]}),
             }
-            await asyncio.sleep(0.01)
-        latency = (time.perf_counter() - t0) * 1000
-        state.record(latency)
-        cited = [e.model_dump() for e in (_element_out(c) for c in rep.grounded) if e is not None]
-        yield {
-            "event": "answer",
-            "data": json.dumps(
-                {
-                    "answer": answer.answer,
-                    "is_refusal": answer.is_refusal,
-                    "citations": rep.cited,
-                    "ungrounded_citations": rep.ungrounded,
-                    "cited_elements": cited,
-                    "latency_ms": round(latency, 1),
-                    "cost_usd": round(ro.cost_usd + answer.usage.cost_usd, 6),
-                    "run_hash": state.cfg.run_hash() if state.cfg else "",
-                }
-            ),
-        }
-        yield {"event": "done", "data": "{}"}
+            yield {"event": "done", "data": "{}"}
 
     # "\n" line endings (D68): sse-starlette defaults to "\r\n", and the demo page's reader
     # ends an event at a blank line "\n\n"; with "\r\n" it never parsed one.
     return EventSourceResponse(events(), sep="\n")
+
+
+async def answer_events(question: str) -> AsyncIterator[dict[str, Any]]:
+    """The events of one streamed answer: status, retrieved, answer_delta..., answer, done.
+    A failure raises out of it; ``query`` turns that into an ``error`` event (D70)."""
+    yield {"event": "status", "data": json.dumps({"stage": "retrieving"})}
+    ro = await _in_thread(state.retriever.retrieve, question)
+    yield {
+        "event": "retrieved",
+        "data": json.dumps(
+            {"queries": ro.queries, "context": [c.model_dump() for c in _context_out(ro.items)]}
+        ),
+    }
+    yield {"event": "status", "data": json.dumps({"stage": "generating"})}
+    t0 = time.perf_counter()
+    answer, used = await _in_thread(state.answerer.answer, question, ro.items)
+    rep = verify_citations(answer, used)
+    # Deliver the answer progressively so the UI can render as it arrives.
+    words = answer.answer.split(" ")
+    for i in range(0, len(words), 4):
+        yield {
+            "event": "answer_delta",
+            "data": json.dumps({"text": " ".join(words[i : i + 4]) + " "}),
+        }
+        await asyncio.sleep(0.01)
+    latency = (time.perf_counter() - t0) * 1000
+    state.record(latency)
+    cited = [e.model_dump() for e in (_element_out(c) for c in rep.grounded) if e is not None]
+    yield {
+        "event": "answer",
+        "data": json.dumps(
+            {
+                "answer": answer.answer,
+                "is_refusal": answer.is_refusal,
+                "citations": rep.cited,
+                "ungrounded_citations": rep.ungrounded,
+                "cited_elements": cited,
+                "latency_ms": round(latency, 1),
+                "cost_usd": round(ro.cost_usd + answer.usage.cost_usd, 6),
+                "run_hash": state.cfg.run_hash() if state.cfg else "",
+            }
+        ),
+    }
+    yield {"event": "done", "data": "{}"}
 
 
 @router.get("/health")
@@ -213,6 +278,7 @@ async def config() -> dict[str, Any]:
     _require_ready()
     assert state.cfg is not None
     return {
+        "served": serving_overrides()[0],  # serve (the default), an arm, or an overlay (D70)
         "run_hash": state.cfg.run_hash(),
         "index_signature": state.cfg.index_signature(),
         "config": state.cfg.model_dump(mode="json"),

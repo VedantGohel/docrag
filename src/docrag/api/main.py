@@ -29,6 +29,7 @@ from docrag.config import (
     ABLATIONS_DIR,
     DEFAULT_BASE_CONFIG,
     REPO_ROOT,
+    SERVE_CONFIG,
     PipelineConfig,
     get_settings,
     load_config,
@@ -36,6 +37,22 @@ from docrag.config import (
 from docrag.utils.logging import configure_logging, get_logger, new_request_id, request_id_var
 
 log = get_logger("docrag.api")
+
+
+def serving_overrides() -> tuple[str, list[str | Path]]:
+    """What the API serves on top of ``configs/base.yaml`` (D70), and a name for the log.
+
+    ``DOCRAG_ARM`` names an ablation arm (``base`` for base.yaml itself), as ``docrag serve
+    --arm`` sets it; otherwise ``DOCRAG_CONFIG`` names an overlay file (relative to the repo);
+    otherwise ``configs/serve.yaml``, the serving default (the top_k_12 arm)."""
+    arm = os.environ.get("DOCRAG_ARM") or None
+    if arm:
+        return arm, ([] if arm == "base" else [ABLATIONS_DIR / f"{arm}.yaml"])
+    overlay = os.environ.get("DOCRAG_CONFIG") or None
+    if overlay:
+        path = Path(overlay)
+        return path.stem, [path if path.is_absolute() else REPO_ROOT / path]
+    return "serve", [SERVE_CONFIG]
 
 
 class AppState:
@@ -59,8 +76,7 @@ class AppState:
             if self.ready:
                 return
             try:
-                arm = os.environ.get("DOCRAG_ARM") or None
-                overrides: list[str | Path] = [ABLATIONS_DIR / f"{arm}.yaml"] if arm else []
+                served, overrides = serving_overrides()
                 self.cfg = load_config(DEFAULT_BASE_CONFIG, overrides)
                 self.stub = os.environ.get("DOCRAG_STUB", "").lower() in ("1", "true", "yes")
                 from docrag.generate.answerer import Answerer
@@ -71,8 +87,8 @@ class AppState:
                 self.ready = True
                 self.error = None
                 log.info(
-                    "pipeline ready: arm=%s hash=%s stub=%s",
-                    arm or "base",
+                    "pipeline ready: config=%s hash=%s stub=%s",
+                    served,
                     self.cfg.run_hash(),
                     self.stub,
                 )

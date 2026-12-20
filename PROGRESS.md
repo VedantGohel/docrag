@@ -1002,6 +1002,47 @@ Profile name: `cpu_api` (see `results/env.json`).
       gold page in the top 5.
     - The gold element is one table, so the page has one clear region to draw.
     - The screenshot is still one live answer, and the README caption will say so.
+- **D70 (the serving default is the top_k_12 arm; the image is built and smoke-tested in CI;
+  model failures are clear errors; 2026-12-20)**
+  - **The owner's delegation (ADV-019).** "You take whatever decision is necessary to maintain
+    or improve the accuracy, and keep the project production level ready so that I can put it
+    in my resume."
+    - No new tuning runs on the 150-question goldset.
+    - No numbers for configurations that were never run.
+  - **The serving default.** `configs/serve.yaml` is an overlay on base equal to the `top_k_12`
+    arm: pipeline A with 12 chunks to the answerer.
+    - It is the best measured configuration that needs no GPU page index: its accuracy ties the
+      best, with `pipeline_C` and `vision_colqwen`, which both need page vectors.
+    - Its run hash is `top_k_12`'s (`69f1d41182b637c2`), and it serves from base's text index.
+    - It was chosen on the same 150 questions it was measured on (there is no held-out set), so
+      its measured accuracy is an optimistic estimate.
+  - **What the API serves.**
+    - `DOCRAG_ARM` names an arm (`base` for base.yaml), as `docrag serve --arm` sets it.
+    - Otherwise `DOCRAG_CONFIG` names an overlay file.
+    - Otherwise `configs/serve.yaml`. `/config` reports which one (`served`).
+    - The demo page and Session D's screenshot use the default.
+    - `base.yaml` and every ablation config are unchanged. `tests/test_serving.py` pins all 26
+      official run ids and checks that the serving default equals `top_k_12`.
+  - **Clear errors.** A request the model side cannot serve answers with a status and a plain
+    reason, never a hang:
+    - 503: a missing key (named), a quota or billing stop, the spend ceiling, rate limiting.
+    - 502: a failed or refused call.
+    - 504: no answer within `DOCRAG_ANSWER_TIMEOUT_S` (default 120 s). The client's own
+      retries may run longer, so the request does not wait for them.
+    - The stream ends with an `error` event that the page shows. A bug is a 500 with the
+      request id and no internals.
+    - Tests cover a missing key (the real answer model, no key), a provider failure, a billing
+      stop, the spend ceiling, a timeout and a bug.
+  - **The offline sample.** `docrag sample` writes, parses and indexes three synthetic filings
+    with the stub models: no key, no download (`configs/sample.yaml`). These are the
+    integration tests' filings, now in `docrag.sample`. Nothing it produces is a result.
+  - **Docker in CI.** A `docker` job builds the image and runs `scripts/docker_smoke.sh`:
+    - With no data and no key, the default command starts; `/health` says why it is not ready
+      and `/query` answers 503.
+    - The sample goes into a volume, and the default command serves it with the stub models.
+    - Health turns ready; Docker's HEALTHCHECK turns healthy; a page image renders.
+    - One JSON and one streamed query return an answer whose citation is grounded and drawn.
+    - The README says "tested in CI" only once this job is green.
 
 ## Phase log
 

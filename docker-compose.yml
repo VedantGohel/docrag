@@ -31,7 +31,8 @@ services:
     environment:
       QDRANT_URL: http://qdrant:6333
       DOCRAG_LOG_JSON: "true"
-      DOCRAG_ARM: ${DOCRAG_ARM:-}
+      DOCRAG_ARM: ${DOCRAG_ARM:-}          # empty: configs/serve.yaml, the serving default (D70)
+      DOCRAG_CONFIG: ${DOCRAG_CONFIG:-}
     volumes:
       - ./data:/app/data
       - ./results:/app/results

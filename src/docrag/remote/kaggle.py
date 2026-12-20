@@ -142,10 +142,24 @@ def stage_eval(cfg: RemoteConfig, user: str) -> Path:
     return out
 
 
+def resume_kinds(cfg: RemoteConfig) -> dict[str, str]:
+    """Resume dataset -> the session that attaches it (``resume_dataset``). Only these can be
+    uploaded: an earlier run's dataset that no session attaches any more stays as it is."""
+    out: dict[str, str] = {}
+    for name, s in cfg.sessions.items():
+        if s.resume_dataset is not None:
+            out[s.resume_dataset] = name
+    return out
+
+
 def stage_resume(cfg: RemoteConfig, user: str, session: str = "B") -> Path:
     """The results of the session's last fetched run (runs.duckdb and the per-run files), so a
-    rerun skips the runs that are done. Needs ``docrag kaggle fetch <session> --large`` first."""
-    d = cfg.datasets["resume"]
+    rerun skips the runs that are done, into the session's resume dataset. Needs
+    ``docrag kaggle fetch <session> --large`` first."""
+    kind = cfg.sessions[session].resume_dataset
+    if kind is None:
+        raise KaggleError(f"session {session} has no resume dataset (configs/kaggle.yaml)")
+    d = cfg.datasets[kind]
     src = staging_root() / "outputs" / session / "results"
     if not (src / "runs.duckdb").exists():
         raise FileNotFoundError(
@@ -226,12 +240,22 @@ def partial_contents(dest: Path) -> dict[str, Any]:
 
 
 def upload(kind: str, cfg: RemoteConfig | None = None) -> dict[str, Any]:
-    """Stage and upload the eval set (``eval``), Session B's resume results (``resume``) or
-    what a stopped Session E left (``e_resume``)."""
+    """Stage and upload the eval set (``eval``), Session B's resume results (its
+    ``resume_dataset``, ``resume_run3`` since D63) or what a stopped Session E left
+    (``e_resume``)."""
     cfg = cfg or load_remote_config()
     user = username()
-    stage = {"eval": stage_eval, "resume": stage_resume, "e_resume": stage_e_resume}[kind]
-    folder = stage(cfg, user)
+    resumes = resume_kinds(cfg)
+    if kind == "eval":
+        folder = stage_eval(cfg, user)
+    elif kind == "e_resume" and resumes.get(kind) == "E":
+        folder = stage_e_resume(cfg, user)
+    elif kind in resumes:
+        folder = stage_resume(cfg, user, resumes[kind])
+    else:
+        raise KaggleError(
+            f"cannot upload {kind!r}: eval, or a session's resume dataset ({sorted(resumes)})"
+        )
     ref = f"{user}/{cfg.datasets[kind].slug}"
     action = upload_dataset(folder, ref, f"{kind} {time.strftime('%Y-%m-%d %H:%M')}")
     wait_dataset_ready(ref)
@@ -245,9 +269,11 @@ def dataset_exists(ref: str) -> bool:
     return run(["datasets", "status", ref], timeout=300).returncode == 0
 
 
-# Sub-folders go up as zip archives, which Kaggle unpacks into the same paths (the CLI's
-# default, "skip", leaves them out without a word: docrag-e-resume, all folders, was never
-# created on 2026-12-11); files are kept as they are, never converted to CSV.
+# Sub-folders go up as zip archives (the CLI's default, "skip", leaves them out without a
+# word: docrag-e-resume, all folders, was never created on 2026-12-11); files are kept as they
+# are, never converted to CSV. Kaggle unpacks an archive into the dataset's TOP LEVEL, not into
+# a folder of its name: docrag-b-resume's results/ arrived as runs.duckdb and runs/ (2026-12-15,
+# PROGRESS.md D61), so the runner reads both layouts.
 UPLOAD_MODE = ["-r", "zip", "-t"]
 
 

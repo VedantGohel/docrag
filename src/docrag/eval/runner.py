@@ -2,7 +2,8 @@
 
 ``run_eval`` is the unit of work; ``run_ablations`` validates the one-factor rule for every
 arm, projects the spend, and runs base + baseline + arms sequentially, skipping runs whose
-hash is already in ``results/runs.duckdb``.
+hash is already in ``results/runs.duckdb``. A run that fails is recorded as failed and the
+sweep goes on with the next one; it raises :class:`SweepRunsFailed` at the end (D60).
 """
 
 from __future__ import annotations
@@ -28,6 +29,16 @@ from docrag.config import (
     load_config,
 )
 from docrag.eval import results_db
+from docrag.eval.isolation import (
+    ChildRunFailed,
+    cache_delta,
+    cache_snapshot,
+    needs_isolation,
+    record_failure,
+    record_run_meta,
+    run_in_child,
+    sweep_order,
+)
 from docrag.eval.judge import Judge
 from docrag.eval.metrics import (
     boolean_match,
@@ -41,18 +52,21 @@ from docrag.eval.metrics import (
 )
 from docrag.generate.answerer import Answerer
 from docrag.generate.citations import verify_citations
+from docrag.generate.llm import UnusableReply
+from docrag.index.page_file import peak_rss_mb
 from docrag.index.store import build_index
 from docrag.index.vision_index import build_vision_index
 from docrag.ingest.pipeline import load_parsed_corpus
 from docrag.retrieve.router import Retriever, build_retriever
 from docrag.schemas import (
     CATEGORIES,
+    Answer,
     GoldRecord,
     QueryResult,
     QuestionScore,
     RunSummary,
 )
-from docrag.utils.budget import check_deadline
+from docrag.utils.budget import TimeBudgetStop, check_deadline
 from docrag.utils.cost import SpendCeilingExceeded, get_tracker
 from docrag.utils.logging import get_console, get_logger, new_request_id
 from docrag.utils.parallel import parallel_map
@@ -60,6 +74,20 @@ from docrag.utils.usage import QuotaStop
 
 log = get_logger(__name__)
 console = get_console()
+
+
+class SweepRunsFailed(RuntimeError):
+    """Raised at the end of a sweep in which some runs failed. The other runs went on and
+    were saved; nothing was saved for a failed run, so the rerun tries it again (D60)."""
+
+    def __init__(self, failed: list[tuple[str, str]], finished: int) -> None:
+        self.failed = failed
+        self.finished = finished
+        lines = "; ".join(f"{name}: {why}" for name, why in failed)
+        super().__init__(
+            f"{len(failed)} run(s) of the sweep failed and were not saved ({lines}); "
+            f"{finished} other run(s) finished and were saved this time"
+        )
 
 
 def run_key(cfg: PipelineConfig, stub: bool = False) -> str:
@@ -141,7 +169,15 @@ def score_question(
     s.n_ungrounded = len(rep.ungrounded)
     s.n_cited = len(rep.cited)
 
-    if gold.answer_type == "unanswerable":
+    if res.no_answer is not None:
+        # The answerer's reply was unusable (D60): a no-answer is incorrect, whatever the
+        # question; nothing to match or judge, so no judge call is made.
+        s.no_answer = True
+        s.no_answer_reason = res.no_answer
+        s.correct = False
+        if gold.answer_type in ("numeric", "boolean"):
+            s.exact_match = False
+    elif gold.answer_type == "unanswerable":
         s.correct = res.answer.is_refusal
     elif res.answer.is_refusal:
         s.correct = False
@@ -204,6 +240,7 @@ def _agg(scores: Sequence[QuestionScore], ks: Sequence[int]) -> dict[str, float]
     m["judge_tokens_per_query"] = mean(
         [float(s.judge_input_tokens + s.judge_output_tokens) for s in scores]
     )
+    m["no_answers"] = float(sum(s.no_answer for s in scores))  # D60
     return {
         k: (round(v, 4) if isinstance(v, float) and not math.isnan(v) else v) for k, v in m.items()
     }
@@ -261,7 +298,18 @@ def answer_one(
         with local_lock:
             lock_wait = time.perf_counter() - t1
             ro = retriever.search(gold.question, queries, t_usage)
-    answer, used = answerer.answer(gold.question, ro.items)
+    no_answer: str | None = None
+    try:
+        answer, used = answerer.answer(gold.question, ro.items)
+    except UnusableReply as e:
+        if e.namespace != "answer":
+            raise
+        # Billed but unusable (cut off by the token cap, invalid JSON): the question counts
+        # as a no-answer, scored incorrect, instead of failing the whole run (D60).
+        no_answer = f"stop_reason={e.stop_reason}, {e.usage.output_tokens} output tokens"
+        log.warning("%s: no answer (%s)", gold.qid, no_answer)
+        answer = Answer(answer="", citations=[], is_refusal=False, raw="", usage=e.usage)
+        used = []
     usage = ro.usage + answer.usage
     # End-to-end latency of the pipeline itself: time slept for rate limits, provider slots
     # and (parallel runs) the local-retrieval lock is excluded, and a call replayed from the
@@ -282,6 +330,7 @@ def answer_one(
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,
         transformed_queries=ro.queries,
+        no_answer=no_answer,
     )
 
 
@@ -448,6 +497,59 @@ def project_run_cost(cfg: PipelineConfig, n_questions: int) -> float:
     return per_q * n_questions
 
 
+def _sweep_one(
+    base: Path,
+    cfg: PipelineConfig,
+    factor: str,
+    arm_file: Path | None,
+    inline: dict[str, Any],
+    gold: Sequence[GoldRecord],
+    *,
+    max_questions: int | None,
+    stub: bool,
+    workers: int | None,
+) -> RunSummary:
+    """One run of the sweep: a page-index run in a child process of its own (D63), any other in
+    this process. Either way its metadata records the process's peak memory and the run's cache
+    hits and misses."""
+    if needs_isolation(cfg, stub):
+        child = run_in_child(
+            base,
+            arm_file,
+            inline,
+            factor=factor,
+            max_questions=max_questions,
+            stub=stub,
+            workers=workers,
+        )
+        if child.status == "stop":
+            stop = {"SpendCeilingExceeded": SpendCeilingExceeded, "QuotaStop": QuotaStop}
+            raise stop.get(child.stop_kind or "", TimeBudgetStop)(child.message)
+        if child.status != "ok" or child.summary is None:
+            path = record_failure(cfg, child, run_key(cfg, stub))
+            raise ChildRunFailed(f"{child.message} (recorded in {path})", child)
+        summary = RunSummary.model_validate(child.summary)
+        meta = child.meta()
+    else:
+        before = cache_snapshot()
+        summary = run_eval(
+            cfg,
+            max_questions=max_questions,
+            stub=stub,
+            goldset=gold,
+            arm_factor=factor,
+            workers=workers,
+        )
+        # one process runs all of these: its peak so far, not this run's alone
+        meta = {
+            "process": "sweep",
+            "sweep_peak_rss_mb_so_far": peak_rss_mb(),
+            "cache": cache_delta(before),
+        }
+    record_run_meta(summary, meta)
+    return summary
+
+
 def run_ablations(
     base: Path,
     only: Sequence[str] | None = None,
@@ -461,12 +563,14 @@ def run_ablations(
     inline: dict[str, Any] = {"corpus.limit": limit} if limit else {}
     base_cfg = load_config(base, inline={**inline, "run.arm_kind": "base"})
     arms: list[tuple[PipelineConfig, str]] = [(base_cfg, "base")]
+    arm_files: dict[str, Path] = {}  # run name -> its arm file (for a child process, D63)
     for f in list_ablation_files():
         cfg = load_config(base, [f], inline)
         if only and cfg.run.name not in only and f.stem not in only:
             continue
         factor = arm_factor(base, base_cfg, cfg, inline)
         arms.append((cfg, factor))
+        arm_files[cfg.run.name] = f
     if only and "base" not in only:
         arms = [a for a in arms if a[1] != "base"]
     for cfg, _ in arms:  # family rules for every arm, before anything is spent
@@ -497,17 +601,24 @@ def run_ablations(
     if dry_run:
         return []
     out: list[RunSummary] = []
-    for cfg, factor in todo:
+    failed: list[tuple[str, str]] = []
+    # Page-index runs (pipelines B and C) first, each in a child process of its own, then the
+    # text-only runs in this process (D63): an OS kill of a child is one failed run, not the
+    # end of the sweep.
+    for cfg, factor in sweep_order(todo):
         # between runs only: a finished run is saved, a cut-off one would be lost
         check_deadline(f"the ablation sweep (before {cfg.run.name})")
         try:
             out.append(
-                run_eval(
+                _sweep_one(
+                    base,
                     cfg,
+                    factor,
+                    arm_files.get(cfg.run.name),
+                    inline,
+                    gold,
                     max_questions=max_questions,
                     stub=stub,
-                    goldset=gold,
-                    arm_factor=factor,
                     workers=workers,
                 )
             )
@@ -523,4 +634,14 @@ def run_ablations(
                 len(todo),
             )
             raise
+        except TimeBudgetStop:
+            raise
+        except Exception as e:
+            # One failed run must not cost the others (D60): nothing is saved for it, its
+            # paid replies are in the content cache, and the rerun tries it again.
+            why = f"{type(e).__name__}: {str(e)[:300]}"
+            failed.append((cfg.run.name, why))
+            log.exception("run %s FAILED (%s); the sweep goes on", cfg.run.name, why)
+    if failed:
+        raise SweepRunsFailed(failed, finished=len(out))
     return out

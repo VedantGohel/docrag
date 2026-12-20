@@ -393,6 +393,9 @@ class OffloadConfig(StrictModel):
     shard_pages: int = Field(100, ge=1)  # page images per vision shard
     gpu_batch_size: int = Field(32, ge=1)
     gpu_vision_batch_size: int = Field(4, ge=1)
+    # a page embedder spread over the GPUs (device_map auto: ColQwen2.5 in float32 over two
+    # T4s) holds about half its weights on each, next to the activations: fewer pages at once
+    gpu_vision_batch_size_spread: int = Field(2, ge=1)
     # Kaggle GPU sessions end at 12 h: stop starting new shards after this many hours
     time_budget_hours: float = Field(11.0, gt=0)
     validate_texts: int = Field(200, ge=0)  # per text model, recomputed on CPU at import
@@ -896,7 +899,9 @@ FACTOR_GROUPS: dict[str, tuple[str, ...]] = {
     "query_transform": ("retrieval.query_transform",),
     "pipeline": ("pipeline",),
     "top_k": ("retrieval.top_k",),
-    "generator": ("generation.model",),
+    # the generator arm swaps in models.generator_alt (used by no other run) with its own
+    # reasoning reserve (configs/ablations/generator_alt.yaml, PROGRESS.md D60)
+    "generator": ("generation.model", "models.generator_alt.reasoning_reserve_tokens"),
     "vision_embedder": ("vision.embedder",),
 }
 

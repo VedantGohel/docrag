@@ -44,6 +44,7 @@ app.add_typer(kaggle_app, name="kaggle")
 console = get_console()
 READ_ONLY_COMMANDS = frozenset({"status"})
 EXIT_CODE_SPEND_CEILING = 2  # same as scripts/run_ablations.py
+EXIT_CODE_RUNS_FAILED = 5  # ablate: some runs failed, the others were saved (D60)
 
 ArmOpt = Annotated[
     str | None,
@@ -532,11 +533,18 @@ def embed_validate(
 def vision_bench_cmd(
     base: BaseOpt = DEFAULT_BASE_CONFIG,
     pages: Annotated[int, typer.Option(help="Sample pages per candidate")] = 24,
+    only: Annotated[
+        list[str] | None,
+        typer.Option(
+            help='Only the candidates whose label starts with this, e.g. "colqwen2.5 float32" '
+            "(repeatable; default: all)"
+        ),
+    ] = None,
 ) -> None:
     """Time ColSmol and ColQwen2.5 on sample pages (NaN/inf, memory) -> results/tables/vision_bench.md."""
     from docrag.offload.direct import vision_bench
 
-    rep = vision_bench(base, n_pages=pages)
+    rep = vision_bench(base, n_pages=pages, only=only)
     for r in rep["runs"]:
         console.print(
             f"{r['candidate']}: {r['status']}, {r.get('seconds_per_page', '-')} s/page, "
@@ -566,8 +574,21 @@ def gate_cmd(
     for c in res["checks"]:
         t.add_row(c["check"], "yes" if c["ok"] else "NO", c["detail"])
     console.print(t)
+    if res.get("finished_runs"):
+        done = res["finished_runs"]
+        console.print(
+            f"finished runs, skipped by the rerun and not costed again ({len(done)}): "
+            + ", ".join(done),
+            markup=False,
+        )
     arm = res["vision_arm"]
-    if arm.get("extra_usd") is not None:
+    if arm.get("in_sweep"):
+        console.print(
+            "vision arm (ColQwen2.5 vs ColSmol): one of the sweep's runs; its cost and its page "
+            "check are part of the checks above",
+            markup=False,
+        )
+    elif arm.get("extra_usd") is not None:
         extra = ", ".join(f"{f} ${v:.2f}" for f, v in sorted(arm["extra_usd"].items()))
         console.print(
             f"vision arm (ColQwen2.5 vs ColSmol): extra {extra}; validation {arm['validation']}; "
@@ -625,18 +646,49 @@ def ablate(
     dry_run: Annotated[bool, typer.Option(help="Only project cost and validate arms")] = False,
     workers: WorkersOpt = None,
 ) -> None:
-    """Run every ablation arm (one factor at a time) plus base and baseline."""
-    from docrag.eval.runner import run_ablations
+    """Run every ablation arm (one factor at a time) plus base and baseline. A run that fails
+    is recorded as failed and the sweep goes on; the command exits with 5 at the end (D60)."""
+    from docrag.eval.runner import SweepRunsFailed, run_ablations
 
-    run_ablations(
-        base,
-        only=only,
-        limit=limit,
-        max_questions=max_questions,
-        stub=stub,
-        dry_run=dry_run,
-        workers=workers,
-    )
+    try:
+        run_ablations(
+            base,
+            only=only,
+            limit=limit,
+            max_questions=max_questions,
+            stub=stub,
+            dry_run=dry_run,
+            workers=workers,
+        )
+    except SweepRunsFailed as e:
+        console.print(f"FAILED RUNS: {e}", markup=False, highlight=False, soft_wrap=True)
+        raise SystemExit(EXIT_CODE_RUNS_FAILED) from None
+
+
+@app.command()
+def preflight(
+    base: BaseOpt = DEFAULT_BASE_CONFIG,
+    docs: Annotated[
+        int, typer.Option(help="Filings in the real-data page-search parity check (3b)")
+    ] = 2,
+    queries: Annotated[int, typer.Option(help="Goldset questions in that check")] = 20,
+) -> None:
+    """Session B's checks before its first API call (PROGRESS.md D63): restored runs and
+    cache, page search vs embedded Qdrant on real page vectors, base retrieval vs the official
+    base run, and a memory smoke of each page file. Writes results/parity/; makes no API call;
+    exits 6 if any check fails."""
+    from docrag.eval.preflight import PREFLIGHT_FAIL_CODE, run_preflight
+
+    res = run_preflight(base, n_docs=docs, n_queries=queries)
+    if not res["ok"]:
+        failed = [k for k, v in res["checks"].items() if not v]
+        console.print(
+            f"PRE-FLIGHT FAILED: {', '.join(failed) or 'spend moved'} (results/parity/)",
+            markup=False,
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise SystemExit(PREFLIGHT_FAIL_CODE)
 
 
 @app.command()
@@ -1041,17 +1093,20 @@ def kaggle_upload(
         str,
         typer.Argument(
             help="eval: the verified goldset and chart labels (dataset docrag-eval, before "
-            "Session B); resume: Session B's fetched results (docrag-b-resume, for a rerun); "
+            "Session B); resume_run3: Session B's fetched results (docrag-b-resume-run3, for a "
+            "rerun; run 2's docrag-b-resume stays as it is); "
             "e_resume: what a stopped Session E left (docrag-e-resume, after `docrag kaggle "
             "fetch E --partial`)"
         ),
     ],
 ) -> None:
     """Create or update a private dataset for Session B (reads local files, never changes them)."""
-    from docrag.remote.kaggle import upload
+    from docrag.remote.kaggle import resume_kinds, upload
+    from docrag.remote.sessions import load_remote_config
 
-    if kind not in ("eval", "resume", "e_resume"):
-        raise typer.BadParameter("eval, resume or e_resume")
+    allowed = ["eval", *sorted(resume_kinds(load_remote_config()))]
+    if kind not in allowed:
+        raise typer.BadParameter(" or ".join(allowed))
     rec = upload(kind)
     console.print(
         f"{rec['dataset']}: {rec['action']}, {rec['files']} files, {_mb(rec['bytes'])}; ready",

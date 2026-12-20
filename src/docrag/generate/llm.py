@@ -94,6 +94,22 @@ class LLMError(RuntimeError):
     pass
 
 
+class UnusableReply(LLMError):
+    """A served (and billed) reply with nothing usable in it: invalid JSON or a schema
+    mismatch, typically a reply cut off by the token cap (``stop_reason`` 'length'). It is
+    never cached. Carries the usage it was billed for, so a caller that records the question
+    as unanswered still counts what it cost (the eval scores an unusable answer as a no-answer,
+    PROGRESS.md D60)."""
+
+    def __init__(
+        self, message: str, *, namespace: str, stop_reason: str | None, usage: Usage
+    ) -> None:
+        super().__init__(message)
+        self.namespace = namespace
+        self.stop_reason = stop_reason
+        self.usage = usage
+
+
 class ProviderRateLimited(LLMError):
     """HTTP 429 from the provider, with whatever it said about when to come back."""
 
@@ -338,14 +354,17 @@ class LLMClient:
         finally:
             self.tracker.settle(reservation, resp.usage)  # exactly once per served request
         if parse_error is not None:
-            raise LLMError(
+            raise UnusableReply(
                 f"{self.cfg.model} returned an unusable '{namespace}' reply "
                 f"(stop_reason={resp.stop_reason}, {resp.usage.output_tokens} output tokens, "
                 f"cap {max_tokens} + reasoning reserve {self.cfg.reasoning_reserve_tokens}): "
                 f"{type(parse_error).__name__}. It was not cached. If it was cut off "
                 "(stop_reason 'length'), raise this model's reasoning_reserve_tokens or the "
                 "stage's token limit (generation.max_output_tokens for answers, "
-                "models.<role>.max_tokens otherwise)."
+                "models.<role>.max_tokens otherwise).",
+                namespace=namespace,
+                stop_reason=resp.stop_reason,
+                usage=resp.usage,
             ) from parse_error
         return resp
 

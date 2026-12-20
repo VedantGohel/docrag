@@ -628,6 +628,205 @@ Profile name: `cpu_api` (see `results/env.json`).
   Coca-Cola), 2 repeat an existing question (CEO pay, retailer R&D); 5 accepted. With every
   recommendation followed, the restarted review reaches 150 at exactly 30/37/38/22/15/8 in about
   80 more decisions (simulated from the owner's 103 decisions at the time).
+- **D56 (goldset done; ColQwen2.5 float16 failed its check; Gate 2 for the 25 planned runs;
+  2026-12-14)** The author finished the review: 150 verified questions (text 30, table 37,
+  chart 38, multi_hop 22, numeric 15, unanswerable 8; 182 decisions: 79 accepted, 71 edited,
+  32 rejected; all `verified_by` the author). Checked before it was committed: schema, unique
+  qids and questions, the filing prefix exactly once per question, every gold page and element
+  in layout v3 (29c5c8b1ecc18fe4, read through its enriched parse, 64,883 elements) and on a gold
+  page, numeric answers parse to one number with the scorer: 0 problems. Backed up and committed
+  to results-draft only. **Session A2 version 2** (478654d, a 2 x T4 machine, ColQwen2.5 in
+  float16 on one GPU, 1.84 h): page step ok, 6,344 pages (ColSmol's count) in 95 min; **1 page
+  with NaN/inf** in float16 (ABBV_2024 p90) recomputed in CPU float32 (D54, limit 40). The
+  float16-vs-CPU-float32 check **failed**: on 5 sampled pages the per-page mean patch cosine was
+  **min 0.9895, mean 0.9938** against 0.995, with no NaN/inf but **one near-zero patch (0.048)**.
+  The 0.995 threshold (D54) was set before any float16-vs-float32 measurement existed: the
+  benchmark's float32 candidate had failed on device placement, so this check is the first
+  measurement. **Float16 ColQwen2.5 vectors are kept out of every reported result**: no run uses
+  them and none will. The text embedders and ColSmol passed (cosine 1.000000). **Gate 2** (owner,
+  2026-12-14): passed for the 25 planned runs, since everything they use passed its check;
+  `docrag gate` itself reports NOT passed only for Session A's ColQwen2.5 steps. Budget with 15%
+  headroom (`docrag gate`, worst-case projection for 150 questions): google $5.09 of $7.71
+  allowed, mistral $5.65 of $6.17 allowed (the $8 Mistral ceiling binds before its credit); the
+  balances are ledger estimates (Gemini ~$9.07, Mistral ~$9.26), not read in the consoles; both
+  accounts are prepaid with hard stops, so a credit error is a clean stop, reported, and the run
+  waits for the owner. **ColQwen2.5, separately:** the two-GPU placement bug is fixed and every
+  page re-embedded in **float32** over two T4s (free GPU hours only), which must pass the strict
+  0.9999 check before the ColSmol-vs-ColQwen2.5 vision arm (one extra run, against pipeline_B)
+  may run within the same cost rule.
+- **D57 (ColQwen2.5 in float32: the placement fix and Session A3; 2026-12-14)** The cause of
+  Session A's error (D51): spread over two GPUs (`device_map` auto), colpali-engine's
+  `ColQwen2_5.forward` projects the last hidden states with `custom_text_proj` on the GPU holding
+  the last layers, then multiplies them by the attention mask, which stays on the first GPU with
+  the inputs ("Expected all tensors to be on the same device ... cuda:1 and cuda:0"). The fix: a
+  forward hook moves the projection's output to the inputs' device (`model.device`) before that
+  product (`outputs_to_input_device`, registered only for `device_map` auto); over two GPUs a
+  batch holds 2 pages (`offload.gpu_vision_batch_size_spread`; 4 on one GPU). **Session A3**
+  (`docrag-sa3-colqwen-float32`, GPU, no keys, mounts A2's output, which carries A's): first
+  `vision-bench --only "colqwen2.5 float32"`, a benchmark limited this way replaces every earlier
+  ColQwen2.5 run (kept under "superseded"), so no float16 selection remains and the page step
+  stops at once if float32 does not run; then `embed-all --pages colqwen2.5` in the float32
+  namespace (every page again; A2's float16 vectors stay in the cache under their own namespace,
+  unused) and `embed-validate --only colqwen2.5` at the strict 0.9999. Its check supersedes A2's
+  failed float16 check in embed_validation.json/.md and in `docrag gate` (kept on record under
+  "superseded", no longer counted); A2's one CPU-recomputed float16 page counts neither in a
+  float32 run nor in its check. **Half precision is refused** wherever page vectors are indexed
+  or queried (`get_vision_embedder` raises `HalfPrecisionPages`) and in the gate's vision-arm
+  validation, so float16 ColQwen2.5 cannot enter a result even by accident. **GPU:** one L4
+  (`NvidiaL4X1`, 24 GB, free GPU hours): float32 ColQwen2.5 (about 15 GB of weights) fits on one
+  GPU, and a T4 has no fast float32 path (its tensor cores serve float16 only), so two T4s would
+  take an estimated 6 to 12 h against about 2 h on an L4 (estimates; the benchmark measures it
+  first). If no L4 is free, two T4s with the fix. It runs alongside Session B if Kaggle allows a
+  second GPU session, otherwise after it. The vision arm (pipeline_B with `vision.embedder`
+  colqwen2.5, one extra run against pipeline_B; finished runs are skipped) is added only after
+  A3 passes, from a session that mounts A3, within the cost rule (`docrag gate`: +$0.20 google,
+  +$0.36 mistral, worst case).
+  A3's slug is `docrag-sa3-colqwen-float32`: Kaggle names a new notebook after its title, not
+  after the configured id (it was first configured as `docrag-sa3-colqwen32`); a test now checks
+  that every session's slug is the one its title gives.
+- **D58 (Session B run 1 killed for memory; one Qdrant folder per collection; 2026-12-15)** The
+  owner started Session B from the editor at 04:34 UTC (0bd3f55, 2 x T4, Mistral and Gemini
+  secrets). `index --all-arms` built every index of the sweep from A's cache in 61.6 min (13 text
+  indexes, 11,327 to 34,057 chunks and 0.2 to 0.5 GB each on disk; the ColSmol page index, 6,447
+  pages, 8.5 GB). `ablate --workers 8` printed its plan (25 runs pending, projected $6.01) and was
+  then **killed after 144 s (exit -9, out of memory)** before its first question: embedded
+  (local) Qdrant loads every collection of its folder into memory when a client opens it, and
+  all the sweep's collections shared one folder, so the first run (base, which searches one text
+  index) loaded the others too; the log shows 8 text collections loaded when it was killed.
+  **No API call was made: $0 spent, no run finished**; GPU time 1.95 h. The fix: each collection
+  has its own folder and at most two embedded clients stay open (pipeline C searches a text and a
+  page collection together; the least recently used is closed first), so a run loads only what
+  it searches; the index sizes are read from the collection's own folder. The tests now also
+  keep indexes in their temp folder (a developer's DOCRAG_INDEX_DIR pointed them at the local
+  scratch index). Session B runs again at the fixed commit (its indexes were on the scratch disk
+  and are rebuilt, about 1 h); results stay on results-draft until the owner approves.
+- **D59 (Session A3 passed; the vision arm joins the sweep; 2026-12-15)** Session A3 (0bd3f55)
+  ran 04:35-10:10 UTC alongside Session B's first run, so Kaggle allowed a second GPU session.
+  It was pushed with `--accelerator NvidiaL4X1`, but Kaggle ran it on **2 x T4** (its summary), so
+  the placement fix ran as designed: ColQwen2.5 float32 spread over both GPUs (`device_map` auto).
+  Benchmark (float32 only, 24 pages): ok, 2.40 s/page, no NaN/inf, 755 patches per page, GPU peak
+  8.2 + 7.9 GiB; A's failed float32 run and its float16 run are kept under "superseded".
+  `embed-all`: **6,344 pages** in float32 (the same count as ColSmol) in 307.6 min, no CPU
+  fallback. **Check against CPU float32: passed**, n = 5 pages, per-page mean patch cosine
+  **min 0.99999994, mean 0.99999999**, lowest patch 0.99997, threshold 0.9999, no NaN/inf, no
+  missing page, no patch-count mismatch; A2's failed float16 check (min 0.9895) is kept on
+  record as superseded. The text embedders and ColSmol stay at 1.000000. 5.55 h, $0.
+  `docrag gate`: PASSED, the vision arm included (validation passed; extra google $0.20, mistral
+  $0.36: google $5.29 of $7.71 allowed, mistral $6.01 of $6.17). Since Session B's first run
+  finished no run (D58), the arm joins the sweep itself instead of a later session: the file
+  moves from `configs/ablations_optional/` to `configs/ablations/` (26 runs; ablate runs it last,
+  alphabetically, and skips finished runs), the gate now validates every page embedder a run of
+  the sweep uses, and Session B mounts A3 as well (sources A, A2, A3: only A3's output is
+  copied, as it carries A2's and A's). Same models, prompts, limits and caps; the arm is the one
+  approved extra run, within the cost rule.
+- **D60 (Session B run 2: 9 of 26 runs; no-answers, the sweep goes on, paired tests;
+  2026-12-15)** Session B's second run (2719c45, 2 x T4, 2.21 h): `index --all-arms` ok in
+  71.2 min; `ablate --workers 8` saved **9 runs** (base, chart_caption, chart_none,
+  chart_vlm_table_summary, chunking_fixed/parent/semantic, embedder_bge_small/e5_base; base
+  accuracy 0.667) and then failed (exit 1) 40 s into run 10, **generator_alt**: two Mistral
+  Large 4 answers used the whole 1,024 + 2,048 tokens (stop_reason 'length') and came back as
+  unusable JSON, and the first failed question ended the run and the whole step, so the 16 runs
+  after it never started. No memory stop (D58 held). Spend $0.49 (mistral $0.477, google
+  $0.016): $2.16 in all (google $0.95 of 11, mistral $1.22 of 8); 10 HTTP 429 on Mistral Small,
+  all recovered by retry; calls served mistral 700, google 96. Owner decisions (approved):
+  (1) **the sweep goes on past a failed run** (`run_ablations` records it as failed, finishes
+  the rest and raises `SweepRunsFailed` at the end; `ablate` exits 5 and the Kaggle runner still runs
+  the report, with the session marked not complete; quota, billing,
+  spend-ceiling and time-budget stops still end it at once); (2) **generator_alt gets a
+  4,096-token reasoning reserve** in its arm file, not in base.yaml (every run hash covers every
+  model's settings, so a base.yaml change would have invalidated the 9 finished runs; the
+  generator factor now also covers that key); the answer budget stays 1,024; (3) **an unusable
+  answer is a no-answer**: billed but unusable (`UnusableReply`, cut off or invalid JSON) at the
+  answer stage, it is scored incorrect, never judged, its cost counted, and counted per run
+  (`no_answers` metric, `question_results.no_answer` / `no_answer_reason`, NoAns column in the
+  overview and factor tables); other stages still fail on an unusable reply. Verified before
+  the rerun: the 9 finished runs keep their run hashes, and re-aggregating their stored rows
+  with the new code gives identical metrics and per-category metrics (rows from before D60 read
+  as answered: any unusable reply failed the whole run then). (4) **Paired significance tests
+  vs base** in the report (`results/tables/significance.md/.csv`): exact McNemar on accuracy
+  with a paired bootstrap 95% interval, two-sided paired sign-flip permutation tests on element
+  recall@5, page recall@5, nDCG@10 and MRR, Holm-adjusted across the arms compared with the
+  same run; an arm with `run.reference` is also compared with that run. Fixed seeds, so the
+  report is deterministic. The gate now leaves out runs already saved (local results or
+  Session B's fetched results, uploaded as the resume dataset): remaining 17 runs, google $3.46
+  of $7.70 allowed, mistral $5.22 of $5.77, total $8.68 of $14.31; PASSED.
+- **D61 (the resume dataset's layout; Session B run 3 redoes all 26 runs; 2026-12-15)** Run 3
+  (e61a6a7, running by 16:44 UTC) restored nothing: `docrag kaggle upload resume` sends `results/`
+  as a zip archive and Kaggle unpacked it into the dataset's top level (`runs.duckdb`, `runs/`),
+  while the runner looked only under `results/`. Caught from the console before any API call
+  (the index step makes none). Owner decision: let run 3 redo all 26 runs (about $0.50 more;
+  Mistral worst case $7.87 of the $8 cap accepted, beyond the 15% headroom of the 17-run plan;
+  the code's ceiling stays the hard limit); run 3's 26 runs, one session and one commit, are the
+  official results, and its repeats of the 9 earlier runs (kept in docrag-b-resume and
+  data/kaggle/outputs/B-run2) are a reproducibility check. Fix for later resumes (not in run 3):
+  the runner reads `runs.duckdb` from `results/` or the top level, and a resume dataset that is
+  attached but restores nothing stops the session before any step (it would otherwise redo and
+  pay for every finished run). The same unpacking would scatter an e_resume upload's `cache/` and
+  `processed/` into the top level; that now stops the session too instead of passing silently.
+- **D62 (Session B run 3: 11 of 26 runs, then an OS kill at pipeline B; owner decisions and
+  checks; 2026-12-20)** Run 3 (e61a6a7, T4 x2, 2026-12-15) saved 11 runs: base, chart_caption,
+  chart_none, chart_vlm_table_summary, chunking_fixed, chunking_parent, chunking_semantic,
+  embedder_bge_small, embedder_e5_base, generator_alt and naive_baseline. The OS then killed it
+  (exit -9) as pipeline_B opened its page index. Embedded Qdrant reloads a multivector
+  collection as Python lists, then float64 arrays: about 50 bytes per stored float at peak
+  (measured), so ~47 GB for ColSmol's 8.53 GB collection and ~31 GB for ColQwen2.5's 5.67 GB, on
+  a ~30 GB machine. Run 3 spent $1.1757; total $3.3390 (Google $0.9685, Mistral $2.3705); 46
+  Mistral HTTP 429s, all recovered. generator_alt has 2 no-answers (c0009, c0184, cut off at
+  5,120 output tokens), scored incorrect under D60's rule. Owner decisions: the official results
+  are run 3's 11 runs plus the other 15 from run 4 at the fix commit (D63); caps unchanged.
+  Checks before the fix, accepted by the owner's advisor:
+  (1a) chart_caption equals chart_none on this goldset: 33 of the 407 figures have caption text,
+  no figure chunk reaches the top 5 of any question in either run, and the 150 answers are
+  identical; it stays in the sweep, reported as a finding.
+  (1b) naive_baseline parses one element per page (`<doc>:p<N>:text0`); only 6 of the 185 gold
+  element ids have that form, so its element recall, nDCG@10 and MRR are not comparable (n/a);
+  it is compared on page recall (@1 0.264 vs base 0.444; @5 0.503 vs 0.739).
+  (1c) Run 2 vs run 3 on the 9 runs both made (`results/reproducibility_run2_vs_run3.md`, with the
+  results): retrieval identical in 1,350 of 1,350 questions; answers identical in 1,115 (82.6%);
+  25 verdicts changed, all from the answerer; the judge scored the 360 answers that were
+  identical in both runs the same (0 changes); accuracy within +-0.007 per run. The Mistral
+  answerer is not deterministic at temperature 0 (about +-1 question per run).
+  (1d) The Holm paragraph in METHODOLOGY was first written in e61a6a7, after run 2's results, so
+  it was not pre-specified. Pre-specified on 2026-09-18: pipelines are compared on page recall,
+  the naive baseline anchors every comparison, arms within the noise are listed. Owner's rule:
+  Holm over all 25 non-base arms vs base, one family per metric, raw p shown; vision_colqwen vs
+  pipeline_B is a family of one (raw p). Run 3's LLM reply cache lived on its scratch disk and is
+  not in its output, so run 4 starts without it: run-4-vs-base comparisons carry cross-session
+  answerer noise of about +-1 question.
+- **D63 (page files replace embedded Qdrant for the two page indexes; run 4's setup;
+  2026-12-20)** Owner-approved fix for D62's kill.
+  - Page index: one float32 file per page embedder (ColSmol for pipelines B and C, ColQwen2.5 for
+    vision_colqwen; `index/page_file.py`): `vectors.f32` (every page's patch vectors, rows
+    L2-normalized as Qdrant's upsert does), `offsets.npy` and `manifest.json` (dim, dtype, page
+    and patch counts, SHA-256 of each file, the source session and its report's SHA-256). Text
+    indexes stay in Qdrant.
+  - Search: exact cosine MaxSim over every page, computed as Qdrant's local mode does (stored
+    rows renormalized in float32, the query normalized in float64), read from disk in memory-
+    mapped windows of at most 256 MB; equal scores ranked by page order (Qdrant's order among
+    ties was arbitrary). Tested against embedded Qdrant on random, un-normalized vectors of
+    varied lengths with exact ties: same top-k ids, scores within 1e-5.
+  - Sources: the build takes every vector from the cache and computes none when a source is
+    declared (`page_sources` in configs/kaggle.yaml): ColSmol from Session A, ColQwen2.5 only from
+    A3's float32 vectors. The runner reads each session's own report and stops before step 1 for
+    anything but float32, a `@float16` namespace or CPU-fallback pages; the build also checks the
+    model id and that the distinct page images equal the report's page count (6,344).
+  - Isolation: pipeline_B, pipeline_C and vision_colqwen run first, each in a child process
+    (`eval/isolation.py`). An OS kill becomes a FAILED run (`results/runs/failed/`, with the
+    signal and peak RSS); the sweep, report and demo go on. Every run's metadata
+    (`runs.run_meta_json`, `summary.run_meta` in its JSON): process, exit code, peak RSS (wait4
+    ru_maxrss; RUSAGE_CHILDREN), content-cache hits and misses per namespace; report table
+    `run_processes.md`.
+  - Run 4: run 3's 11 runs go up as a new dataset, docrag-b-resume-run3 (run 2's docrag-b-resume
+    stays as it is and can no longer be versioned). B's `resume_runs` lists run 3's 11 run IDs;
+    the session stops before step 1 unless exactly those are restored. `index` and the new
+    `preflight` step run without API keys. `docrag preflight` (`eval/preflight.py`) checks the
+    restored runs and counts the cache entries, compares the page search with embedded Qdrant on
+    the real vectors of two filings (20 goldset questions, top 10, scores within 1e-4), recomputes
+    base's retrieval for all 150 questions against the official base run, and runs a memory
+    smoke on each page file. Results go to `results/parity/`; a failed check exits 6 and stops the
+    session before any API call.
+  - No config key was added, so no run ID changed: `tests/test_run_ids.py` pins all 26 (run 3's
+    11 and the 15 of its plan table).
 
 ## Phase log
 

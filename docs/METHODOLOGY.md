@@ -140,6 +140,18 @@ Retrieval (answerable questions only): element-level recall@k and page-level rec
 k in {1, 3, 5, 10}, nDCG@10 (binary relevance, ideal DCG over min(|gold|, k) slots), MRR.
 For pipeline B a retrieved page carries every element on that page, so element recall for B
 is a page-level quantity by construction; compare pipelines on page recall.
+The naive baseline parses one element per page (PyMuPDF text, ids `<doc>:p<N>:text0`), so its
+element ids cannot match the layout parse's gold ids (6 of 185 have that form): its element
+recall, nDCG@10 and MRR are not comparable and are reported as n/a; it is compared on page
+recall (PROGRESS.md D62).
+
+Page search (pipelines B and C, the vision arm): a page is a set of patch vectors, and its score
+is MaxSim, the sum over the query's token vectors of the best cosine with any of the page's
+patch vectors. It is computed exactly over every page of the corpus, with no approximate
+index. Since D63 the vectors are read from one float32 file per page embedder instead of
+embedded Qdrant, with the same arithmetic as Qdrant's cosine MaxSim (tested: same top-k pages,
+scores within 1e-5; checked on the real vectors before run 4). Equal scores are ranked by page
+order.
 
 Generation: numeric exact match with the question's relative tolerance (default 1%),
 tolerant of 1e3/1e6/1e9 scale differences; boolean match; LLM judge for string answers;
@@ -148,10 +160,30 @@ refusal accuracy on unanswerables; false-refusal rate on answerables; citation p
 question correct when its type-appropriate check passes; unanswerables count as correct only
 when the system refused.
 
+No-answers: an answerer reply that was billed but is unusable (cut off by the token cap,
+invalid JSON) is a no-answer. It counts as incorrect whatever the question type (an
+unanswerable included: it is not a refusal), is never sent to the judge, keeps its cost, and is
+counted per run (`NoAns` in the report). Retrieval metrics for that question are scored as
+usual, since retrieval happened. A run with no-answers is still a complete run (PROGRESS.md D60).
+
 Systems: p50/p95 end-to-end latency, cost per query (from token usage at configured prices),
 index size, ingestion wall-clock.
 
 Every run row stores per-category breakdowns; report tables never show aggregates alone.
+
+Significance (`results/tables/significance.md`): every run is compared with base on the same
+verified questions (paired). Accuracy uses the exact McNemar test on the discordant questions
+(one run right, the other wrong) with a paired bootstrap 95% interval for the difference; the
+retrieval metrics (element and page recall@5, nDCG@10, MRR) use a two-sided paired sign-flip
+permutation test (10,000 resamples). p-values are Holm-adjusted over all 25 non-base arms
+compared with base, one family per metric, and the raw p is shown next to them. This family was
+set by the owner on 2026-12-20 (PROGRESS.md D62); the Holm paragraph was first written after
+run 2's results, so it is not a pre-registered choice. The vision arm vs pipeline B (ColQwen2.5
+vs ColSmol, `run.reference`) is a separate family of one (raw p). Resampling uses fixed seeds.
+Eleven runs, base among them, come from Session B run 3 and the other 15 from run 4, a
+separate session. The Mistral answerer is not deterministic at temperature 0 (about +-1
+question per run between sessions with identical retrieval and prompts), so a run-4 arm vs
+base carries that noise.
 
 ## 6. Judge validation
 

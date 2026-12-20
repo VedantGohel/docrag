@@ -207,6 +207,8 @@ def test_report_file_inventory(synthetic: dict[str, Any]) -> None:
         "judge_validation.md",
         "judge_validation.json",
         "runs.json",
+        "significance.md",
+        "significance.csv",
     }
     expected |= {f"factor_{f}.csv" for f in FACTOR_GROUPS}
     for metric in ("accuracy", "element_recall_at_5", "page_recall_at_5", "citation_precision"):
@@ -354,3 +356,12 @@ def test_an_arm_with_a_reference_is_compared_with_that_arm() -> None:
     tables = factor_tables(runs)
     assert [r[0] for r in tables["pipeline"][1]] == ["base", "pipeline_B"]
     assert [r[0] for r in tables["vision_embedder"][1]] == ["pipeline_B", "vision_colqwen"]
+
+
+def test_significance_compares_every_arm_with_base(synthetic: dict[str, Any]) -> None:
+    text = (synthetic["out"] / "tables" / "significance.md").read_text(encoding="utf-8")
+    rows = [line.split("|")[1:4] for line in text.splitlines() if line.startswith("| ")][1:]
+    pairs = {(r[0].strip(), r[2].strip()) for r in rows}
+    arms = {name for name, _, _ in synthetic["arms"] if name != "base"}
+    assert {a for a, vs in pairs if vs == "base"} == arms
+    assert ("vision_colqwen", "pipeline_B") in pairs  # an arm with a reference: that run too

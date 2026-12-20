@@ -26,6 +26,17 @@ from tests.test_integration import corpus  # noqa: F401  (fixture re-export)
 SECRET_VALUE = "sk-test-not-a-real-key-123"
 
 
+def test_every_session_slug_is_the_one_kaggle_derives_from_its_title() -> None:
+    """Kaggle names a new notebook after its title, not after the id in kernel-metadata.json:
+    A3 was pushed as docrag-sa3-colqwen32 and created as docrag-sa3-colqwen-float32, so status,
+    fetch and later sessions mounting it looked for a notebook that did not exist."""
+    import re
+
+    for name, s in load_remote_config().sessions.items():
+        derived = re.sub(r"[^a-z0-9]+", "-", s.title.lower()).strip("-")
+        assert s.slug == derived, f"session {name}: slug {s.slug}, title gives {derived}"
+
+
 def test_sessions_config_is_valid() -> None:
     cfg = load_remote_config()
     s0 = cfg.session("0")
@@ -36,7 +47,14 @@ def test_sessions_config_is_valid() -> None:
     a2 = cfg.session("A2")  # Session A's two unfinished ColQwen2.5 steps, from A's output
     assert a2.gpu and a2.sources == ["A"] and a2.completes == "A" and not a2.required_secrets
     assert a2.steps == cfg.session("A").steps[-2:]
-    assert cfg.session("B").sources == ["A", "A2"]
+    # the same two steps in float32 (D57), after a float32-only benchmark, from A2's output
+    a3 = cfg.session("A3")
+    assert a3.gpu and a3.sources == ["A2"] and a3.completes == "A" and not a3.required_secrets
+    assert a3.steps == [["vision-bench", "--only", "colqwen2.5 float32"], *a2.steps]
+    assert "results/tables/vision_bench.json" in a3.summary_files
+    assert a3.time_budget_hours <= 12.0  # Kaggle's GPU session limit
+    assert cfg.session("B").sources == ["A", "A2", "A3"]  # A3: float32 ColQwen2.5 pages
+    assert runner.carried_sources(cfg, cfg.session("B")) == {"A": "A2", "A2": "A3"}
     assert set(e.required_secrets) == {"MISTRAL_API_KEY", "GEMINI_API_KEY"}
     g2 = cfg.session("G2")  # candidates round 2: Gemini only, from E's output, CPU
     assert not g2.gpu and g2.sources == ["E"] and g2.required_secrets == ["GEMINI_API_KEY"]
@@ -167,11 +185,13 @@ def test_sources_are_copied_without_their_ledgers(tmp_path: Path) -> None:
     assert not (work / "data/cache/spend").exists() and not (work / "data/cache/usage").exists()
 
 
-def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path) -> None:
+@pytest.mark.parametrize("layout", ["results/", ""])
+def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path, layout: str) -> None:
     """Session B: data and cache on scratch, results in the output, the eval set where the
-    config reads it, the resume dataset's runs restored. Session A (marked incomplete: its
-    ColQwen2.5 step failed) and A2 are both mounted; A's data comes with A2's output, which
-    started from a copy of it, so it is not copied twice."""
+    config reads it, the resume dataset's runs restored (from results/ as staged, or from the
+    top level, where Kaggle unpacked the upload's results.zip in run 3, D61). Session A (marked incomplete: its
+    ColQwen2.5 step failed), A2 and A3 are all mounted; A's data comes with A2's output and
+    A2's with A3's, each started from a copy of the one before, so only A3's is copied."""
     repo, inputs = tmp_path / "repo", tmp_path / "input"
     work, scratch = tmp_path / "working", tmp_path / "scratch"
     files = {
@@ -183,11 +203,16 @@ def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path) -> None:
         "docrag-sa2-colqwen/summary.json": '{"complete": true}',
         "docrag-sa2-colqwen/data/cache/content/cache.db": "vectors + colqwen",
         "docrag-sa2-colqwen/data/cache/spend/cache.db": "ledger",
+        "docrag-sa2-colqwen/data/only-in-a2.txt": "never copied from A2",
         "docrag-sa2-colqwen/results/tables/embed_validation.md": "ok + colqwen",
+        "docrag-sa3-colqwen-float32/summary.json": '{"complete": true}',
+        "docrag-sa3-colqwen-float32/data/cache/content/cache.db": "vectors + colqwen float32",
+        "docrag-sa3-colqwen-float32/data/cache/spend/cache.db": "ledger",
+        "docrag-sa3-colqwen-float32/results/tables/embed_validation.md": "ok + colqwen float32",
         "docrag-eval/goldset.jsonl": '{"qid": "q1"}\n{"qid": "q2"}\n',
         "docrag-eval/chart_labels.json": '{"c1": {}}',
-        "docrag-b-resume/results/runs.duckdb": "db",
-        "docrag-b-resume/results/runs/base.json": "{}",
+        f"docrag-b-resume-run3/{layout}runs.duckdb": "db",
+        f"docrag-b-resume-run3/{layout}runs/base.json": "{}",
     }
     for rel, text in files.items():
         (inputs / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -195,14 +220,18 @@ def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path) -> None:
     cfg = load_remote_config()
     s = cfg.sessions["B"]
     s.steps, s.gpu, s.datasets = [["config", "show"]], False, ["state", "eval"]
+    s.resume_runs, s.page_sources = [], {}  # tested on their own (test_preflight.py)
     summary = runner.main("B", cfg=cfg, input_root=inputs, work=work, repo=repo, scratch=scratch)
     get_settings.cache_clear()
 
     assert summary["complete"]
-    assert runner.carried_sources(cfg, s) == {"A": "A2"}
-    assert (scratch / "data/cache/content/cache.db").read_text("utf-8") == "vectors + colqwen"
-    assert not (scratch / "data/only-in-a.txt").exists()  # A's data came with A2's output
-    assert (work / "results/tables/embed_validation.md").read_text("utf-8") == "ok + colqwen"
+    assert runner.carried_sources(cfg, s) == {"A": "A2", "A2": "A3"}
+    content = (scratch / "data/cache/content/cache.db").read_text("utf-8")
+    assert content == "vectors + colqwen float32"
+    assert not (scratch / "data/only-in-a.txt").exists()  # A's data came with A3's output
+    assert not (scratch / "data/only-in-a2.txt").exists()  # and A2's
+    validation = (work / "results/tables/embed_validation.md").read_text("utf-8")
+    assert validation == "ok + colqwen float32"
     spend = scratch / "data/cache/spend/cache.db"  # ledgers are merged, never copied
     assert not spend.exists() or spend.read_bytes() != b"ledger"
     assert not (work / "data").exists()  # nothing big in the output
@@ -213,6 +242,41 @@ def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path) -> None:
     assert summary["resumed"] == ["runs.duckdb", "runs"]
     assert (work / "results/runs/base.json").exists()
     assert set(summary["disk"]) == {"output", "scratch"}
+
+
+def test_resume_results_are_found_in_either_layout(tmp_path: Path) -> None:
+    staged, unpacked, empty = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    for d in (staged / "results", unpacked, empty):
+        d.mkdir(parents=True)
+    (staged / "results" / "runs.duckdb").write_text("db", encoding="utf-8")
+    (unpacked / "runs.duckdb").write_text("db", encoding="utf-8")
+    (empty / "readme.txt").write_text("x", encoding="utf-8")
+    assert runner.resume_results_dir(staged) == staged / "results"
+    assert runner.resume_results_dir(unpacked) == unpacked
+    assert runner.resume_results_dir(empty) is None
+
+
+def test_an_attached_resume_dataset_that_restores_nothing_stops_the_session(
+    tmp_path: Path,
+) -> None:
+    """Restoring nothing would quietly redo, and pay for, every finished run (run 3, D61)."""
+    repo, inputs = tmp_path / "repo", tmp_path / "input"
+    work, scratch = tmp_path / "working", tmp_path / "scratch"
+    files = {
+        "docrag-eval/goldset.jsonl": '{"qid": "q1"}\n',
+        "docrag-eval/chart_labels.json": "{}",
+        "docrag-b-resume-run3/somewhere/else/runs.duckdb": "db",
+    }
+    for rel, text in files.items():
+        (inputs / rel).parent.mkdir(parents=True, exist_ok=True)
+        (inputs / rel).write_text(text, encoding="utf-8")
+    cfg = load_remote_config()
+    s = cfg.sessions["B"]
+    s.steps, s.gpu, s.datasets, s.sources = [["config", "show"]], False, ["state", "eval"], []
+    s.resume_runs, s.page_sources = [], {}
+    with pytest.raises(RuntimeError, match="holds nothing to restore"):
+        runner.main("B", cfg=cfg, input_root=inputs, work=work, repo=repo, scratch=scratch)
+    get_settings.cache_clear()
 
 
 def test_scratch_refuses_to_start_a_copy_that_cannot_fit(
@@ -389,6 +453,28 @@ def test_exit_codes_are_reported_honestly() -> None:
     assert runner.step_status(2, True) == "stopped: spend ceiling"
     assert runner.step_status(2, False) == "failed"  # click usage errors also exit 2
     assert runner.step_status(1, False) == "failed"
+    assert runner.step_status(5, False) == "finished: some runs failed"  # D60
+
+
+def test_failed_runs_do_not_stop_the_later_steps(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ablate exits 5 when some runs failed and the others were saved (D60): the report still
+    runs, and the session is not complete."""
+    import os
+    import sys
+
+    codes = iter([5, 0])
+    monkeypatch.setattr(
+        runner,
+        "step_command",
+        lambda args: [sys.executable, "-c", f"raise SystemExit({next(codes)})"],
+    )
+    res = runner.run_steps(_two_step_session(), dict(os.environ), tmp_path / "logs")
+    assert [(r["status"], r["exit_code"]) for r in res] == [
+        ("finished: some runs failed", 5),
+        ("ok", 0),
+    ]
 
 
 def test_review_fetch_downloads_only_the_pack(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -435,14 +521,20 @@ def test_session_b_needs_the_eval_set_and_attaches_resume_only_when_asked(
     meta_path = kg.staging_root() / "sessions" / "B" / "kernel-metadata.json"
     meta = json.loads(meta_path.read_text())
     assert "someone/docrag-eval" in meta["dataset_sources"]
-    assert "someone/docrag-b-resume" not in meta["dataset_sources"]
-    assert meta["kernel_sources"] == ["someone/docrag-sa-embed", "someone/docrag-sa2-colqwen"]
-    with pytest.raises(kg.KaggleError, match="upload resume"):
+    assert "someone/docrag-b-resume-run3" not in meta["dataset_sources"]
+    assert meta["kernel_sources"] == [
+        "someone/docrag-sa-embed",
+        "someone/docrag-sa2-colqwen",
+        "someone/docrag-sa3-colqwen-float32",
+    ]
+    fake.existing.add("someone/docrag-b-resume")  # run 2's: no longer B's resume dataset
+    with pytest.raises(kg.KaggleError, match="upload resume_run3"):
         kg.push("B", resume=True)
-    fake.existing.add("someone/docrag-b-resume")
+    fake.existing.add("someone/docrag-b-resume-run3")
     assert kg.push("B", resume=True)["resume"] is True
     meta = json.loads(meta_path.read_text())
-    assert "someone/docrag-b-resume" in meta["dataset_sources"]
+    assert "someone/docrag-b-resume-run3" in meta["dataset_sources"]
+    assert "someone/docrag-b-resume" not in meta["dataset_sources"]
 
 
 def test_upload_eval_stages_only_the_goldset_and_the_labels(
@@ -470,7 +562,9 @@ def test_upload_eval_stages_only_the_goldset_and_the_labels(
     assert (kg.staging_root() / "datasets" / "docrag-eval.uploaded.json").exists()
     assert (ev / "candidates.jsonl").exists()  # local files are read, never moved
     with pytest.raises(FileNotFoundError, match="fetch B --large"):
-        kg.upload("resume")
+        kg.upload("resume_run3")
+    with pytest.raises(kg.KaggleError, match="cannot upload 'resume'"):
+        kg.upload("resume")  # run 2's dataset is never versioned again (D63)
 
 
 def test_a_session_that_needs_keys_is_never_started_from_the_cli(

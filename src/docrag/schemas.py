@@ -317,6 +317,9 @@ class QueryResult(Model):
     input_tokens: int = 0  # query transform + answer generation
     output_tokens: int = 0
     transformed_queries: list[str] = Field(default_factory=list)
+    # Why the answerer gave no usable reply (cut off by its token cap, invalid JSON); None when
+    # it answered. Such a question is scored as a no-answer: incorrect (PROGRESS.md D60).
+    no_answer: str | None = None
 
 
 class QuestionScore(Model):
@@ -347,6 +350,9 @@ class QuestionScore(Model):
     judge_input_tokens: int = 0
     judge_output_tokens: int = 0
     retrieved_ids: list[str] = Field(default_factory=list)
+    # The answerer's reply was unusable (D60): scored incorrect, never judged
+    no_answer: bool = False
+    no_answer_reason: str | None = None
 
 
 class RunSummary(Model):

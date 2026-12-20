@@ -7,8 +7,15 @@ from typing import Any
 
 import pytest
 
-from docrag.config import DEFAULT_BASE_CONFIG, arm_factor, get_settings, load_config
-from docrag.gate import VISION_ARM, run_gate
+from docrag import gate
+from docrag.config import (
+    DEFAULT_BASE_CONFIG,
+    arm_factor,
+    get_settings,
+    list_ablation_files,
+    load_config,
+)
+from docrag.gate import run_gate, vision_arm_file
 from tests.test_next_step import DONE, _inline, _session
 from tests.test_status import _write
 
@@ -67,8 +74,9 @@ def test_everything_ready_passes_with_the_vision_arm() -> None:
     google = next(r for r in res["budget"] if r["family"] == "google")
     # remaining = min(credit 10.0, ceiling 11) - 2.5 spent; 15% headroom
     assert google["limit_usd"] == 10.0 and google["allowed_usd"] == pytest.approx(0.85 * 7.5)
+    # the vision arm is one of the sweep's runs (D59): checked with it, nothing apart
     arm = res["vision_arm"]
-    assert arm["ok"] and arm["extra_usd"]["mistral"] > 0 and arm["extra_usd"]["google"] > 0
+    assert arm["in_sweep"] and arm["ok"] and "extra_usd" not in arm
     saved = json.loads((get_settings().data_dir / "kaggle" / "gate.json").read_text("utf-8"))
     assert saved["sweep_ok"] is True
 
@@ -103,21 +111,29 @@ def test_budget_needs_headroom_on_every_provider() -> None:
     assert res["vision_arm"]["ok"] is False
 
 
-def test_the_vision_arm_needs_its_own_budget_room() -> None:
+def test_a_waiting_vision_arm_needs_its_own_budget_room(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """As it was before D59, while the arm waited in configs/ablations_optional/."""
+    monkeypatch.setattr(gate, "VISION_ARM", vision_arm_file())
+    monkeypatch.setattr(gate, "VISION_ARM_IN_SWEEP", tmp_path / "not-in-the-sweep.yaml")
     inline = _ready()
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
+    arm = res["vision_arm"]
+    assert arm["ok"] and arm["extra_usd"]["mistral"] > 0 and arm["extra_usd"]["google"] > 0
     tight = {"google": 0.85 * 7.5 - 0.001, "mistral": 1.0}  # the sweep fits, sweep + arm not
     res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=tight, inline=inline)
     assert res["sweep_ok"] and res["vision_arm"]["ok"] is False
 
 
 def test_vision_arm_is_one_factor_against_pipeline_b() -> None:
+    assert vision_arm_file() in list_ablation_files()  # in the sweep since D59
+    assert gate.sweep_page_embedders(DEFAULT_BASE_CONFIG) == ["colqwen2.5", "colsmol-256m"]
     base = load_config(DEFAULT_BASE_CONFIG)
-    arm = load_config(DEFAULT_BASE_CONFIG, [VISION_ARM])
+    arm = load_config(DEFAULT_BASE_CONFIG, [vision_arm_file()])
     assert arm_factor(DEFAULT_BASE_CONFIG, base, arm) == "vision_embedder"
     assert arm.run.reference == "pipeline_B" and arm.vision.embedder == "colqwen2.5"
-    ref = load_config(
-        DEFAULT_BASE_CONFIG, [VISION_ARM.parent.parent / "ablations" / "pipeline_B.yaml"]
-    )
+    ref = load_config(DEFAULT_BASE_CONFIG, [vision_arm_file().parent / "pipeline_B.yaml"])
     assert arm.vision_index_signature() != ref.vision_index_signature()
     assert arm.run_hash() != ref.run_hash()
 
@@ -132,6 +148,10 @@ A_STEPS = [  # Session A as it ran (2026-12-11): its ColQwen2.5 page step failed
 A2_STEPS = [
     {"step": "docrag embed-all --pages colqwen2.5", "status": "ok"},
     {"step": "docrag embed-validate --only colqwen2.5", "status": "ok"},
+]
+A3_STEPS = [
+    {"step": "docrag vision-bench --only colqwen2.5 float32", "status": "ok"},
+    *A2_STEPS,
 ]
 
 
@@ -157,8 +177,9 @@ def test_session_a_counts_as_complete_once_a2_ran_what_it_left_undone() -> None:
     assert not a["ok"] and "embed-all --pages colqwen2.5" in a["detail"]
     assert "embed-validate --only colqwen2.5" in a["detail"] and "A2" in a["detail"]
 
-    # A2 ran both: A is complete; the ColQwen2.5 check is read from A2's output (float16 vs CPU
-    # float32), and the failed float32 benchmark candidate does not count against it
+    # A2 ran both: A is complete; the ColQwen2.5 check is read from A2's output. The vision arm
+    # is one of the sweep's runs (D59), and even a float16 check that passes fails the sweep's
+    # validation: page vectors in half precision stay out of every result (PROGRESS.md D56)
     _session("A2", pushed=True, started=True, summary={"complete": True, "steps": A2_STEPS})
     qwen = {"pages colqwen2.5 (float16 vs CPU float32)": {"passed": True, "min": 0.9991}}
     _write(
@@ -168,18 +189,43 @@ def test_session_a_counts_as_complete_once_a2_ran_what_it_left_undone() -> None:
     res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
     by = _by_name(res)
     assert by["session A"]["ok"] and "complete with session A2" in by["session A"]["detail"]
-    assert res["sweep_ok"], res["checks"]
-    assert res["vision_arm"]["validation"] == "passed" and res["vision_arm"]["ok"]
+    assert [c["check"] for c in res["checks"] if not c["ok"]] == ["Session A validation"]
+    assert "colqwen2.5: float16 on the GPU" in by["Session A validation"]["detail"]
+    assert not res["sweep_ok"] and not res["vision_arm"]["ok"]
 
-    # a float16 check below its threshold keeps the vision arm out, not the sweep
-    qwen_bad = {"pages colqwen2.5 (float16 vs CPU float32)": {"passed": False, "min": 0.98}}
+    # as A2 ran (D56): below the float16 threshold as well
+    qwen_bad = {"pages colqwen2.5 (float16 vs CPU float32)": {"passed": False, "min": 0.9895}}
     _write(
         out / "A2" / "results" / "tables" / "embed_validation.json",
         json.dumps({"checks": {**texts, **smol, **qwen_bad}}),
     )
     res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
-    assert res["sweep_ok"] and not res["vision_arm"]["ok"]
-    assert "colqwen2.5 (min cosine 0.980000)" in res["vision_arm"]["validation"]
+    assert not res["sweep_ok"]
+    assert "colqwen2.5 (min cosine 0.989500)" in _by_name(res)["Session A validation"]["detail"]
+
+    # A3 re-ran both in float32 (D57): its float32-only benchmark and its check at 0.9999
+    # supersede A2's float16 ones, so the sweep may run, the vision arm with it
+    _session("A3", pushed=True, started=True, summary={"complete": True, "steps": A3_STEPS})
+    a3 = out / "A3" / "results" / "tables"
+    spread_ok = {**A_BENCH[1], "status": "ok", "seconds_per_page": 3.1, "nonfinite_pages": 0}
+    _write(
+        a3 / "vision_bench.json",
+        json.dumps({"runs": [A_BENCH[0], spread_ok], "superseded": A_BENCH[1:]}),
+    )
+    qwen32 = {"pages colqwen2.5": {"passed": True, "min": 0.99996}}
+    _write(a3 / "embed_validation.json", json.dumps({"checks": {**texts, **smol, **qwen32}}))
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
+    assert res["sweep_ok"], res["checks"]
+    assert _by_name(res)["Session A validation"]["detail"] == "passed"
+    assert res["vision_arm"]["in_sweep"] and res["vision_arm"]["ok"]
+
+    # a float32 check below 0.9999 keeps it out
+    qwen32_bad = {"pages colqwen2.5": {"passed": False, "min": 0.9995}}
+    _write(a3 / "embed_validation.json", json.dumps({"checks": {**texts, **smol, **qwen32_bad}}))
+    res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
+    assert not res["sweep_ok"]
+    detail = _by_name(res)["Session A validation"]["detail"]
+    assert "colqwen2.5 (min cosine 0.999500)" in detail and "float16" not in detail
 
 
 def test_a_page_embedder_with_no_working_gpu_configuration_fails_validation() -> None:
@@ -201,5 +247,6 @@ def test_a_page_embedder_with_no_working_gpu_configuration_fails_validation() ->
     out = get_settings().data_dir / "kaggle" / "outputs"
     _write(out / "A" / "results" / "tables" / "vision_bench.json", json.dumps({"runs": bench}))
     res = run_gate(DEFAULT_BASE_CONFIG, spend=SPEND, sweep=SWEEP, inline=inline)
-    assert res["sweep_ok"]  # ColSmol works: the sweep is not affected
-    assert "colqwen2.5 benchmark: no working GPU configuration" in res["vision_arm"]["validation"]
+    assert not res["sweep_ok"]  # the vision arm, one of the sweep's runs, uses ColQwen2.5
+    detail = _by_name(res)["Session A validation"]["detail"]
+    assert "colqwen2.5 benchmark: no working GPU configuration" in detail

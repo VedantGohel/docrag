@@ -19,6 +19,7 @@ from docrag.config import (
     PAID_BASE_CONFIG,
     LLMModelConfig,
     ablation_factor,
+    arm_factor,
     get_settings,
     list_ablation_files,
     load_config,
@@ -110,7 +111,7 @@ def test_every_arm_resolves_against_both_bases(base: Path) -> None:
         arm = load_config(base, [f])
         if arm.run.arm_kind == "baseline":
             continue
-        assert ablation_factor(base_cfg, arm)
+        assert arm_factor(base, base_cfg, arm)  # against run.reference if set
         assert arm.run_hash() not in seen
         seen.add(arm.run_hash())
     alt = load_config(base, [f for f in list_ablation_files() if f.stem == "generator_alt"])

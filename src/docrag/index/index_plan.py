@@ -1,7 +1,7 @@
 """Index workload of the full sweep: CPU time and disk for every text index and the vision index.
 
 ``docrag index-plan`` answers "how long will the local (CPU) indexing take, and where should it
-go": it enumerates the distinct text indexes the 25 runs need (one per index signature), chunks
+go": it enumerates the distinct text indexes the sweep's runs need (one per index signature), chunks
 every filing in memory under each, and counts the embedding work that is really left after the
 content cache: embeddings are keyed by (model, text), so a chunk that several indexes share is
 embedded once. Semantic chunking also embeds every sentence. With ``--measure`` it times each
@@ -89,7 +89,8 @@ class IndexPlan:
 def sweep_configs(
     base: Path, inline: dict[str, Any] | None = None
 ) -> list[tuple[str, PipelineConfig]]:
-    """The 25 runs of the full sweep: base plus every arm file, as ``docrag ablate`` runs them."""
+    """The runs of the full sweep (26: base plus every arm file, the vision arm included since
+    D59), as ``docrag ablate`` runs them."""
     base_cfg = load_config(base, inline={"run.arm_kind": "base", **(inline or {})})
     return [("base", base_cfg)] + [
         (f.stem, load_config(base, [f], inline)) for f in list_ablation_files()

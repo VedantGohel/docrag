@@ -14,9 +14,11 @@ Session B without asking, checked from files on this laptop (read-only).
   min(usable credit ``planning.provider_credit_usd``, family spend ceiling) - spend so far;
   the total ceiling is checked the same way.
 
-The optional ColQwen2.5 vision arm (``configs/ablations_optional/vision_colqwen.yaml``) passes
-only if the sweep plus its extra cost passes the same budget rule and its page embeddings were
-validated too.
+The ColQwen2.5 vision arm (``vision_colqwen.yaml``) waited in ``configs/ablations_optional/``:
+there it passes only if the sweep plus its extra cost passes the same budget rule and its page
+embeddings were validated too. It joined the sweep (``configs/ablations/``, PROGRESS.md D59), so
+its cost is part of the sweep's projection and its page embedder part of the sweep's validation:
+every page embedder a run of the sweep uses is checked.
 """
 
 from __future__ import annotations
@@ -29,7 +31,60 @@ from docrag.config import REPO_ROOT, PipelineConfig, get_settings, load_config
 from docrag.utils.cost import estimate_text
 
 OPTIONAL_ARMS = REPO_ROOT / "configs" / "ablations_optional"
-VISION_ARM = OPTIONAL_ARMS / "vision_colqwen.yaml"
+VISION_ARM = OPTIONAL_ARMS / "vision_colqwen.yaml"  # while it waits outside the sweep
+VISION_ARM_IN_SWEEP = REPO_ROOT / "configs" / "ablations" / "vision_colqwen.yaml"
+
+
+def vision_arm_file() -> Path:
+    """The vision arm's config, in the sweep or still waiting outside it."""
+    return VISION_ARM_IN_SWEEP if VISION_ARM_IN_SWEEP.exists() else VISION_ARM
+
+
+def sweep_page_embedders(base: Path, inline: dict[str, Any] | None = None) -> list[str]:
+    """The page embedders the sweep's runs use (pipelines B and C), and the base config's."""
+    from docrag.index.index_plan import sweep_configs
+
+    runs = sweep_configs(base, inline)
+    used = {c.vision.embedder for _, c in runs if c.pipeline in ("B", "C")}
+    return sorted(used | {runs[0][1].vision.embedder})
+
+
+def finished_runs(base: Path, inline: dict[str, Any] | None = None) -> list[str]:
+    """The sweep's runs already saved, by run hash: in the local results database or in
+    Session B's fetched results (what `docrag kaggle upload resume` sends, so the rerun skips
+    them). The gate does not cost them again (D60)."""
+    from docrag.eval import results_db
+    from docrag.index.index_plan import sweep_configs
+
+    hashes: set[str] = set()
+    for path in (get_settings().runs_db, _outputs("B") / "results" / "runs.duckdb"):
+        con = results_db.connect_read_only(path)
+        if con is None:
+            continue
+        try:
+            hashes |= {
+                r[0] for r in con.execute("SELECT run_hash FROM runs WHERE NOT stub").fetchall()
+            }
+        finally:
+            con.close()
+    return [name for name, c in sweep_configs(base, inline) if c.run_hash() in hashes]
+
+
+def finished_cost_by_family(
+    base: Path, cfg: PipelineConfig, names: list[str], inline: dict[str, Any] | None = None
+) -> dict[str, float]:
+    """The worst-case cost the sweep's projection holds for runs that are already done."""
+    from docrag.eval.quota_plan import arm_cost_by_family
+    from docrag.index.index_plan import sweep_configs
+
+    out: dict[str, float] = {}
+    for name, c in sweep_configs(base, inline):
+        if name in names:
+            for fam, usd in arm_cost_by_family(cfg, name, c).items():
+                out[fam] = out.get(fam, 0.0) + usd
+    return out
+
+
 TEXT_EMBEDDERS = ("bge-m3", "bge-small", "e5-base")
 USABLE = (None, "usable on free mode", "usable (paid plan)")
 
@@ -105,13 +160,22 @@ def _verified(cfg: PipelineConfig) -> int:
 
 def _validation(names: list[str]) -> tuple[bool, str]:
     """Session A's GPU-vs-CPU checks for these (text embedders or page embedders), and for a
-    page embedder a working GPU configuration in the benchmark (the one its vectors used)."""
+    page embedder a working GPU configuration in the benchmark (the one its vectors used), in
+    float32: page vectors in half precision never count (PROGRESS.md D56). A later session's
+    page check of an embedder supersedes an earlier one in another dtype (A3's float32 check
+    replaces A2's float16 one)."""
     from docrag.index.vision_runtime import select
+    from docrag.offload.direct import supersede_page_checks
 
     checks: dict[str, Any] = {}
     bench: list[dict[str, Any]] = []
     for tables in _a_tables():
-        checks.update((_read(tables / "embed_validation.json") or {}).get("checks") or {})
+        later = (_read(tables / "embed_validation.json") or {}).get("checks") or {}
+        merged: dict[str, Any] = {"checks": checks}
+        for what in later:
+            supersede_page_checks(merged, what)
+        checks = merged["checks"]
+        checks.update(later)
         bench = (_read(tables / "vision_bench.json") or {}).get("runs") or bench
     selected = select(bench)
     missing, failed = [], []
@@ -124,6 +188,12 @@ def _validation(names: list[str]) -> tuple[bool, str]:
             worst = min((c.get("min") or 0.0) for c in found)
             failed.append(f"{name} (min cosine {worst:.6f})")
         tried = [r for r in bench if r.get("embedder") == name]
+        dtype = (selected.get(name) or {}).get("cuda_dtype")
+        if dtype not in (None, "float32"):
+            failed.append(
+                f"{name}: {dtype} on the GPU; half-precision page vectors are kept out of every "
+                "result (PROGRESS.md D56)"
+            )
         if tried and name not in selected:
             failed.append(
                 f"{name} benchmark: no working GPU configuration ("
@@ -239,7 +309,7 @@ def run_gate(
     for s in ("0", "E", "A"):
         done, detail = _session_done(s)
         checks.append(_check(f"session {s}", done, detail))
-    val_ok, val_detail = _validation([*TEXT_EMBEDDERS, cfg.vision.embedder])
+    val_ok, val_detail = _validation([*TEXT_EMBEDDERS, *sweep_page_embedders(base, inline)])
     checks.append(_check("Session A validation", val_ok, val_detail))
 
     stops = get_usage_store().stops()
@@ -267,13 +337,20 @@ def run_gate(
     )
 
     spend = spend if spend is not None else spend_status()
-    sweep = sweep if sweep is not None else sweep_cost_by_family(base, cfg)
+    finished: list[str] = []
+    if sweep is None:
+        sweep = sweep_cost_by_family(base, cfg)
+        finished = finished_runs(base, inline)
+        if finished:  # the rerun skips them: only the runs still to do are costed
+            held = finished_cost_by_family(base, cfg, finished, inline)
+            sweep = {f: max(0.0, v - held.get(f, 0.0)) for f, v in sweep.items()}
     budget_ok, budget = _budget(sweep, spend, cfg)
     checks.append(
         _check(
             f"budget ({p.gate_headroom:.0%} headroom)",
             budget_ok,
-            "; ".join(
+            (f"{len(finished)} finished runs not costed again; " if finished else "")
+            + "; ".join(
                 f"{r['family']}: ${r['sweep_usd']:.2f} vs ${r['allowed_usd']:.2f} allowed"
                 if r["allowed_usd"] is not None
                 else f"{r['family']}: ${r['sweep_usd']:.2f}, balance unknown"
@@ -287,7 +364,10 @@ def run_gate(
     sweep_ok = all(c["ok"] for c in checks)
 
     arm: dict[str, Any] = {"considered": vision_arm}
-    if vision_arm and VISION_ARM.exists():
+    if VISION_ARM_IN_SWEEP.exists():
+        # one of the sweep's runs: its cost and its page check are in the checks above
+        arm.update({"in_sweep": True, "ok": sweep_ok, "validation": "checked with the sweep"})
+    elif vision_arm and VISION_ARM.exists():
         arm_cfg = load_config(base, [VISION_ARM], {**inline, "planning.goldset_size": n_plan})
         extra = arm_cost_by_family(cfg, VISION_ARM.stem, arm_cfg)
         with_arm = {f: sweep.get(f, 0.0) + extra.get(f, 0.0) for f in set(sweep) | set(extra)}
@@ -304,6 +384,7 @@ def run_gate(
     result = {
         "checks": checks,
         "sweep_usd": {f: round(v, 4) for f, v in sweep.items()},
+        "finished_runs": finished,
         "budget": budget,
         "spend_estimates": spend.get("estimates", []),
         "goldset_verified": n_gold,

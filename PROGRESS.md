@@ -1188,6 +1188,9 @@ Profile name: `cpu_api` (see `results/env.json`).
 
     The screenshot is added after Session D runs. The README's pipeline B row now says page
     files (D63), not Qdrant multivectors, on main too.
+  - **The start instructions name only the session's secrets.** `docrag kaggle push` asked
+    to tick all three configured secrets. Session D needs only MISTRAL_API_KEY, so it now says
+    so and names the other two as not needed.
 
 ## Phase log
 

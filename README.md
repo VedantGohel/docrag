@@ -53,7 +53,7 @@ flowchart LR
   a --> c["C: RRF fusion<br/>of A and B"]
   b --> c
   c --> rr
-  rr --> ans["answerer<br/>(Mistral Small 4)"]
+  rr --> ans["answerer: Mistral Small<br/>(mistral-small-2603)"]
   b --> ans
   ans --> chk["citation check:<br/>cited ids vs shown ids"]
   chk --> out["answer + cited regions"]
@@ -103,7 +103,7 @@ transform, pipeline, page retriever, top-k, answer model).
 | Phase | State |
 |---|---|
 | 0 Scaffold + environment | done |
-| 1 Corpus | done: 60 filings, 21 companies, 6,521 pages; manifest committed |
+| 1 Corpus | done: 60 filings, 21 companies, 6,447 pages in the UTF-8 re-render that every official run used (the first render had 6,521; PROGRESS.md D24, D34); manifest committed |
 | 2 Naive baseline + harness | done: the naive baseline is one of the 26 official runs |
 | 3 Eval set | done: 150 human-verified questions (`data/eval/goldset.jsonl`); a pre-screen suggested, the author decided every question (PROGRESS.md D53) |
 | 4 Parse-and-index | done: the 60 filings re-rendered with UTF-8 (6,447 pages) and parsed with Docling, layout v3 (`29c5c8b1ecc18fe4`, 64,883 elements), on a Kaggle GPU; enriched in Session E; text indexes built in Session B (docs/KAGGLE.md) |
@@ -198,7 +198,7 @@ instead of hanging; `/health` is liveness and always answers.
 Ingestion has two stages. `.\make.ps1 ingest -Stub` (= `uv run docrag ingest --stub`) runs
 the first one without any API key: page rendering, Docling layout parsing and figure crops
 for every filing, written to `data/processed/layout/<layout_signature>/`. This is the
-expensive part (about 5.5 s/page, roughly 10 h for the 6,521-page corpus on a 4-core CPU).
+expensive part (about 5.5 s/page, roughly 10 h for the first render's 6,521 pages on a 4-core CPU).
 
 * **Resumable.** Each filing is saved as soon as it is parsed; re-running the same command
   skips filings that are already on disk, so the pass can be stopped and restarted freely.

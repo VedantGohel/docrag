@@ -489,6 +489,8 @@ def join_verdicts(
                 "suggested": rec.suggestion if rec else None,
                 "n_runs": len(it.runs),
                 "verdicts_agree": len(verdicts) == 1,
+                "gold": mine.get("gold"),  # for the list of disagreements
+                "predicted": mine["predicted"],
             }
         )
     return out
@@ -584,11 +586,29 @@ def summarize(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             r.get("verdicts_agree") is False for r in rows
         ),
         "per_run": dict(sorted(per_run.items())),
+        "disagreements": [
+            {
+                "item": r.get("item"),
+                "qid": r["qid"],
+                "run": r["run_name"],
+                "gold": r.get("gold"),
+                "predicted": r.get("predicted"),
+                "judge": "correct" if r["judge_correct"] else "incorrect",
+                "author": "correct" if r["human_correct"] else "incorrect",
+            }
+            for r in rows
+            if bool(r["human_correct"]) != bool(r["judge_correct"])
+        ],
     }
 
 
 def _pct(x: float | None) -> str:
     return "n/a" if x is None else f"{100 * x:.1f}%"
+
+
+def _cell(v: Any) -> str:
+    """A Markdown table cell: one line, pipes escaped."""
+    return "-" if v is None else " ".join(str(v).split()).replace("|", "\\|")
 
 
 def write_tables(rows: Sequence[Mapping[str, Any]], out_dir: Path) -> list[Path]:
@@ -636,6 +656,25 @@ def write_tables(rows: Sequence[Mapping[str, Any]], out_dir: Path) -> list[Path]
         f"runs got different verdicts: {rep['items_whose_runs_got_different_verdicts']}.",
         "",
     ]
+    if rep["disagreements"]:
+        md += [
+            "Disagreements (the author's label vs the judge's verdict, for the run the item was "
+            "drawn for):",
+            "",
+            "| item | question | run | gold | prediction | judge | author |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        md += [
+            "| "
+            + " | ".join(
+                _cell(d[k]) for k in ("item", "qid", "run", "gold", "predicted", "judge", "author")
+            )
+            + " |"
+            for d in rep["disagreements"]
+        ]
+        md.append("")
+    elif rows:
+        md += ["No disagreements.", ""]
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path, md_path = out_dir / "judge_validation.json", out_dir / "judge_validation.md"
     json_path.write_text(json.dumps(rep, indent=2) + "\n", encoding="utf-8")

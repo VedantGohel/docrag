@@ -184,3 +184,22 @@ sessions:
     # stops the session before its first step
     resume_runs: [8bb6ece876939dac, cafe0c649ab8d142, 0093f6a12e1ab6f3, bf7005842b602c79, 8b21c6a741795a4c, 0fd31c85f31bf840, 73cf8bba8fcee7ec, 4c38d754e5bce3fb, eb2c7a4d8017b6cc, faab79ee8e3ca600, 02bfcf5506620c97]
     time_budget_hours: 10.5       # checked between index builds and before every question (D44)
+
+  D:
+    slug: docrag-sd-demo
+    title: DocRAG SD Demo
+    what: The demo screenshot Session B run 4 could not take (its report step failed on Kaggle's MPLBACKEND, D66) - base's text index from Session A's cache, one demo answer, and the report redrawn from run 4's results database into this session's own output; nothing here replaces the official results
+    gpu: true
+    datasets: [raw, state]
+    # A3's output carries the parsed corpus and Session A's cache (A2's and A's data inside it);
+    # B's output is results/ only: run 4's results database, for the report
+    sources: ["A3", "B"]
+    required_secrets: [MISTRAL_API_KEY]  # the demo's one answer call; nothing else calls an API
+    scratch: true
+    steps:
+      - [index]                    # base's text index only, from the cache; no API key
+      - [demo-screenshot, --install]
+      - [report]                   # after the demo, so a report problem cannot cost the screenshot
+    summary_files: [summary.json, summary.md, ledgers.json, results/demo/demo.png, results/demo/demo.json, results/tables/runs_overview.md, results/figures/accuracy_by_arm.png, results/figures/factor_panels.png]
+    expected_hours: 1.0
+    time_budget_hours: 2.0

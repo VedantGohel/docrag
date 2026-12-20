@@ -955,7 +955,7 @@ Profile name: `cpu_api` (see `results/env.json`).
       recomputed without calling the models again.
     - What the counts show, over 26 runs:
       - 4,930 citations, 1,462 flagged ungrounded.
-      - 1,169 answers have a flagged citation. In 1,123 of them every citation is flagged.
+      - 1,169 answers have a flagged citation. In 1,131 of them every citation is flagged.
       - Text arms: 26-45% of answers flagged (base: 57 of 150, 70 of 194 citations).
       - `pipeline_B` and `vision_colqwen`: 3 of 150 each. `generator_alt` (Mistral Large):
         1 of 150.

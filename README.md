@@ -196,9 +196,58 @@ the breakdown.
 
 ## Headline results
 
-**[TBD]** — produced by `make report` after the ablation sweep. Tables are broken out by
-question category (text_lookup, table_lookup, chart_reading, multi_hop, numeric_computation,
-unanswerable). Judge-based numbers are reported together with the judge-validation kappa.
+*Results draft, not yet approved by the owner.* These are 26 runs on the human-verified goldset of
+150 questions, from two Kaggle sessions (`results/README.md`). The full write-up is in
+`docs/FINDINGS.md`. Every number here is copied from a table in `results/tables/` (built by
+`make report`); those tables are broken out by question category (text_lookup, table_lookup,
+chart_reading, multi_hop, numeric_computation, unanswerable). Pipelines are compared on page
+recall@5. "Significant" means Holm p < 0.05 within the comparison's own family.
+
+| run | what it is | page recall@5 | accuracy |
+|---|---|---|---|
+| naive_baseline | PyMuPDF text dump, fixed 512-token chunks, dense-only top-5, no reranking | 0.503 | 0.547 |
+| base (pipeline A) | parse-and-index: hybrid retrieval, reranker, charts read into tables | 0.739 | 0.667 |
+| pipeline_B | vision-native, ColSmol-256M page retriever | 0.482 | 0.580 |
+| vision_colqwen | pipeline B with ColQwen2.5 as the page retriever | 0.736 | 0.760 |
+| pipeline_C | fusion of A and B (ColSmol) | 0.764 | 0.760 |
+| top_k_12 | base, with 12 chunks passed to the answerer instead of 5 | 0.739 | 0.760 |
+
+- **Pipelines vs the naive baseline** (`significance_vs_naive.md`; Holm over the 3 pipelines).
+  - A and C find a gold page in the top 5 significantly more often: page recall@5 +0.236 and
+    +0.261, both with Holm p < 0.001.
+  - C also answers significantly more questions correctly: +0.213, Holm p < 0.001.
+  - A's accuracy gain, +0.120, is not significant (raw p 0.027, Holm p 0.055).
+  - B with ColSmol is no better than naive on page recall@5 (-0.021, p 0.775).
+- **ColSmol vs ColQwen2.5** (`significance.md`; a family of one, so raw p). ColQwen2.5 lifts
+  pipeline B by +0.254 on page recall@5 and +0.180 on accuracy (34 wins / 7 losses). Both have
+  p < 0.001.
+- **Single factors vs base** (`significance.md`; Holm over the 25 arms).
+  - No arm's accuracy differs significantly from base's.
+  - The largest differences, as raw p / Holm p:
+    - top_k_12: +0.093 (0.003 / 0.064);
+    - top_k_8: +0.073 (0.007 / 0.177);
+    - the VLM's chart tables plus its summary: +0.053, 8 wins / 0 losses (0.008 / 0.180);
+    - HyDE: -0.073 (0.043 / 0.866).
+  - Dense-only retrieval is the only single factor with a significant page recall@5 change:
+    -0.092 (Holm p 0.041).
+  - 19 arms are within the noise; `docs/FINDINGS.md` lists them.
+- **What the LLM judge scored** (`scoring_scope.md`).
+  - The judge scored 1,212 of the 3,900 answers (31%): the string answers that were neither a
+    refusal nor a no-answer. The rest were scored by tolerance match, match or the refusal
+    check.
+  - On 50 sampled judged answers, the judge agrees with the author on 49
+    (`judge_validation.md`): 98.0% (Wilson 95% CI 89.5% to 99.6%), Cohen's kappa 0.959.
+  - Pre-screen suggestions: the author kept 50 and changed 0 of 50 (0.0% changed).
+- **Provenance** (`results/README.md`).
+  - 11 runs come from `e61a6a7` (Session B run 3) and 15 from `0ead624` (run 4). Only the page
+    indexes changed between the two commits.
+  - Checked before run 4:
+    - the new page files returned embedded Qdrant's top 10 for 20 of 20 questions, with both
+      page retrievers (check 3b);
+    - base's retrieval was identical for 150 of 150 questions (check 3c).
+  - The answerer is not deterministic at temperature 0. The same run in two sessions moved by
+    at most one question of 150, so comparisons between run-4 arms and base carry about one
+    question of noise.
 
 Chart reading: on 34 hand-checked charts with printed data labels (6 types), 0 of 372 values were
 wrong (95% upper bound ≈ 0.8%, rule of three). That covers charts that print their values: 70 of the

@@ -84,8 +84,10 @@ Run-4-vs-base comparisons therefore carry cross-session answerer noise of about 
   figures: Kaggle's notebook sets `MPLBACKEND` to an inline backend that the project
   environment does not have. The figures in `figures/` were drawn on the laptop from the same
   results database, with figure code identical to `0ead624`'s. Rebuilding the tables the same
-  way gives the same content (only the line endings differ on Windows).
-- **Not in this draft.** Run 4's demo screenshot (step 5 was not run).
+  way gives the same content (only the line endings differ on Windows). Since `b9d57cb` (D66) the
+  report draws with Agg whatever `MPLBACKEND` says.
+- **Not in this draft.** Run 4's demo screenshot (step 5 was not run). Session D takes it
+  separately (D66). Its output stays apart from these results.
 
 ## Judge validation (from the owner's labels)
 

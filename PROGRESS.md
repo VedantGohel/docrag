@@ -1085,6 +1085,15 @@ Profile name: `cpu_api` (see `results/env.json`).
     - `docrag gate --demo` costs one demo answer with the serving default plus the re-measure
       (150 x 2 answers): worst case about $0.32, all Mistral.
     - Expected actual cost from the sweep's own costs of these two runs: about $0.24.
+  - **A correction to D69.** "Text arms: 26-45% of answers flagged" mixed two measures. In the
+    21 text runs answered by Mistral Small (base and its arms, without `generator_alt`):
+    - 28% to 45% of answers have a flagged citation (`chart_none` 42 and
+      `chart_vlm_table_summary` 68 of 150);
+    - 26% to 44% of citations are flagged (53 of 204 and 84 of 193).
+
+    `naive_baseline` and `pipeline_C` have 22 and 25 flagged answers of 150. D69's bounds and
+    base's counts are right. The per-run counts are in `results/tables/citation_bug_bounds.md`
+    on results-draft.
 
 ## Phase log
 

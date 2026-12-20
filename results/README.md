@@ -79,14 +79,47 @@ Run-4-vs-base comparisons therefore carry cross-session answerer noise of about 
     | refusals to string questions | 87 | scored incorrect (22 of them generator_alt's) |
 
   - 2 were no-answers.
-  - Judge validation covers the judged string answers only.
+  - Judge validation covers the judged string answers only (see "Judge validation" below).
 - **Figures.** Run 4's in-session report step wrote the tables. It failed before drawing the
   figures: Kaggle's notebook sets `MPLBACKEND` to an inline backend that the project
   environment does not have. The figures in `figures/` were drawn on the laptop from the same
   results database, with figure code identical to `0ead624`'s. Rebuilding the tables the same
   way gives the same content (only the line endings differ on Windows).
-- **Not in this draft.** Run 4's demo screenshot (step 5 was not run) and the judge-validation
-  kappa (pending).
+- **Not in this draft.** Run 4's demo screenshot (step 5 was not run).
+
+## Judge validation (from the owner's labels)
+
+`tables/judge_validation.md` and `.json` compare the author's labels with the LLM judge's
+verdicts. They use 50 judged string answers sampled from every official run (METHODOLOGY
+section 6, PROGRESS.md D64).
+
+- Raw agreement: 98.0% (49/50; Wilson 95% CI 89.5% to 99.6%). Cohen's kappa: 0.959.
+- Pre-screen suggestions: the author kept 50 and changed 0 of 50 (0.0% changed).
+- Scope: the judge scored 1,212 of the 3,900 answers (31%, `tables/scoring_scope.md`). The
+  agreement applies to those answers only.
+- The one disagreement:
+
+  | question | run | gold | prediction | judge | author |
+  |---|---|---|---|---|---|
+  | c0202 | chunking_parent | 95% and $25,494 million | Franchised restaurants represented approximately 95% of McDonald's restaurants worldwide at December 31, 2023. Total Revenues for 2023 were $25.46 billion. | incorrect | correct |
+
+The files in `data/judge_validation/`:
+- `sample.jsonl`: the frozen sample. It was drawn once, at 2026-12-20 12:52:59 UTC, with seed
+  42, from the 26 runs, and it is read-only. `sample.manifest.json` records its SHA-256
+  (`cb3826c7…`) and the results database it was drawn from.
+- `prescreen.jsonl`: one suggested label per item. It was made from the frozen sample only
+  (each record names the sample's SHA-256), never from the judge's verdict.
+- `labels.json`: the author's 50 labels. They were typed in `docrag judge-validate --assist`,
+  which shows no verdict and no run name.
+
+`docrag judge-validate --score` read the judge's verdicts from the results database only after
+the labels were stored. The tables here were rebuilt from that scored database at `b9d57cb`.
+They equal the tables written at scoring (13:38 UTC), plus the disagreement list that
+`b9d57cb` added.
+
+Line endings: `sample.jsonl` and `prescreen.jsonl` are stored byte for byte, so the sample's
+SHA-256 still matches. `labels.json` and `sample.manifest.json` were written with CRLF on
+Windows; git stores them with LF.
 
 ## Chart-reading tables (from the owner's chart labels)
 

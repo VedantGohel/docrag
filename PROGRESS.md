@@ -1054,6 +1054,37 @@ Profile name: `cpu_api` (see `results/env.json`).
     - A missing file now says what to run (`docrag ingest`, `docrag index`, or `docrag sample`
       for the offline sample).
     - The smoke test checks both.
+- **D71 (the sweep's citation numbers are disclosed as bounds; base and top_k_12 are re-measured
+  in Session D; 2026-12-20)**
+  - **The decision (ADV-020, under the owner's delegation).** Option A plus a small B in the
+    same Session D run, so the owner starts one run.
+    - **A, $0.** On results-draft, the per-run counts and bounds from D69 become a results
+      table, with a plain disclosure in Limitations, FINDINGS and the results README.
+      - The official values stay in every table.
+      - No claim rests on citation precision until it is re-measured.
+    - **B, cap $0.50 actual; the gate must pass.** Re-measure citation grounding for the two
+      configurations the README features: base and `top_k_12`, the serving default.
+  - **How (`docrag cite-remeasure`, Session D's last step).**
+    - It re-answers the 150 goldset questions per configuration through the eval's own
+      `answer_one`, with the fixed verifier and no judge.
+    - It keeps every cited string as the model wrote it.
+    - Each new answer is scored two ways: with the sweep's exact check, which a string the
+      fixed check keeps and grounds reproduces exactly, and with the fixed check.
+    - It counts the forms: a bare id, a copied tag, other wrapping, no id.
+    - Where run 4's results database is in the session, it counts how many answer texts equal
+      the sweep's.
+    - Before each question it checks that the spent amount plus that question's worst case
+      stays within $0.50. If not, it stops and says so.
+    - Output: `results/tables/citation_remeasure.{md,json}` and
+      `citation_remeasure_answers.jsonl`. These are new answers, reported apart ("re-measured
+      after D69, new answers"); the official accuracy stays the sweep's.
+  - **Session D.**
+    - Steps: `index`, `demo-screenshot` (the serving default, c0216), `report`,
+      `cite-remeasure` last, so the screenshot is saved whatever the re-measure does.
+    - It now mounts the `eval` dataset, for the goldset.
+    - `docrag gate --demo` costs one demo answer with the serving default plus the re-measure
+      (150 x 2 answers): worst case about $0.32, all Mistral.
+    - Expected actual cost from the sweep's own costs of these two runs: about $0.24.
 
 ## Phase log
 

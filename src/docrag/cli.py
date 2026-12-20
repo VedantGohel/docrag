@@ -18,6 +18,7 @@ from rich.table import Table
 from docrag.config import (
     ABLATIONS_DIR,
     DEFAULT_BASE_CONFIG,
+    SERVE_CONFIG,
     PipelineConfig,
     arm_factor,
     diff_factors,
@@ -567,8 +568,9 @@ def gate_cmd(
         bool,
         typer.Option(
             "--demo",
-            help="Cost the demo session (Session D: one answer with the base config, worst "
-            "case) instead of the sweep's runs still to do -> data/kaggle/gate_demo.json",
+            help="Cost Session D instead of the sweep's runs still to do: one demo answer "
+            "with the serving default and the citation re-measure (D71), worst case -> "
+            "data/kaggle/gate_demo.json",
         ),
     ] = False,
 ) -> None:
@@ -576,19 +578,30 @@ def gate_cmd(
     from docrag.gate import run_gate
 
     if demo:
+        from docrag.eval.cite_remeasure import DEFAULT_CAP_USD, REMEASURE_ARMS, arm_config
         from docrag.eval.quota_plan import demo_cost_by_family
+        from docrag.eval.runner import load_goldset
 
-        worst = demo_cost_by_family(load_config(base))
+        # one demo answer with the serving default (D70), then the re-measure's answers (D71)
+        worst = demo_cost_by_family(load_config(base, [SERVE_CONFIG]))
+        remeasure_worst = 0.0
+        for arm_name in REMEASURE_ARMS:
+            arm_cfg = arm_config(arm_name, base)
+            n_q = len(load_goldset(arm_cfg.eval.goldset))
+            for fam, v in demo_cost_by_family(arm_cfg, n_q).items():
+                worst[fam] = worst.get(fam, 0.0) + v
+                remeasure_worst += v
         res = run_gate(base, vision_arm=False, sweep=worst, out_name="gate_demo.json")
-        t = Table(title="Gate before the demo session (D): one answer, worst case")
+        t = Table(title="Gate before Session D: the demo answer and the citation re-measure")
         for col in ("check", "ok", "detail"):
             t.add_column(col, overflow="fold")
         for c in res["checks"]:
             t.add_row(c["check"], "yes" if c["ok"] else "NO", c["detail"])
         console.print(t)
         console.print(
-            "demo worst case: "
+            "Session D worst case: "
             + ", ".join(f"{f} ${v:.4f}" for f, v in sorted(worst.items()))
+            + f" (citation re-measure ${remeasure_worst:.4f} of its ${DEFAULT_CAP_USD:.2f} cap)"
             + "; gate: "
             + ("PASSED" if res["sweep_ok"] else "NOT passed"),
             markup=False,
@@ -761,6 +774,41 @@ def sample() -> None:
     console.print(
         f"sample ready: {info['n_docs']} filings, {info['n_pages']} pages, "
         f"manifest {info['manifest']}, run {info['run_hash']}",
+        markup=False,
+    )
+
+
+@app.command("cite-remeasure")
+def cite_remeasure(
+    arm: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--arm",
+            "-a",
+            help="Configuration to re-measure (repeatable); default: base and top_k_12",
+        ),
+    ] = None,
+    cap_usd: Annotated[
+        float, typer.Option(help="Stop before the actual spend could pass this (USD)")
+    ] = 0.50,
+    max_questions: Annotated[int | None, typer.Option("--max-questions", "-n")] = None,
+) -> None:
+    """Re-answer the goldset with the fixed citation check and keep every cited string as the
+    model wrote it; no judge (D71) -> results/tables/citation_remeasure.{md,json,_answers.jsonl}.
+    New answers, reported apart from the official results."""
+    from docrag.eval.cite_remeasure import REMEASURE_ARMS, remeasure
+
+    res = remeasure(arm or list(REMEASURE_ARMS), cap_usd=cap_usd, max_questions=max_questions)
+    for name, s in res["arms"].items():
+        console.print(
+            f"{name}: {s['n']}/{s['questions']} answered; citation precision exact "
+            f"{s['citation_precision_exact']} -> fixed {s['citation_precision_fixed']}; "
+            f"forms {s['forms']}; ${s['cost_usd']:.4f}",
+            markup=False,
+        )
+    console.print(
+        f"spent ${res['spent_usd']:.4f} of ${res['cap_usd']:.2f}"
+        + (f"; {res['stopped']}" if res["stopped"] else "; complete"),
         markup=False,
     )
 

@@ -668,21 +668,26 @@ def test_the_deadline_still_stops_a_step_when_the_console_is_not_read(
 
 
 def test_the_demo_session_is_minimal_and_its_output_stays_apart() -> None:
-    """Session D (D66): base's text index, the screenshot (one answer call) and the report
-    redrawn from run 4's database, in its own output; nothing else, no other key."""
+    """Session D (D66, D71): base's text index, the screenshot (one answer call), the report
+    redrawn from run 4's database and, last, the citation re-measure (no judge), in its own
+    output; no other key."""
     cfg = load_remote_config()
     d = cfg.session("D")
-    assert [a[0] for a in d.steps] == ["index", "demo-screenshot", "report"]
+    assert [a[0] for a in d.steps] == ["index", "demo-screenshot", "report", "cite-remeasure"]
     demo = d.steps[1]
     assert demo[1] == "--install" and demo[2] == "--question"  # goldset c0216 (D69)
     assert demo[3].startswith("In Microsoft's fiscal 2025 Form 10-K: What is the total")
     assert d.sources == ["A3", "B"]  # the corpus and cache; run 4's results database
     assert d.required_secrets == ["MISTRAL_API_KEY"] and d.gpu and d.scratch
     assert d.resume_dataset is None and not d.page_sources and not d.resume_runs
-    assert d.completes is None and "eval" not in d.datasets
+    assert d.completes is None
+    assert d.datasets == ["raw", "state", "eval"]  # eval: the goldset for the re-measure (D71)
     assert runner.carried_sources(cfg, d) == {}  # A3's own output is copied in once
     assert "index" in runner.KEYLESS_COMMANDS  # the index step gets no key
     assert {"results/demo/demo.png", "results/demo/demo.json"} <= set(d.summary_files)
+    assert {
+        f"results/tables/citation_remeasure{x}" for x in (".md", ".json", "_answers.jsonl")
+    } <= set(d.summary_files)
     assert d.time_budget_hours is not None and d.time_budget_hours <= 2.0
 
 

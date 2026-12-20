@@ -24,13 +24,13 @@ ungrounded citations are reported as a metric, never dropped.
 |---|---|
 | 0 Scaffold + environment | done |
 | 1 Corpus | done: 60 filings, 21 companies, 6,521 pages; manifest committed |
-| 2 Naive baseline + harness | code done; real run pending API keys and the goldset |
-| 3 Eval set | 259 candidates generated (Session E); review by the author in progress (`eval-review --target 150 --assist`: a pre-screen suggests, the author decides) |
-| 4 Parse-and-index | layout parse of the first PDFs done (Docling, 66,352 elements), kept as the fallback; the 60 filings are re-rendered with UTF-8 (6,447 pages) and their layout v3 parse runs on a Kaggle GPU (Session 0, docs/KAGGLE.md); real enrichment next (Session E) |
-| 5 Vision-native | code done; index build pending (ColSmol on CPU, document subset) |
-| 6 Retrieval / fusion / generation | code done; pipeline A smoke-tested on 3 real filings with stub models |
-| 7 Metrics, judge, ablations | code done; report pipeline tested on a synthetic results DB; runs pending keys + goldset |
-| 8 Deployment | API + frontend done; Docker files written but untested (no Docker on this host) |
+| 2 Naive baseline + harness | done: the naive baseline is one of the 26 official runs |
+| 3 Eval set | done: 150 human-verified questions (`data/eval/goldset.jsonl`); a pre-screen suggested, the author decided every question (PROGRESS.md D53) |
+| 4 Parse-and-index | done: the 60 filings re-rendered with UTF-8 (6,447 pages) and parsed with Docling, layout v3 (`29c5c8b1ecc18fe4`, 64,883 elements), on a Kaggle GPU; enriched in Session E; text indexes built in Session B (docs/KAGGLE.md) |
+| 5 Vision-native | done: page indexes of ColSmol-256M (pipelines B and C) and ColQwen2.5 (the vision_colqwen arm), searched with exact MaxSim over float32 page files (PROGRESS.md D63) |
+| 6 Retrieval / fusion / generation | done: pipelines A, B and C ran in the sweep |
+| 7 Metrics, judge, ablations | done: 26 official runs (Session B runs 3 and 4), significance tests and judge validation; see "Headline results" |
+| 8 Deployment | API + frontend done; the demo screenshot comes from Session D; Docker files written but untested (no Docker on this host) |
 
 Corpus numbers: `results/tables/corpus_stats.md` (`docrag corpus-stats`). API workload and
 calendar: `results/tables/quota_plan.md` (`docrag quota-plan`). CPU time and disk for the
@@ -276,24 +276,37 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
 
 ## Limitations (honest list, updated as results come in)
 
-* CPU-only profile: Docling uses TableFormer FAST mode; pipeline B uses ColSmol-256M rather
-  than ColQwen2.x and may be restricted to a document subset (`vision.max_docs`).
-* 10-K filings are chart-light: of 512 detected figures only 184 are large enough to be read
-  by the chart VLM (the rest are logos and signatures), 0-12 per filing, and 9 filings have
-  none. The chart-reading category rests on at most those 184 figures.
+* Page retrievers.
+  - Pipelines B and C use ColSmol-256M as the page retriever.
+  - ColQwen2.5 was run only as one extra arm of pipeline B (vision_colqwen), not in pipeline C.
+  - Docling's TableFormer runs in fast mode (PROGRESS.md D9).
+* 10-K filings are chart-light. The layout parse finds 407 figures in the 60 filings
+  (`results/tables/corpus_stats.md`), many of them logos and signatures. The chart VLM read 123
+  charts (PROGRESS.md D49), and the chart-reading category rests on those.
 * Three companies contribute two fiscal years instead of three: WMT and META (EDGAR's `recent`
   submissions window is capped) and MCD, which filled the gap. The corpus has 60 filings from
   21 companies.
-* Free tiers: the model ids and rate limits are unverified until `docrag check-models` runs
-  with keys and the limits are checked in the provider consoles; free-tier prompts may be used
-  by the providers for training (only public SEC filing content is sent, see the datasheet).
-* Single reviewer: the goldset, the chart labels and the judge-validation labels are verified by the
-  author alone. A pre-screening tool suggested decisions with evidence (`data/eval/prescreen.jsonl`);
-  every final decision is the author's (PROGRESS.md D53).
-* 54 of the 60 filings were first printed to PDF with a wrong character encoding, so apostrophes, quotes
-  and dashes appeared garbled in their page images. The parsed text is repaired on load
-  (`ingest.repair_mojibake`); the images are fixed by the re-parse above (PROGRESS.md D24, D34). Until it
-  has run, pipeline B, question generation and review see the garbled images.
+* Paid API tiers. Both providers billed every call (PROGRESS.md D38, D40).
+  - The project's whole API spend so far is $4.68 of the $19 cap, from the merged spend ledger
+    (`docrag spend`, 2026-12-20).
+  - By provider: Google $1.00 and Mistral $3.68. Google's share includes an estimated $0.34 of
+    Gemini thinking tokens the meter missed (D46, D47).
+  - Only public SEC filing content is sent to the providers (see the datasheet).
+* Single reviewer.
+  - The goldset, the chart labels and the judge-validation labels are verified by the author
+    alone.
+  - A pre-screening tool suggested decisions with evidence; every final decision is the author's
+    (PROGRESS.md D53).
+  - For the judge-validation labels, the author kept the pre-screen's suggestion on all 50 items
+    (`results/tables/judge_validation.md`).
+* Answerer noise. The Mistral answerer is not deterministic at temperature 0. The same run
+  differed by at most one question of 150 between two sessions
+  (`results/reproducibility_run2_vs_run3.md`).
+* Encoding. 54 of the 60 filings were first printed to PDF with a wrong character encoding, so
+  apostrophes, quotes and dashes appeared garbled in their page images.
+  - The parsed text is repaired on load (`ingest.repair_mojibake`).
+  - The filings were re-rendered with UTF-8 and re-parsed before the questions were generated
+    and the page indexes were embedded (PROGRESS.md D24, D34).
 * Cross-document reasoning is out of scope (future work).
 * Docker image not built/tested on the development host (no Docker Desktop).
 

@@ -234,7 +234,9 @@ this on 2026-12-20, before the sample was drawn and before any judge-validation 
 The scored items are stored in `results/runs.duckdb`, so `docrag report` rebuilds the table. If
 kappa < 0.6, the README says so and flags the judge-based numbers as weak.
 
-Result: kappa = **[TBD]** on n = **[TBD]**.
+Result (`results/tables/judge_validation.md`): kappa = **0.959** on n = **50**.
+- Raw agreement: 98.0% (49/50; Wilson 95% CI 89.5% to 99.6%).
+- Pre-screen suggestions: the author kept 50 and changed 0 of 50 (0.0% changed).
 
 ## 7. Chart hallucination study
 

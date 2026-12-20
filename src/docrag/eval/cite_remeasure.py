@@ -40,36 +40,52 @@ def arm_config(arm: str, base: Path = DEFAULT_BASE_CONFIG) -> PipelineConfig:
     return load_config(base, [] if arm == "base" else [ABLATIONS_DIR / f"{arm}.yaml"])
 
 
-# The provider's tokenizer, and its count of image tokens, can exceed the context packer's
-# and the planning's estimates; the sweep kept no per-answer token counts to size this
-# from, so the bound doubles the input (D72)
+# The provider's tokenizer and its image tokens can count more than the context packer's
+# tokenizer and the configured image estimate: the bound doubles the input (D72). The run files
+# keep every answer's tokens; the sweep's largest inputs for the four arms are 0.13 to 0.35 of
+# this bound (tests/test_cite_remeasure.py, D73).
 INPUT_MARGIN = 2.0
 
 
-def question_worst_usd(cfg: PipelineConfig) -> float:
-    """A hard bound on one re-measure answer, for the cap (D72): the answerer's input bound
-    (context budget, prompt, question and image slots) with ``INPUT_MARGIN``, and its whole
-    output budget (``max_tokens`` and any reasoning reserve), plus the query transform if the
-    configuration has one. The planning's bound counts the expected 200 output tokens, which
-    the sweep's longest answers passed."""
-    from docrag.eval.quota_plan import (
-        QUESTION_TOKENS,
-        _answer_input_tokens,
-        _sweep_prompts,
-        cost_at_config_prices,
-    )
+def answer_input_bound_tokens(cfg: PipelineConfig) -> int:
+    """Input tokens one answer can use, with ``INPUT_MARGIN``: the context budget, the prompt,
+    the question and every image slot. The answerer attaches up to ``max_crops`` images in any
+    pipeline (figure crops in pipeline A, pages in B and C), so every pipeline counts them; the
+    planning's bound counts images only for B and C (D73)."""
+    from docrag.eval.quota_plan import QUESTION_TOKENS, _sweep_prompts
 
-    answer_prompt, transform_prompt, _judge = _sweep_prompts(cfg)
+    m, g = cfg.answerer_model, cfg.generation
+    images = g.max_crops if (m.supports_images and g.include_page_crops) else 0
+    raw = (
+        g.max_context_tokens
+        + _sweep_prompts(cfg)[0]
+        + QUESTION_TOKENS
+        + images * m.limits.image_tokens_estimate
+    )
+    return round(raw * INPUT_MARGIN)
+
+
+def answer_output_bound_tokens(cfg: PipelineConfig) -> int:
+    """The answerer's whole output budget, thinking included."""
     m = cfg.answerer_model
-    out = max(m.max_tokens, cfg.generation.max_output_tokens) + m.reasoning_reserve_tokens
+    return max(m.max_tokens, cfg.generation.max_output_tokens) + m.reasoning_reserve_tokens
+
+
+def question_worst_usd(cfg: PipelineConfig) -> float:
+    """A hard bound on one re-measure answer, for the cap (D72, D73): the input and output
+    bounds above at the answerer's prices, plus the query transform if the configuration has
+    one. The planning's per-answer bound is lower: it counts the expected 200 output tokens and
+    no image for pipeline A, and the sweep's largest answers cost more than it."""
+    from docrag.eval.quota_plan import QUESTION_TOKENS, _sweep_prompts, cost_at_config_prices
+
     usd = cost_at_config_prices(
-        m, round(_answer_input_tokens(cfg, answer_prompt) * INPUT_MARGIN), out
+        cfg.answerer_model, answer_input_bound_tokens(cfg), answer_output_bound_tokens(cfg)
     )
     if cfg.retrieval.query_transform != "none":
         tm = cfg.models.llm(cfg.retrieval.transform_model)
         usd += cost_at_config_prices(
             tm,
-            round((transform_prompt + QUESTION_TOKENS) * INPUT_MARGIN),
+            round((_sweep_prompts(cfg)[1] + QUESTION_TOKENS) * INPUT_MARGIN),
             tm.max_tokens + tm.reasoning_reserve_tokens,
         )
     return usd

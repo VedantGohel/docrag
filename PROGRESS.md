@@ -1165,6 +1165,45 @@ Profile name: `cpu_api` (see `results/env.json`).
       both bounds on a small case.
     - On run 4's database it gives the same counts and bounds as D69 for all 26 runs, so the
       results-draft table is the report's own output.
+- **D73 (corrections to D72's bound; the results database on results-draft; the README for
+  readers; 2026-12-20)**
+  - **D72 was wrong about the token counts.** The run files in `results/runs/` keep every
+    answer's input and output tokens. The sweep's largest answers for the four re-measured arms:
+    - input tokens: base 7,306, `top_k_12` 10,777, `naive_baseline` 3,982, `pipeline_C` 10,448;
+    - output tokens: at most 302 (`pipeline_C`).
+  - **So inputs, not outputs, passed the planning's bound.** The answerer attaches up to
+    `max_crops` (3) images in every pipeline: figure crops in pipeline A, pages in B and C
+    (`generate/answerer.py`, `build_context`). The planning's per-answer bound, and D72's, count
+    images only for pipelines B and C.
+  - **The fix.**
+    - The re-measure's input bound counts the image slots in every pipeline, with the 2x margin:
+      30,592 tokens.
+    - The output bound is unchanged: 1,024 tokens.
+    - $0.005203 per answer for all four arms; uncapped worst case $3.12.
+    - The sweep's largest inputs are 0.13 to 0.35 of the input bound; a test pins them.
+    - The cap stays $0.75, so `gate --demo` still costs Session D at $0.7511.
+    - The planning's bound (`quota_plan`) is unchanged: it was the sweep's projection and no
+      result uses it.
+    - Session D is pushed again at this commit, saved and not started.
+  - **The results database is committed on results-draft.** `results/runs.duckdb` (4.2 MB,
+    sha256 `9dbdfd5f3095d72e...`) is tracked there, as D32 planned once the real runs were final,
+    so a clone can run `docrag report`.
+    - On it, `docrag report` rebuilt 37 of the committed tables byte for byte, plus the new
+      `citation_bug_bounds` table.
+    - The 38th, `chart_hallucination.json`, differs only in row order, as `results/README.md`
+      says.
+    - main still ignores the file until the owner approves the merge.
+  - **The README for readers (ADV-021.2), on results-draft.** At the top:
+    - what DocRAG does and its three headline results, each linked to its table;
+    - a diagram of the pipelines and the evaluation harness;
+    - how to reproduce it, on what hardware and at what cost;
+    - engineering notes: the page-index memory blow-up, the citation bug, reproducibility.
+
+    The screenshot is added after Session D runs. The README's pipeline B row now says page
+    files (D63), not Qdrant multivectors, on main too.
+  - **The start instructions name only the session's secrets.** `docrag kaggle push` asked
+    to tick all three configured secrets. Session D needs only MISTRAL_API_KEY, so it now says
+    so and names the other two as not needed.
 
 ## Phase log
 

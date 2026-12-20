@@ -352,9 +352,16 @@ def editor_steps(cfg: RemoteConfig, session: str, accelerator: str | None = None
     gpu = accelerator or cfg.accelerator
     acc = ACCELERATOR_LABELS.get(gpu, gpu) if s.gpu else "None"
     hurry = " (the editor holds a GPU while it is open: do this in one go)" if s.gpu else ""
+    # the session's own secrets (Session D needs only MISTRAL_API_KEY); all of them if it names none
+    secrets = s.required_secrets or cfg.secrets
+    tick = f"make sure {', '.join(secrets)} {'is' if len(secrets) == 1 else 'are'} ticked" + (
+        f" ({', '.join(x for x in cfg.secrets if x not in secrets)} not needed)"
+        if len(secrets) < len(cfg.secrets)
+        else ""
+    )
     return (
         f"on kaggle.com open the notebook {s.slug!r} ({s.title}) -> Edit{hurry}; in the editor "
-        f"Add-ons -> Secrets -> make sure {', '.join(cfg.secrets)} are ticked; Settings -> "
+        f"Add-ons -> Secrets -> {tick}; Settings -> "
         f"Accelerator {acc}, Internet On; run no cell; Save Version -> Save & Run All (Commit) "
         "-> Save. That starts the batch run (a new version). Then stop the editor session with "
         "the power button inside the editor (its draft session ends; the batch run goes on); "

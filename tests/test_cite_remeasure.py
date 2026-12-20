@@ -132,14 +132,23 @@ def test_the_four_headline_systems_in_session_d_order() -> None:
     }
 
 
-# The sweep's largest answer-only cost per question (no judge call) of each arm, from
-# results/runs.duckdb (D72); the planning's bound ($0.001064 for base) was below two of them.
+# The sweep's largest answer per arm (D72, D73), from the run files in results/runs/ on
+# results-draft: answer-only cost (answers that were not judged), input tokens (prompt,
+# context and images) and output tokens. The planning's bound ($0.001064 for base) was below
+# two of the costs; top_k_12's inputs carried figure crops, which it does not count for A.
 SWEEP_LARGEST_ANSWER_USD = {
     "base": 0.001128,
     "top_k_12": 0.001648,
     "naive_baseline": 0.000642,
     "pipeline_C": 0.001512,
 }
+SWEEP_LARGEST_INPUT_TOKENS = {
+    "base": 7306,
+    "top_k_12": 10777,
+    "naive_baseline": 3982,
+    "pipeline_C": 10448,
+}
+SWEEP_LARGEST_OUTPUT_TOKENS = 302
 
 
 def test_the_per_answer_bound_covers_the_sweeps_largest_answers() -> None:
@@ -148,8 +157,21 @@ def test_the_per_answer_bound_covers_the_sweeps_largest_answers() -> None:
     for arm, largest in SWEEP_LARGEST_ANSWER_USD.items():
         cfg = cr.arm_config(arm)
         bound = cr.question_worst_usd(cfg)
-        assert bound > largest * 1.15, (arm, bound, largest)
+        assert bound > 2 * largest, (arm, bound, largest)
         assert bound > sum(demo_cost_by_family(cfg).values())  # never below the planning's
+        assert cr.answer_input_bound_tokens(cfg) > 2 * SWEEP_LARGEST_INPUT_TOKENS[arm], arm
+        assert cr.answer_output_bound_tokens(cfg) > 3 * SWEEP_LARGEST_OUTPUT_TOKENS
+
+
+def test_pipeline_a_counts_its_figure_crops() -> None:
+    """The answerer attaches up to max_crops figure crops in pipeline A too (D73)."""
+    base = cr.arm_config("base")
+    text_only = base.model_copy(
+        update={"generation": base.generation.model_copy(update={"include_page_crops": False})}
+    )
+    extra = cr.answer_input_bound_tokens(base) - cr.answer_input_bound_tokens(text_only)
+    images = base.generation.max_crops * base.answerer_model.limits.image_tokens_estimate
+    assert extra == round(images * cr.INPUT_MARGIN) > 0
 
 
 def test_remeasure_stops_before_the_cap(fakes: None, tmp_path: Path) -> None:

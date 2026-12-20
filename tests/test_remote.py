@@ -715,6 +715,12 @@ def test_editor_steps_end_with_the_editors_power_button() -> None:
     steps = kg.editor_steps(load_remote_config(), "D")
     assert "power button inside the editor" in steps and "Active Events" not in steps
     assert "MISTRAL_API_KEY" in steps and "Save & Run All" in steps
+    # only the session's own secret is asked for (D73)
+    assert "make sure MISTRAL_API_KEY is ticked (GEMINI_API_KEY, DOCRAG_EDGAR_USER_AGENT not" in (
+        steps
+    )
+    b = kg.editor_steps(load_remote_config(), "B")
+    assert "make sure MISTRAL_API_KEY, GEMINI_API_KEY are ticked (DOCRAG_EDGAR_USER_AGENT" in b
 
 
 def test_every_step_draws_with_agg_whatever_the_notebook_exports(

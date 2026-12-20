@@ -665,3 +665,42 @@ def test_the_deadline_still_stops_a_step_when_the_console_is_not_read(
         assert not (tmp_path / "logs" / "step02.log").exists()
     finally:
         console.release.set()
+
+
+def test_the_demo_session_is_minimal_and_its_output_stays_apart() -> None:
+    """Session D (D66): base's text index, the screenshot (one answer call) and the report
+    redrawn from run 4's database, in its own output; nothing else, no other key."""
+    cfg = load_remote_config()
+    d = cfg.session("D")
+    assert d.steps == [["index"], ["demo-screenshot", "--install"], ["report"]]
+    assert d.sources == ["A3", "B"]  # the corpus and cache; run 4's results database
+    assert d.required_secrets == ["MISTRAL_API_KEY"] and d.gpu and d.scratch
+    assert d.resume_dataset is None and not d.page_sources and not d.resume_runs
+    assert d.completes is None and "eval" not in d.datasets
+    assert runner.carried_sources(cfg, d) == {}  # A3's own output is copied in once
+    assert "index" in runner.KEYLESS_COMMANDS  # the index step gets no key
+    assert {"results/demo/demo.png", "results/demo/demo.json"} <= set(d.summary_files)
+    assert d.time_budget_hours is not None and d.time_budget_hours <= 2.0
+
+
+def test_editor_steps_end_with_the_editors_power_button() -> None:
+    """The owner stops the editor's draft session inside the editor, never through Active
+    Events (the batch run must go on)."""
+    steps = kg.editor_steps(load_remote_config(), "D")
+    assert "power button inside the editor" in steps and "Active Events" not in steps
+    assert "MISTRAL_API_KEY" in steps and "Save & Run All" in steps
+
+
+def test_every_step_draws_with_agg_whatever_the_notebook_exports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kaggle's notebook exports MPLBACKEND=module://matplotlib_inline.backend_inline, which
+    made run 4's report step fail at `import matplotlib` (D66)."""
+    import os
+
+    code = "import os; print('backend', os.environ.get('MPLBACKEND'))"
+    monkeypatch.setattr(runner, "step_command", lambda args: [sys.executable, "-c", code])
+    env = {**os.environ, "MPLBACKEND": "module://matplotlib_inline.backend_inline"}
+    res = runner.run_steps(_two_step_session(), env, tmp_path / "logs")
+    assert [r["status"] for r in res] == ["ok", "ok"]
+    assert "backend Agg" in (tmp_path / "logs" / "step01.log").read_text(encoding="utf-8")

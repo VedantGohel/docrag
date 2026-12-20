@@ -868,6 +868,34 @@ Profile name: `cpu_api` (see `results/env.json`).
 
     Its note says that judge validation covers only the judged answers.
     `results_db.fetch_question_rows` now also returns `judge_score`.
+- **D66 (Session D for the demo screenshot; the MPLBACKEND fix; judge-validation
+  disagreements listed; 2026-12-20)** The owner approved one short extra session for the demo
+  screenshot, which run 4 could not take ("Yes, do it").
+  - **The crash.** Run 4's report step failed at `import matplotlib`. Kaggle's notebook exports
+    `MPLBACKEND=module://matplotlib_inline.backend_inline`, a backend the project environment
+    does not have, and matplotlib raises on it at import. The tables were written; the figures
+    and the demo were not.
+  - **The fix, twice.** `eval/figures.py` sets `MPLBACKEND=Agg` before it imports matplotlib.
+    The runner also starts every step with `MPLBACKEND=Agg`. Tests reproduce the crash with a
+    bare import and show the figures module draws with Agg anyway.
+  - **Session D** (`docrag-sd-demo`, T4, `configs/kaggle.yaml`). It mounts A3 (the parsed
+    corpus and Session A's cache) and B (run 4's results database). Its steps:
+    - `index`: base's text index only, from the cache, without a key;
+    - `demo-screenshot --install`: one answer call, so it needs MISTRAL_API_KEY;
+    - `report`: redrawn from run 4's database into D's own output.
+
+    Nothing from D replaces the official results; it is fetched to `data/kaggle/outputs/D/`.
+    The demo step runs before the report, so a report problem cannot cost the screenshot.
+  - **Gate.** `docrag gate --demo` costs D as one base answer at the sweep's per-call bounds
+    (full context budget plus the whole reasoning reserve; no judge call), applies the same
+    15% headroom rule, and writes `data/kaggle/gate_demo.json`. The sweep's `gate.json` stays
+    as it is.
+  - **Editor steps.** They end with the editor's own power button, not Active Events: the owner
+    stops the draft session inside the editor, and the batch run goes on.
+  - **Judge validation.** `judge_validation.md` and `.json` now list every disagreement after
+    the existing lines: item, question, run, gold answer, prediction, judge verdict and the
+    author's label. The gold answer and prediction come from the credited run's row. The
+    existing lines, among them the pre-screen disclosure, are unchanged.
 
 ## Phase log
 

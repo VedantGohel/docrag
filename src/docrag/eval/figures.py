@@ -9,8 +9,15 @@ rendered in text colours rather than series colours.
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 from typing import Any
+
+# matplotlib reads MPLBACKEND when it is imported and raises on a backend it does not know.
+# Kaggle's notebook exports module://matplotlib_inline.backend_inline, which the project
+# environment does not have: Session B run 4's report step failed there (2026-12-20, D66).
+# The report only draws to files, so the backend is Agg before the import, whatever is set.
+os.environ["MPLBACKEND"] = "Agg"
 
 import matplotlib
 

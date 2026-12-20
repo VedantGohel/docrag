@@ -1,6 +1,6 @@
 # Systems: latency, tokens and cost per query
 
-Tokens per query cover query transform + answer generation; judge tokens are evaluation overhead. Latency excludes time spent waiting for free-tier rate limits. Cost is 0 on free API tiers.
+Tokens per query cover query transform + answer generation; judge tokens are evaluation overhead. Latency excludes time spent waiting for rate limits. Cost per query is metered: every API call of the run (query transform, answer and judge) at its provider's price. Both providers bill these calls (paid tiers; PROGRESS.md D38, D40). A reply replayed from the content cache counts with its original cost and latency, so a run's cost is what it costs from scratch; the spend actually charged is in the spend ledger (`docrag spend`).
 
 | arm | factor | p50 latency (ms) | p95 latency (ms) | input tokens / query | output tokens / query | judge tokens / query | cost / query (USD) | index size (MB) | ingest wall-clock (s) |
 |---|---|---|---|---|---|---|---|---|---|

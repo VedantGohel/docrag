@@ -63,5 +63,21 @@ Run-4-vs-base comparisons therefore carry cross-session answerer noise of about 
   environment does not have. The figures in `figures/` were drawn on the laptop from the same
   results database, with figure code identical to `0ead624`'s. Rebuilding the tables the same
   way gives the same content (only the line endings differ on Windows).
-- **Not in this draft.** Run 4's demo screenshot (step 5 was not run), the judge-validation kappa
-  (pending), and the chart-hallucination tables (their labels live in the laptop's database).
+- **Not in this draft.** Run 4's demo screenshot (step 5 was not run) and the judge-validation
+  kappa (pending).
+
+## Chart-reading tables (from the owner's chart labels)
+
+The chart-reading tables come from the owner's hand labels, made on the laptop on 2026-12-11.
+- `docrag chart-label` wrote `tables/chart_hallucination.md`, `.csv` and `.json`, and
+  `figures/chart_hallucination_by_type.png` and `.svg`. They cover 34 hand-labelled charts read
+  from printed labels, at 2% relative tolerance.
+- `docrag chart-axis-score` (`4b17b91`, no API calls) wrote `tables/chart_axis_read.md`,
+  `.json` and `tables/chart_axis_read_values.csv`. They cover the axis-read chart values,
+  scored against the filing's own table.
+
+These files are the ones the tools wrote that day, unchanged.
+
+The 34 label rows were later copied from the laptop's results database into run 4's. `docrag
+report` rebuilds `chart_hallucination.md` and `.csv` from them with identical content (checked
+2026-12-20). Its `.json` has the same values for each of the 34 charts, listed in database order.

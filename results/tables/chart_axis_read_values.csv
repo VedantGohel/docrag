@@ -1,0 +1,666 @@
+element_id,page,period,table_period,series,table_series,series_match,vlm,filing,abs_rel_err
+AAPL_2023:p22:figure0,22,9/28/19,September 2019,Apple Inc.,Apple Inc.,name,102.0,98.0,0.04082
+AAPL_2023:p22:figure0,22,9/28/19,September 2019,S&P 500 Index,S&P 500 Index,name,104.0,104.0,0.0
+AAPL_2023:p22:figure0,22,9/28/19,September 2019,Dow Jones U.S. Technology Supersector Index,Dow Jones U.S. Technology Supersector Index,name,108.0,105.0,0.02857
+AAPL_2023:p22:figure0,22,9/26/20,September 2020,Apple Inc.,Apple Inc.,name,206.0,204.0,0.0098
+AAPL_2023:p22:figure0,22,9/26/20,September 2020,S&P 500 Index,S&P 500 Index,name,120.0,118.0,0.01695
+AAPL_2023:p22:figure0,22,9/26/20,September 2020,Dow Jones U.S. Technology Supersector Index,Dow Jones U.S. Technology Supersector Index,name,156.0,154.0,0.01299
+AAPL_2023:p22:figure0,22,9/25/21,September 2021,Apple Inc.,Apple Inc.,name,270.0,269.0,0.00372
+AAPL_2023:p22:figure0,22,9/25/21,September 2021,S&P 500 Index,S&P 500 Index,name,163.0,161.0,0.01242
+AAPL_2023:p22:figure0,22,9/25/21,September 2021,Dow Jones U.S. Technology Supersector Index,Dow Jones U.S. Technology Supersector Index,name,228.0,227.0,0.00441
+AAPL_2023:p22:figure0,22,9/24/22,September 2022,Apple Inc.,Apple Inc.,name,278.0,277.0,0.00361
+AAPL_2023:p22:figure0,22,9/24/22,September 2022,S&P 500 Index,S&P 500 Index,name,137.0,136.0,0.00735
+AAPL_2023:p22:figure0,22,9/24/22,September 2022,Dow Jones U.S. Technology Supersector Index,Dow Jones U.S. Technology Supersector Index,name,167.0,164.0,0.01829
+AAPL_2023:p22:figure0,22,9/30/23,September 2023,Apple Inc.,Apple Inc.,name,317.0,317.0,0.0
+AAPL_2023:p22:figure0,22,9/30/23,September 2023,S&P 500 Index,S&P 500 Index,name,162.0,160.0,0.0125
+AAPL_2023:p22:figure0,22,9/30/23,September 2023,Dow Jones U.S. Technology Supersector Index,Dow Jones U.S. Technology Supersector Index,name,229.0,226.0,0.01327
+AAPL_2024:p23:figure0,23,9/26/20,September 2020,Apple Inc.,Apple Inc.,name,209.0,207.0,0.00966
+AAPL_2024:p23:figure0,23,9/26/20,September 2020,S&P 500 Index,S&P 500 Index,name,115.0,113.0,0.0177
+AAPL_2024:p23:figure0,23,9/26/20,September 2020,Dow Jones U.S. Technology Supersector Index,Dow Jones U.S. Technology Supersector Index,name,147.0,146.0,0.00685
+AAPL_2024:p23:figure0,23,9/25/21,September 2021,Apple Inc.,Apple Inc.,name,274.0,273.0,0.00366
+AAPL_2024:p23:figure0,23,9/25/21,September 2021,S&P 500 Index,S&P 500 Index,name,157.0,156.0,0.00641
+AAPL_2024:p23:figure0,23,9/25/21,September 2021,Dow Jones U.S. Technology Supersector Index,Dow Jones U.S. Technology Supersector Index,name,217.0,216.0,0.00463
+AAPL_2024:p23:figure0,23,9/24/22,September 2022,Apple Inc.,Apple Inc.,name,283.0,281.0,0.00712
+AAPL_2024:p23:figure0,23,9/24/22,September 2022,S&P 500 Index,S&P 500 Index,name,133.0,131.0,0.01527
+AAPL_2024:p23:figure0,23,9/24/22,September 2022,Dow Jones U.S. Technology Supersector Index,Dow Jones U.S. Technology Supersector Index,name,159.0,156.0,0.01923
+AAPL_2024:p23:figure0,23,9/30/23,September 2023,Apple Inc.,Apple Inc.,name,323.0,322.0,0.00311
+AAPL_2024:p23:figure0,23,9/30/23,September 2023,S&P 500 Index,S&P 500 Index,name,158.0,155.0,0.01935
+AAPL_2024:p23:figure0,23,9/30/23,September 2023,Dow Jones U.S. Technology Supersector Index,Dow Jones U.S. Technology Supersector Index,name,216.0,215.0,0.00465
+AAPL_2024:p23:figure0,23,9/28/24,September 2024,Apple Inc.,Apple Inc.,name,431.0,430.0,0.00233
+AAPL_2024:p23:figure0,23,9/28/24,September 2024,S&P 500 Index,S&P 500 Index,name,212.0,210.0,0.00952
+AAPL_2024:p23:figure0,23,9/28/24,September 2024,Dow Jones U.S. Technology Supersector Index,Dow Jones U.S. Technology Supersector Index,name,322.0,322.0,0.0
+AAPL_2025:p23:figure0,23,9/25/21,September 2021,Apple Inc.,Apple Inc.,name,134.0,132.0,0.01515
+AAPL_2025:p23:figure0,23,9/25/21,September 2021,S&P 500 Index,S&P 500 Index,name,136.0,137.0,0.0073
+AAPL_2025:p23:figure0,23,9/25/21,September 2021,Dow Jones U.S. Technology Total Stock Market Index,Dow Jones U.S. Technology Total Stock Market Index,name,148.0,147.0,0.0068
+AAPL_2025:p23:figure0,23,9/24/22,September 2022,Apple Inc.,Apple Inc.,name,137.0,136.0,0.00735
+AAPL_2025:p23:figure0,23,9/24/22,September 2022,S&P 500 Index,S&P 500 Index,name,117.0,115.0,0.01739
+AAPL_2025:p23:figure0,23,9/24/22,September 2022,Dow Jones U.S. Technology Total Stock Market Index,Dow Jones U.S. Technology Total Stock Market Index,name,108.0,107.0,0.00935
+AAPL_2025:p23:figure0,23,9/30/23,September 2023,Apple Inc.,Apple Inc.,name,155.0,155.0,0.0
+AAPL_2025:p23:figure0,23,9/30/23,September 2023,S&P 500 Index,S&P 500 Index,name,137.0,136.0,0.00735
+AAPL_2025:p23:figure0,23,9/30/23,September 2023,Dow Jones U.S. Technology Total Stock Market Index,Dow Jones U.S. Technology Total Stock Market Index,name,146.0,147.0,0.0068
+AAPL_2025:p23:figure0,23,9/28/24,September 2024,Apple Inc.,Apple Inc.,name,208.0,208.0,0.0
+AAPL_2025:p23:figure0,23,9/28/24,September 2024,S&P 500 Index,S&P 500 Index,name,186.0,185.0,0.00541
+AAPL_2025:p23:figure0,23,9/28/24,September 2024,Dow Jones U.S. Technology Total Stock Market Index,Dow Jones U.S. Technology Total Stock Market Index,name,220.0,220.0,0.0
+AAPL_2025:p23:figure0,23,9/27/25,September 2025,Apple Inc.,Apple Inc.,name,233.0,234.0,0.00427
+AAPL_2025:p23:figure0,23,9/27/25,September 2025,S&P 500 Index,S&P 500 Index,name,217.0,217.0,0.0
+AAPL_2025:p23:figure0,23,9/27/25,September 2025,Dow Jones U.S. Technology Total Stock Market Index,Dow Jones U.S. Technology Total Stock Market Index,name,285.0,287.0,0.00697
+CSCO_2023:p34:figure0,34,July 2019,July 2019,"Cisco Systems, Inc.","Cisco Systems, Inc.",name,136.0,136.47,0.00344
+CSCO_2023:p34:figure0,34,July 2019,July 2019,S&P 500,S&P 500,name,109.0,109.53,0.00484
+CSCO_2023:p34:figure0,34,July 2019,July 2019,S&P 500 Information Technology,S&P Information Technology,name,117.0,116.56,0.00377
+CSCO_2023:p34:figure0,34,July 2020,July 2020,"Cisco Systems, Inc.","Cisco Systems, Inc.",name,116.0,115.6,0.00346
+CSCO_2023:p34:figure0,34,July 2020,July 2020,S&P 500,S&P 500,name,120.0,118.72,0.01078
+CSCO_2023:p34:figure0,34,July 2020,July 2020,S&P 500 Information Technology,S&P Information Technology,name,151.0,150.84,0.00106
+CSCO_2023:p34:figure0,34,July 2021,July 2021,"Cisco Systems, Inc.","Cisco Systems, Inc.",name,142.0,142.33,0.00232
+CSCO_2023:p34:figure0,34,July 2021,July 2021,S&P 500,S&P 500,name,165.0,164.83,0.00103
+CSCO_2023:p34:figure0,34,July 2021,July 2021,S&P 500 Information Technology,S&P Information Technology,name,222.0,221.77,0.00104
+CSCO_2023:p34:figure0,34,July 2022,July 2022,"Cisco Systems, Inc.","Cisco Systems, Inc.",name,121.0,120.02,0.00817
+CSCO_2023:p34:figure0,34,July 2022,July 2022,S&P 500,S&P 500,name,156.0,157.18,0.00751
+CSCO_2023:p34:figure0,34,July 2022,July 2022,S&P 500 Information Technology,S&P Information Technology,name,210.0,209.55,0.00215
+CSCO_2023:p34:figure0,34,July 2023,July 2023,"Cisco Systems, Inc.","Cisco Systems, Inc.",name,142.0,142.29,0.00204
+CSCO_2023:p34:figure0,34,July 2023,July 2023,S&P 500,S&P 500,name,177.0,177.38,0.00214
+CSCO_2023:p34:figure0,34,July 2023,July 2023,S&P 500 Information Technology,S&P Information Technology,name,266.0,265.46,0.00203
+CSCO_2024:p33:figure0,33,July 2020,July 2020,Circle Marker (Dashed line),S&P Information Technology,legend,130.0,129.4,0.00464
+CSCO_2024:p33:figure0,33,July 2020,July 2020,Triangle Marker (Dotted line),S&P 500,legend,108.0,108.39,0.0036
+CSCO_2024:p33:figure0,33,July 2020,July 2020,Square Marker (Solid line),"Cisco Systems, Inc.",legend,85.0,84.7,0.00354
+CSCO_2024:p33:figure0,33,July 2021,July 2021,Circle Marker (Dashed line),S&P Information Technology,legend,190.0,190.26,0.00137
+CSCO_2024:p33:figure0,33,July 2021,July 2021,Triangle Marker (Dotted line),S&P 500,legend,150.0,150.48,0.00319
+CSCO_2024:p33:figure0,33,July 2021,July 2021,Square Marker (Solid line),"Cisco Systems, Inc.",legend,105.0,104.3,0.00671
+CSCO_2024:p33:figure0,33,July 2022,July 2022,Circle Marker (Dashed line),S&P Information Technology,legend,180.0,179.77,0.00128
+CSCO_2024:p33:figure0,33,July 2022,July 2022,Triangle Marker (Dotted line),S&P 500,legend,144.0,143.5,0.00348
+CSCO_2024:p33:figure0,33,July 2022,July 2022,Square Marker (Solid line),"Cisco Systems, Inc.",legend,88.0,87.95,0.00057
+CSCO_2024:p33:figure0,33,July 2023,July 2023,Circle Marker (Dashed line),S&P Information Technology,legend,228.0,227.74,0.00114
+CSCO_2024:p33:figure0,33,July 2023,July 2023,Triangle Marker (Dotted line),S&P 500,legend,162.0,161.94,0.00037
+CSCO_2024:p33:figure0,33,July 2023,July 2023,Square Marker (Solid line),"Cisco Systems, Inc.",legend,105.0,104.27,0.007
+CSCO_2024:p33:figure0,33,July 2024,July 2024,Circle Marker (Dashed line),S&P Information Technology,legend,305.0,304.23,0.00253
+CSCO_2024:p33:figure0,33,July 2024,July 2024,Triangle Marker (Dotted line),S&P 500,legend,195.0,195.82,0.00419
+CSCO_2024:p33:figure0,33,July 2024,July 2024,Square Marker (Solid line),"Cisco Systems, Inc.",legend,99.0,98.92,0.00081
+CSCO_2025:p32:figure0,32,July 2021,July 2021,Circle (dashed line),S&P Information Technology,legend,147.0,147.03,0.0002
+CSCO_2025:p32:figure0,32,July 2021,July 2021,Triangle (dotted line),S&P 500,legend,108.0,108.39,0.0036
+CSCO_2025:p32:figure0,32,July 2021,July 2021,Square (solid line),"Cisco Systems, Inc.",legend,123.0,123.13,0.00106
+CSCO_2025:p32:figure0,32,July 2022,July 2022,Circle (dashed line),S&P Information Technology,legend,140.0,138.92,0.00777
+CSCO_2025:p32:figure0,32,July 2022,July 2022,Triangle (dotted line),S&P 500,legend,151.0,150.48,0.00346
+CSCO_2025:p32:figure0,32,July 2022,July 2022,Square (solid line),"Cisco Systems, Inc.",legend,104.0,103.83,0.00164
+CSCO_2025:p32:figure0,32,July 2023,July 2023,Circle (dashed line),S&P Information Technology,legend,176.0,176.0,0.0
+CSCO_2025:p32:figure0,32,July 2023,July 2023,Triangle (dotted line),S&P 500,legend,144.0,143.5,0.00348
+CSCO_2025:p32:figure0,32,July 2023,July 2023,Square (solid line),"Cisco Systems, Inc.",legend,124.0,123.09,0.00739
+CSCO_2025:p32:figure0,32,July 2024,July 2024,Circle (dashed line),S&P Information Technology,legend,235.0,235.11,0.00047
+CSCO_2025:p32:figure0,32,July 2024,July 2024,Triangle (dotted line),S&P 500,legend,161.0,161.94,0.0058
+CSCO_2025:p32:figure0,32,July 2024,July 2024,Square (solid line),"Cisco Systems, Inc.",legend,118.0,116.78,0.01045
+CSCO_2025:p32:figure0,32,July 2025,July 2025,Circle (dashed line),S&P Information Technology,legend,293.0,292.59,0.0014
+CSCO_2025:p32:figure0,32,July 2025,July 2025,Triangle (dotted line),S&P 500,legend,231.0,232.22,0.00525
+CSCO_2025:p32:figure0,32,July 2025,July 2025,Square (solid line),"Cisco Systems, Inc.",legend,173.0,172.19,0.0047
+JNJ_2023:p123:figure0,123,2019,2019,Black line,S&P 500 Index,legend,133.0,131.47,0.01164
+JNJ_2023:p123:figure0,123,2019,2019,Light gray line,S&P Healthcare Equipment Index,legend,131.0,129.32,0.01299
+JNJ_2023:p123:figure0,123,2019,2019,Dark gray line,S&P Pharmaceutical Index,legend,117.0,115.09,0.0166
+JNJ_2023:p123:figure0,123,2019,2019,Red line,Johnson & Johnson,legend,118.0,116.21,0.0154
+JNJ_2023:p123:figure0,123,2020,2020,Black line,S&P 500 Index,legend,158.0,155.65,0.0151
+JNJ_2023:p123:figure0,123,2020,2020,Light gray line,S&P Healthcare Equipment Index,legend,154.0,152.12,0.01236
+JNJ_2023:p123:figure0,123,2020,2020,Dark gray line,S&P Pharmaceutical Index,legend,126.0,123.75,0.01818
+JNJ_2023:p123:figure0,123,2020,2020,Red line,Johnson & Johnson,legend,131.0,128.82,0.01692
+JNJ_2023:p123:figure0,123,2021,2021,Black line,S&P 500 Index,legend,202.0,200.29,0.00854
+JNJ_2023:p123:figure0,123,2021,2021,Light gray line,S&P Healthcare Equipment Index,legend,183.0,181.56,0.00793
+JNJ_2023:p123:figure0,123,2021,2021,Dark gray line,S&P Pharmaceutical Index,legend,157.0,155.62,0.00887
+JNJ_2023:p123:figure0,123,2021,2021,Red line,Johnson & Johnson,legend,146.0,143.57,0.01693
+JNJ_2023:p123:figure0,123,2022,2022,Black line,S&P 500 Index,legend,166.0,163.98,0.01232
+JNJ_2023:p123:figure0,123,2022,2022,Light gray line,S&P Healthcare Equipment Index,legend,149.0,147.32,0.0114
+JNJ_2023:p123:figure0,123,2022,2022,Dark gray line,S&P Pharmaceutical Index,legend,170.0,168.77,0.00729
+JNJ_2023:p123:figure0,123,2022,2022,Red line,Johnson & Johnson,legend,154.0,152.14,0.01223
+JNJ_2023:p123:figure0,123,2023,2023,Black line,S&P 500 Index,legend,208.0,207.04,0.00464
+JNJ_2023:p123:figure0,123,2023,2023,Light gray line,S&P Healthcare Equipment Index,legend,162.0,160.64,0.00847
+JNJ_2023:p123:figure0,123,2023,2023,Dark gray line,S&P Pharmaceutical Index,legend,171.0,169.33,0.00986
+JNJ_2023:p123:figure0,123,2023,2023,Red line,Johnson & Johnson,legend,141.0,139.05,0.01402
+JNJ_2023:p125:figure0,125,2014,2014,Light Grey Line,S&P Healthcare Equipment Index,legend,130.0,126.28,0.02946
+JNJ_2023:p125:figure0,125,2014,2014,Black Line,S&P 500 Index,legend,118.0,113.67,0.03809
+JNJ_2023:p125:figure0,125,2014,2014,Dark Grey Line,S&P Pharmaceutical Index,legend,125.0,122.22,0.02275
+JNJ_2023:p125:figure0,125,2014,2014,Red Line,Johnson & Johnson,legend,121.0,117.34,0.03119
+JNJ_2023:p125:figure0,125,2015,2015,Light Grey Line,S&P Healthcare Equipment Index,legend,138.0,133.82,0.03124
+JNJ_2023:p125:figure0,125,2015,2015,Black Line,S&P 500 Index,legend,119.0,115.23,0.03272
+JNJ_2023:p125:figure0,125,2015,2015,Dark Grey Line,S&P Pharmaceutical Index,legend,133.0,129.29,0.0287
+JNJ_2023:p125:figure0,125,2015,2015,Red Line,Johnson & Johnson,legend,123.0,118.69,0.03631
+JNJ_2023:p125:figure0,125,2016,2016,Light Grey Line,S&P Healthcare Equipment Index,legend,147.0,142.5,0.03158
+JNJ_2023:p125:figure0,125,2016,2016,Black Line,S&P 500 Index,legend,133.0,129.0,0.03101
+JNJ_2023:p125:figure0,125,2016,2016,Dark Grey Line,S&P Pharmaceutical Index,legend,132.0,127.27,0.03717
+JNJ_2023:p125:figure0,125,2016,2016,Red Line,Johnson & Johnson,legend,141.0,136.88,0.0301
+JNJ_2023:p125:figure0,125,2017,2017,Light Grey Line,S&P Healthcare Equipment Index,legend,191.0,186.53,0.02396
+JNJ_2023:p125:figure0,125,2017,2017,Black Line,S&P 500 Index,legend,161.0,157.15,0.0245
+JNJ_2023:p125:figure0,125,2017,2017,Dark Grey Line,S&P Pharmaceutical Index,legend,148.0,143.27,0.03301
+JNJ_2023:p125:figure0,125,2017,2017,Red Line,Johnson & Johnson,legend,174.0,170.29,0.02179
+JNJ_2023:p125:figure0,125,2018,2018,Light Grey Line,S&P Healthcare Equipment Index,legend,222.0,216.82,0.02389
+JNJ_2023:p125:figure0,125,2018,2018,Black Line,S&P 500 Index,legend,154.0,150.24,0.02503
+JNJ_2023:p125:figure0,125,2018,2018,Dark Grey Line,S&P Pharmaceutical Index,legend,159.0,154.86,0.02673
+JNJ_2023:p125:figure0,125,2018,2018,Red Line,Johnson & Johnson,legend,165.0,161.54,0.02142
+JNJ_2023:p125:figure0,125,2019,2019,Light Grey Line,S&P Healthcare Equipment Index,legend,283.0,280.39,0.00931
+JNJ_2023:p125:figure0,125,2019,2019,Black Line,S&P 500 Index,legend,202.0,197.53,0.02263
+JNJ_2023:p125:figure0,125,2019,2019,Dark Grey Line,S&P Pharmaceutical Index,legend,182.0,178.23,0.02115
+JNJ_2023:p125:figure0,125,2019,2019,Red Line,Johnson & Johnson,legend,192.0,187.73,0.02275
+JNJ_2023:p125:figure0,125,2020,2020,Light Grey Line,S&P Healthcare Equipment Index,legend,334.0,329.83,0.01264
+JNJ_2023:p125:figure0,125,2020,2020,Black Line,S&P 500 Index,legend,238.0,233.85,0.01775
+JNJ_2023:p125:figure0,125,2020,2020,Dark Grey Line,S&P Pharmaceutical Index,legend,196.0,191.64,0.02275
+JNJ_2023:p125:figure0,125,2020,2020,Red Line,Johnson & Johnson,legend,213.0,208.1,0.02355
+JNJ_2023:p125:figure0,125,2021,2021,Light Grey Line,S&P Healthcare Equipment Index,legend,396.0,393.66,0.00594
+JNJ_2023:p125:figure0,125,2021,2021,Black Line,S&P 500 Index,legend,305.0,300.91,0.01359
+JNJ_2023:p125:figure0,125,2021,2021,Dark Grey Line,S&P Pharmaceutical Index,legend,244.0,240.99,0.01249
+JNJ_2023:p125:figure0,125,2021,2021,Red Line,Johnson & Johnson,legend,235.0,231.92,0.01328
+JNJ_2023:p125:figure0,125,2022,2022,Light Grey Line,S&P Healthcare Equipment Index,legend,324.0,319.42,0.01434
+JNJ_2023:p125:figure0,125,2022,2022,Black Line,S&P 500 Index,legend,252.0,246.37,0.02285
+JNJ_2023:p125:figure0,125,2022,2022,Dark Grey Line,S&P Pharmaceutical Index,legend,264.0,261.37,0.01006
+JNJ_2023:p125:figure0,125,2022,2022,Red Line,Johnson & Johnson,legend,249.0,245.76,0.01318
+JNJ_2023:p125:figure0,125,2023,2023,Light Grey Line,S&P Healthcare Equipment Index,legend,351.0,348.3,0.00775
+JNJ_2023:p125:figure0,125,2023,2023,Black Line,S&P 500 Index,legend,313.0,311.06,0.00624
+JNJ_2023:p125:figure0,125,2023,2023,Dark Grey Line,S&P Pharmaceutical Index,legend,265.0,262.23,0.01056
+JNJ_2023:p125:figure0,125,2023,2023,Red Line,Johnson & Johnson,legend,229.0,224.62,0.0195
+JNJ_2024:p121:figure0,121,2020,2020,Black,S&P 500 Index,legend,120.0,118.39,0.0136
+JNJ_2024:p121:figure0,121,2020,2020,Dark Grey,S&P Pharmaceutical Index,legend,108.0,107.53,0.00437
+JNJ_2024:p121:figure0,121,2020,2020,Light Grey,S&P Healthcare Equipment Index,legend,118.0,117.63,0.00315
+JNJ_2024:p121:figure0,121,2020,2020,Red,Johnson & Johnson,legend,111.0,110.85,0.00135
+JNJ_2024:p121:figure0,121,2021,2021,Black,S&P 500 Index,legend,153.0,152.36,0.0042
+JNJ_2024:p121:figure0,121,2021,2021,Dark Grey,S&P Pharmaceutical Index,legend,136.0,135.34,0.00488
+JNJ_2024:p121:figure0,121,2021,2021,Light Grey,S&P Healthcare Equipment Index,legend,141.0,140.4,0.00427
+JNJ_2024:p121:figure0,121,2021,2021,Red,Johnson & Johnson,legend,124.0,123.54,0.00372
+JNJ_2024:p121:figure0,121,2022,2022,Black,S&P 500 Index,legend,125.0,124.75,0.002
+JNJ_2024:p121:figure0,121,2022,2022,Dark Grey,S&P Pharmaceutical Index,legend,147.0,146.78,0.0015
+JNJ_2024:p121:figure0,121,2022,2022,Light Grey,S&P Healthcare Equipment Index,legend,114.0,113.92,0.0007
+JNJ_2024:p121:figure0,121,2022,2022,Red,Johnson & Johnson,legend,131.0,130.91,0.00069
+JNJ_2024:p121:figure0,121,2023,2023,Black,S&P 500 Index,legend,158.0,157.52,0.00305
+JNJ_2024:p121:figure0,121,2023,2023,Dark Grey,S&P Pharmaceutical Index,legend,148.0,147.27,0.00496
+JNJ_2024:p121:figure0,121,2023,2023,Light Grey,S&P Healthcare Equipment Index,legend,125.0,124.22,0.00628
+JNJ_2024:p121:figure0,121,2023,2023,Red,Johnson & Johnson,legend,120.0,119.65,0.00293
+JNJ_2024:p121:figure0,121,2024,2024,Black,S&P 500 Index,legend,197.0,196.9,0.00051
+JNJ_2024:p121:figure0,121,2024,2024,Dark Grey,S&P Pharmaceutical Index,legend,159.0,159.35,0.0022
+JNJ_2024:p121:figure0,121,2024,2024,Light Grey,S&P Healthcare Equipment Index,legend,138.0,137.81,0.00138
+JNJ_2024:p121:figure0,121,2024,2024,Red,Johnson & Johnson,legend,114.0,113.91,0.00079
+JNJ_2024:p122:figure0,122,2015,2015,Black,S&P 500 Index,legend,103.0,101.37,0.01608
+JNJ_2024:p122:figure0,122,2015,2015,Light Grey,S&P Healthcare Equipment Index,legend,107.0,105.97,0.00972
+JNJ_2024:p122:figure0,122,2015,2015,Dark Grey,S&P Pharmaceutical Index,legend,103.0,105.79,0.02637
+JNJ_2024:p122:figure0,122,2015,2015,Red,Johnson & Johnson,legend,103.0,101.16,0.01819
+JNJ_2024:p122:figure0,122,2016,2016,Black,S&P 500 Index,legend,117.0,113.48,0.03102
+JNJ_2024:p122:figure0,122,2016,2016,Light Grey,S&P Healthcare Equipment Index,legend,113.0,112.85,0.00133
+JNJ_2024:p122:figure0,122,2016,2016,Dark Grey,S&P Pharmaceutical Index,legend,105.0,104.13,0.00835
+JNJ_2024:p122:figure0,122,2016,2016,Red,Johnson & Johnson,legend,117.0,116.66,0.00291
+JNJ_2024:p122:figure0,122,2017,2017,Black,S&P 500 Index,legend,140.0,138.25,0.01266
+JNJ_2024:p122:figure0,122,2017,2017,Light Grey,S&P Healthcare Equipment Index,legend,150.0,147.71,0.0155
+JNJ_2024:p122:figure0,122,2017,2017,Dark Grey,S&P Pharmaceutical Index,legend,119.0,117.22,0.01519
+JNJ_2024:p122:figure0,122,2017,2017,Red,Johnson & Johnson,legend,147.0,145.13,0.01288
+JNJ_2024:p122:figure0,122,2018,2018,Black,S&P 500 Index,legend,134.0,132.18,0.01377
+JNJ_2024:p122:figure0,122,2018,2018,Light Grey,S&P Healthcare Equipment Index,legend,174.0,171.7,0.0134
+JNJ_2024:p122:figure0,122,2018,2018,Dark Grey,S&P Pharmaceutical Index,legend,128.0,126.71,0.01018
+JNJ_2024:p122:figure0,122,2018,2018,Red,Johnson & Johnson,legend,139.0,137.67,0.00966
+JNJ_2024:p122:figure0,122,2019,2019,Black,S&P 500 Index,legend,173.0,173.81,0.00466
+JNJ_2024:p122:figure0,122,2019,2019,Light Grey,S&P Healthcare Equipment Index,legend,221.0,222.04,0.00468
+JNJ_2024:p122:figure0,122,2019,2019,Dark Grey,S&P Pharmaceutical Index,legend,147.0,145.83,0.00802
+JNJ_2024:p122:figure0,122,2019,2019,Red,Johnson & Johnson,legend,161.0,159.99,0.00631
+JNJ_2024:p122:figure0,122,2020,2020,Black,S&P 500 Index,legend,207.0,205.78,0.00593
+JNJ_2024:p122:figure0,122,2020,2020,Light Grey,S&P Healthcare Equipment Index,legend,261.0,261.19,0.00073
+JNJ_2024:p122:figure0,122,2020,2020,Dark Grey,S&P Pharmaceutical Index,legend,158.0,156.8,0.00765
+JNJ_2024:p122:figure0,122,2020,2020,Red,Johnson & Johnson,legend,178.0,177.35,0.00367
+JNJ_2024:p122:figure0,122,2021,2021,Black,S&P 500 Index,legend,267.0,264.82,0.00823
+JNJ_2024:p122:figure0,122,2021,2021,Light Grey,S&P Healthcare Equipment Index,legend,313.0,311.74,0.00404
+JNJ_2024:p122:figure0,122,2021,2021,Dark Grey,S&P Pharmaceutical Index,legend,198.0,197.36,0.00324
+JNJ_2024:p122:figure0,122,2021,2021,Red,Johnson & Johnson,legend,199.0,197.66,0.00678
+JNJ_2024:p122:figure0,122,2022,2022,Black,S&P 500 Index,legend,218.0,216.83,0.0054
+JNJ_2024:p122:figure0,122,2022,2022,Light Grey,S&P Healthcare Equipment Index,legend,254.0,252.95,0.00415
+JNJ_2024:p122:figure0,122,2022,2022,Dark Grey,S&P Pharmaceutical Index,legend,216.0,214.04,0.00916
+JNJ_2024:p122:figure0,122,2022,2022,Red,Johnson & Johnson,legend,211.0,209.45,0.0074
+JNJ_2024:p122:figure0,122,2023,2023,Black,S&P 500 Index,legend,274.0,273.79,0.00077
+JNJ_2024:p122:figure0,122,2023,2023,Light Grey,S&P Healthcare Equipment Index,legend,278.0,275.82,0.0079
+JNJ_2024:p122:figure0,122,2023,2023,Dark Grey,S&P Pharmaceutical Index,legend,216.0,214.75,0.00582
+JNJ_2024:p122:figure0,122,2023,2023,Red,Johnson & Johnson,legend,193.0,191.43,0.0082
+JNJ_2024:p122:figure0,122,2024,2024,Black,S&P 500 Index,legend,342.0,342.24,0.0007
+JNJ_2024:p122:figure0,122,2024,2024,Light Grey,S&P Healthcare Equipment Index,legend,306.0,306.0,0.0
+JNJ_2024:p122:figure0,122,2024,2024,Dark Grey,S&P Pharmaceutical Index,legend,233.0,232.38,0.00267
+JNJ_2024:p122:figure0,122,2024,2024,Red,Johnson & Johnson,legend,184.0,182.25,0.0096
+JNJ_2025:p121:figure0,121,2021,2021,Black line,S&P 500 Index,legend,129.0,128.7,0.00233
+JNJ_2025:p121:figure0,121,2021,2021,Dark Grey line,S&P Pharmaceutical Index,legend,127.0,125.9,0.00874
+JNJ_2025:p121:figure0,121,2021,2021,Red line,Johnson & Johnson,legend,112.0,111.4,0.00539
+JNJ_2025:p121:figure0,121,2021,2021,Light Grey line,S&P Healthcare Equipment Index,legend,120.0,119.4,0.00503
+JNJ_2025:p121:figure0,121,2022,2022,Black line,S&P 500 Index,legend,106.0,105.41,0.0056
+JNJ_2025:p121:figure0,121,2022,2022,Dark Grey line,S&P Pharmaceutical Index,legend,137.0,136.6,0.00293
+JNJ_2025:p121:figure0,121,2022,2022,Red line,Johnson & Johnson,legend,119.0,118.08,0.00779
+JNJ_2025:p121:figure0,121,2022,2022,Light Grey line,S&P Healthcare Equipment Index,legend,97.0,96.83,0.00176
+JNJ_2025:p121:figure0,121,2023,2023,Black line,S&P 500 Index,legend,134.0,133.13,0.00653
+JNJ_2025:p121:figure0,121,2023,2023,Dark Grey line,S&P Pharmaceutical Index,legend,138.0,137.01,0.00723
+JNJ_2025:p121:figure0,121,2023,2023,Red line,Johnson & Johnson,legend,108.0,107.93,0.00065
+JNJ_2025:p121:figure0,121,2023,2023,Light Grey line,S&P Healthcare Equipment Index,legend,106.0,105.55,0.00426
+JNJ_2025:p121:figure0,121,2024,2024,Black line,S&P 500 Index,legend,167.0,166.41,0.00355
+JNJ_2025:p121:figure0,121,2024,2024,Dark Grey line,S&P Pharmaceutical Index,legend,149.0,148.25,0.00506
+JNJ_2025:p121:figure0,121,2024,2024,Red line,Johnson & Johnson,legend,103.0,102.75,0.00243
+JNJ_2025:p121:figure0,121,2024,2024,Light Grey line,S&P Healthcare Equipment Index,legend,118.0,117.05,0.00812
+JNJ_2025:p121:figure0,121,2025,2025,Black line,S&P 500 Index,legend,196.0,196.2,0.00102
+JNJ_2025:p121:figure0,121,2025,2025,Dark Grey line,S&P Pharmaceutical Index,legend,189.0,188.57,0.00228
+JNJ_2025:p121:figure0,121,2025,2025,Red line,Johnson & Johnson,legend,152.0,151.55,0.00297
+JNJ_2025:p121:figure0,121,2025,2025,Light Grey line,S&P Healthcare Equipment Index,legend,128.0,126.77,0.0097
+JNJ_2025:p122:figure1,122,2016,2016,Black line,S&P 500 Index,legend,114.0,112.0,0.01786
+JNJ_2025:p122:figure1,122,2016,2016,Light Gray line,S&P Healthcare Equipment Index,legend,108.0,106.5,0.01408
+JNJ_2025:p122:figure1,122,2016,2016,Dark Gray line,S&P Pharmaceutical Index,legend,100.0,98.4,0.01626
+JNJ_2025:p122:figure1,122,2016,2016,Red line,Johnson & Johnson,legend,116.0,115.3,0.00607
+JNJ_2025:p122:figure1,122,2017,2017,Black line,S&P 500 Index,legend,137.0,136.42,0.00425
+JNJ_2025:p122:figure1,122,2017,2017,Light Gray line,S&P Healthcare Equipment Index,legend,138.0,139.41,0.01011
+JNJ_2025:p122:figure1,122,2017,2017,Dark Gray line,S&P Pharmaceutical Index,legend,112.0,110.8,0.01083
+JNJ_2025:p122:figure1,122,2017,2017,Red line,Johnson & Johnson,legend,145.0,143.43,0.01095
+JNJ_2025:p122:figure1,122,2018,2018,Black line,S&P 500 Index,legend,132.0,130.41,0.01219
+JNJ_2025:p122:figure1,122,2018,2018,Light Gray line,S&P Healthcare Equipment Index,legend,164.0,161.99,0.01241
+JNJ_2025:p122:figure1,122,2018,2018,Dark Gray line,S&P Pharmaceutical Index,legend,121.0,119.77,0.01027
+JNJ_2025:p122:figure1,122,2018,2018,Red line,Johnson & Johnson,legend,137.0,136.12,0.00646
+JNJ_2025:p122:figure1,122,2019,2019,Black line,S&P 500 Index,legend,173.0,171.49,0.00881
+JNJ_2025:p122:figure1,122,2019,2019,Light Gray line,S&P Healthcare Equipment Index,legend,211.0,209.46,0.00735
+JNJ_2025:p122:figure1,122,2019,2019,Dark Gray line,S&P Pharmaceutical Index,legend,139.0,137.86,0.00827
+JNJ_2025:p122:figure1,122,2019,2019,Red line,Johnson & Johnson,legend,159.0,158.17,0.00525
+JNJ_2025:p122:figure1,122,2020,2020,Black line,S&P 500 Index,legend,205.0,203.05,0.0096
+JNJ_2025:p122:figure1,122,2020,2020,Light Gray line,S&P Healthcare Equipment Index,legend,248.0,246.32,0.00682
+JNJ_2025:p122:figure1,122,2020,2020,Dark Gray line,S&P Pharmaceutical Index,legend,150.0,148.2,0.01215
+JNJ_2025:p122:figure1,122,2020,2020,Red line,Johnson & Johnson,legend,176.0,175.41,0.00336
+JNJ_2025:p122:figure1,122,2021,2021,Black line,S&P 500 Index,legend,263.0,261.32,0.00643
+JNJ_2025:p122:figure1,122,2021,2021,Light Gray line,S&P Healthcare Equipment Index,legend,297.0,294.11,0.00983
+JNJ_2025:p122:figure1,122,2021,2021,Dark Gray line,S&P Pharmaceutical Index,legend,188.0,186.58,0.00761
+JNJ_2025:p122:figure1,122,2021,2021,Red line,Johnson & Johnson,legend,197.0,195.41,0.00814
+JNJ_2025:p122:figure1,122,2022,2022,Black line,S&P 500 Index,legend,217.0,214.02,0.01392
+JNJ_2025:p122:figure1,122,2022,2022,Light Gray line,S&P Healthcare Equipment Index,legend,241.0,238.52,0.0104
+JNJ_2025:p122:figure1,122,2022,2022,Dark Gray line,S&P Pharmaceutical Index,legend,205.0,202.44,0.01265
+JNJ_2025:p122:figure1,122,2022,2022,Red line,Johnson & Johnson,legend,208.0,207.13,0.0042
+JNJ_2025:p122:figure1,122,2023,2023,Black line,S&P 500 Index,legend,271.0,270.31,0.00255
+JNJ_2025:p122:figure1,122,2023,2023,Light Gray line,S&P Healthcare Equipment Index,legend,262.0,259.99,0.00773
+JNJ_2025:p122:figure1,122,2023,2023,Dark Gray line,S&P Pharmaceutical Index,legend,205.0,203.05,0.0096
+JNJ_2025:p122:figure1,122,2023,2023,Red line,Johnson & Johnson,legend,191.0,189.32,0.00887
+JNJ_2025:p122:figure1,122,2024,2024,Black line,S&P 500 Index,legend,339.0,337.89,0.00329
+JNJ_2025:p122:figure1,122,2024,2024,Light Gray line,S&P Healthcare Equipment Index,legend,288.0,288.33,0.00114
+JNJ_2025:p122:figure1,122,2024,2024,Dark Gray line,S&P Pharmaceutical Index,legend,221.0,219.7,0.00592
+JNJ_2025:p122:figure1,122,2024,2024,Red line,Johnson & Johnson,legend,181.0,180.23,0.00427
+JNJ_2025:p122:figure1,122,2025,2025,Black line,S&P 500 Index,legend,398.0,398.37,0.00093
+JNJ_2025:p122:figure1,122,2025,2025,Light Gray line,S&P Healthcare Equipment Index,legend,313.0,312.26,0.00237
+JNJ_2025:p122:figure1,122,2025,2025,Dark Gray line,S&P Pharmaceutical Index,legend,279.0,279.46,0.00165
+JNJ_2025:p122:figure1,122,2025,2025,Red line,Johnson & Johnson,legend,266.0,265.84,0.0006
+KO_2023:p38:figure0,38,12/31/19,2019,The Coca-Cola Company,The Coca-Cola Company,name,121.0,121.0,0.0
+KO_2023:p38:figure0,38,12/31/19,2019,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,126.0,125.0,0.008
+KO_2023:p38:figure0,38,12/31/19,2019,S&P 500 Index,S&P 500 Index,name,131.0,131.0,0.0
+KO_2023:p38:figure0,38,12/31/20,2020,The Coca-Cola Company,The Coca-Cola Company,name,124.0,124.0,0.0
+KO_2023:p38:figure0,38,12/31/20,2020,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,137.0,135.0,0.01481
+KO_2023:p38:figure0,38,12/31/20,2020,S&P 500 Index,S&P 500 Index,name,156.0,156.0,0.0
+KO_2023:p38:figure0,38,12/31/21,2021,The Coca-Cola Company,The Coca-Cola Company,name,138.0,138.0,0.0
+KO_2023:p38:figure0,38,12/31/21,2021,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,155.0,153.0,0.01307
+KO_2023:p38:figure0,38,12/31/21,2021,S&P 500 Index,S&P 500 Index,name,201.0,200.0,0.005
+KO_2023:p38:figure0,38,12/31/22,2022,The Coca-Cola Company,The Coca-Cola Company,name,153.0,152.0,0.00658
+KO_2023:p38:figure0,38,12/31/22,2022,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,165.0,165.0,0.0
+KO_2023:p38:figure0,38,12/31/22,2022,S&P 500 Index,S&P 500 Index,name,164.0,164.0,0.0
+KO_2023:p38:figure0,38,12/31/23,2023,The Coca-Cola Company,The Coca-Cola Company,name,146.0,145.0,0.0069
+KO_2023:p38:figure0,38,12/31/23,2023,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,159.0,158.0,0.00633
+KO_2023:p38:figure0,38,12/31/23,2023,S&P 500 Index,S&P 500 Index,name,207.0,207.0,0.0
+KO_2024:p39:figure0,39,12/31/20,2020,The Coca-Cola Company,The Coca-Cola Company,name,103.0,102.0,0.0098
+KO_2024:p39:figure0,39,12/31/20,2020,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,110.0,108.0,0.01852
+KO_2024:p39:figure0,39,12/31/20,2020,S&P 500 Index,S&P 500 Index,name,118.0,118.0,0.0
+KO_2024:p39:figure0,39,12/31/21,2021,The Coca-Cola Company,The Coca-Cola Company,name,114.0,114.0,0.0
+KO_2024:p39:figure0,39,12/31/21,2021,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,124.0,123.0,0.00813
+KO_2024:p39:figure0,39,12/31/21,2021,S&P 500 Index,S&P 500 Index,name,152.0,152.0,0.0
+KO_2024:p39:figure0,39,12/31/22,2022,The Coca-Cola Company,The Coca-Cola Company,name,127.0,126.0,0.00794
+KO_2024:p39:figure0,39,12/31/22,2022,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,133.0,132.0,0.00758
+KO_2024:p39:figure0,39,12/31/22,2022,S&P 500 Index,S&P 500 Index,name,125.0,125.0,0.0
+KO_2024:p39:figure0,39,12/31/23,2023,The Coca-Cola Company,The Coca-Cola Company,name,121.0,121.0,0.0
+KO_2024:p39:figure0,39,12/31/23,2023,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,127.0,126.0,0.00794
+KO_2024:p39:figure0,39,12/31/23,2023,S&P 500 Index,S&P 500 Index,name,158.0,158.0,0.0
+KO_2024:p39:figure0,39,12/31/24,2024,The Coca-Cola Company,The Coca-Cola Company,name,132.0,131.0,0.00763
+KO_2024:p39:figure0,39,12/31/24,2024,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,122.0,121.0,0.00826
+KO_2024:p39:figure0,39,12/31/24,2024,S&P 500 Index,S&P 500 Index,name,197.0,197.0,0.0
+KO_2025:p39:figure0,39,12/31/21,2021,The Coca-Cola Company,The Coca-Cola Company,name,111.0,111.0,0.0
+KO_2025:p39:figure0,39,12/31/21,2021,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,114.0,113.0,0.00885
+KO_2025:p39:figure0,39,12/31/21,2021,S&P 500 Index,S&P 500 Index,name,128.0,129.0,0.00775
+KO_2025:p39:figure0,39,12/31/22,2022,The Coca-Cola Company,The Coca-Cola Company,name,123.0,123.0,0.0
+KO_2025:p39:figure0,39,12/31/22,2022,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,122.0,122.0,0.0
+KO_2025:p39:figure0,39,12/31/22,2022,S&P 500 Index,S&P 500 Index,name,105.0,105.0,0.0
+KO_2025:p39:figure0,39,12/31/23,2023,The Coca-Cola Company,The Coca-Cola Company,name,118.0,118.0,0.0
+KO_2025:p39:figure0,39,12/31/23,2023,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,117.0,117.0,0.0
+KO_2025:p39:figure0,39,12/31/23,2023,S&P 500 Index,S&P 500 Index,name,133.0,133.0,0.0
+KO_2025:p39:figure0,39,12/31/24,2024,The Coca-Cola Company,The Coca-Cola Company,name,128.0,128.0,0.0
+KO_2025:p39:figure0,39,12/31/24,2024,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,112.0,112.0,0.0
+KO_2025:p39:figure0,39,12/31/24,2024,S&P 500 Index,S&P 500 Index,name,166.0,166.0,0.0
+KO_2025:p39:figure0,39,12/31/25,2025,The Coca-Cola Company,The Coca-Cola Company,name,149.0,148.0,0.00676
+KO_2025:p39:figure0,39,12/31/25,2025,Dow Jones U.S. Food & Beverage Total Return Index,Dow Jones U.S. Food & Beverage Total Return Index,name,113.0,113.0,0.0
+KO_2025:p39:figure0,39,12/31/25,2025,S&P 500 Index,S&P 500 Index,name,196.0,196.0,0.0
+LLY_2023:p41:figure0,41,Dec-19,Dec-19,Lilly,Lilly,name,120.0,116.15,0.03315
+LLY_2023:p41:figure0,41,Dec-19,Dec-19,Peer Group,Peer Group,name,120.0,118.31,0.01428
+LLY_2023:p41:figure0,41,Dec-19,Dec-19,S&P 500,S&P 500,name,131.0,131.49,0.00373
+LLY_2023:p41:figure0,41,Dec-20,Dec-20,Lilly,Lilly,name,155.0,152.23,0.0182
+LLY_2023:p41:figure0,41,Dec-20,Dec-20,Peer Group,Peer Group,name,121.0,121.0,0.0
+LLY_2023:p41:figure0,41,Dec-20,Dec-20,S&P 500,S&P 500,name,156.0,155.68,0.00206
+LLY_2023:p41:figure0,41,Dec-21,Dec-21,Lilly,Lilly,name,254.0,252.82,0.00467
+LLY_2023:p41:figure0,41,Dec-21,Dec-21,Peer Group,Peer Group,name,145.0,145.23,0.00158
+LLY_2023:p41:figure0,41,Dec-21,Dec-21,S&P 500,S&P 500,name,200.0,200.37,0.00185
+LLY_2023:p41:figure0,41,Dec-22,Dec-22,Lilly,Lilly,name,340.0,339.38,0.00183
+LLY_2023:p41:figure0,41,Dec-22,Dec-22,Peer Group,Peer Group,name,158.0,158.7,0.00441
+LLY_2023:p41:figure0,41,Dec-22,Dec-22,S&P 500,S&P 500,name,164.0,164.08,0.00049
+LLY_2023:p41:figure0,41,Dec-23,Dec-23,Lilly,Lilly,name,547.0,546.08,0.00168
+LLY_2023:p41:figure0,41,Dec-23,Dec-23,Peer Group,Peer Group,name,159.0,158.45,0.00347
+LLY_2023:p41:figure0,41,Dec-23,Dec-23,S&P 500,S&P 500,name,207.0,207.21,0.00101
+LLY_2024:p42:figure0,42,Dec-20,Dec-20,Lilly,Lilly,name,134.0,131.06,0.02243
+LLY_2024:p42:figure0,42,Dec-20,Dec-20,Peer Group,Peer Group,name,105.0,102.07,0.02871
+LLY_2024:p42:figure0,42,Dec-20,Dec-20,S&P 500,S&P 500,name,118.0,118.4,0.00338
+LLY_2024:p42:figure0,42,Dec-21,Dec-21,Lilly,Lilly,name,218.0,217.66,0.00156
+LLY_2024:p42:figure0,42,Dec-21,Dec-21,Peer Group,Peer Group,name,122.0,121.9,0.00082
+LLY_2024:p42:figure0,42,Dec-21,Dec-21,S&P 500,S&P 500,name,152.0,152.39,0.00256
+LLY_2024:p42:figure0,42,Dec-22,Dec-22,Lilly,Lilly,name,293.0,292.18,0.00281
+LLY_2024:p42:figure0,42,Dec-22,Dec-22,Peer Group,Peer Group,name,134.0,133.61,0.00292
+LLY_2024:p42:figure0,42,Dec-22,Dec-22,S&P 500,S&P 500,name,125.0,124.79,0.00168
+LLY_2024:p42:figure0,42,Dec-23,Dec-23,Lilly,Lilly,name,471.0,470.13,0.00185
+LLY_2024:p42:figure0,42,Dec-23,Dec-23,Peer Group,Peer Group,name,133.0,132.57,0.00324
+LLY_2024:p42:figure0,42,Dec-23,Dec-23,S&P 500,S&P 500,name,158.0,157.59,0.0026
+LLY_2024:p42:figure0,42,Dec-24,Dec-24,Lilly,Lilly,name,628.0,626.69,0.00209
+LLY_2024:p42:figure0,42,Dec-24,Dec-24,Peer Group,Peer Group,name,133.0,132.19,0.00613
+LLY_2024:p42:figure0,42,Dec-24,Dec-24,S&P 500,S&P 500,name,199.0,197.02,0.01005
+LLY_2025:p42:figure0,42,2021,2021,Lilly,Lilly,name,167.0,166.08,0.00554
+LLY_2025:p42:figure0,42,2021,2021,Current Peer Group,Current Peer Group (1),name,119.0,116.73,0.01945
+LLY_2025:p42:figure0,42,2021,2021,Prior Peer Group,Prior Peer Group (2),name,120.0,120.85,0.00703
+LLY_2025:p42:figure0,42,2021,2021,S&P 500,S&P 500,name,129.0,128.71,0.00225
+LLY_2025:p42:figure0,42,2022,2022,Lilly,Lilly,name,223.0,222.94,0.00027
+LLY_2025:p42:figure0,42,2022,2022,Current Peer Group,Current Peer Group (1),name,125.0,124.87,0.00104
+LLY_2025:p42:figure0,42,2022,2022,Prior Peer Group,Prior Peer Group (2),name,135.0,134.5,0.00372
+LLY_2025:p42:figure0,42,2022,2022,S&P 500,S&P 500,name,110.0,105.4,0.04364
+LLY_2025:p42:figure0,42,2023,2023,Lilly,Lilly,name,360.0,358.72,0.00357
+LLY_2025:p42:figure0,42,2023,2023,Current Peer Group,Current Peer Group (1),name,120.0,118.45,0.01309
+LLY_2025:p42:figure0,42,2023,2023,Prior Peer Group,Prior Peer Group (2),name,133.0,132.73,0.00203
+LLY_2025:p42:figure0,42,2023,2023,S&P 500,S&P 500,name,134.0,133.1,0.00676
+LLY_2025:p42:figure0,42,2024,2024,Lilly,Lilly,name,479.0,478.17,0.00174
+LLY_2025:p42:figure0,42,2024,2024,Current Peer Group,Current Peer Group (1),name,124.0,123.43,0.00462
+LLY_2025:p42:figure0,42,2024,2024,Prior Peer Group,Prior Peer Group (2),name,135.0,134.53,0.00349
+LLY_2025:p42:figure0,42,2024,2024,S&P 500,S&P 500,name,167.0,166.4,0.00361
+LLY_2025:p42:figure0,42,2025,2025,Lilly,Lilly,name,671.0,670.56,0.00066
+LLY_2025:p42:figure0,42,2025,2025,Current Peer Group,Current Peer Group (1),name,154.0,154.11,0.00071
+LLY_2025:p42:figure0,42,2025,2025,Prior Peer Group,Prior Peer Group (2),name,159.0,157.61,0.00882
+LLY_2025:p42:figure0,42,2025,2025,S&P 500,S&P 500,name,197.0,196.16,0.00428
+MCD_2023:p38:figure0,38,2019,12/31/2019,McDonald's Corporation,McDonald's Corporation,name,115.0,114.0,0.00877
+MCD_2023:p38:figure0,38,2019,12/31/2019,S&P 500 Index,S&P 500 Index,name,131.0,131.0,0.0
+MCD_2023:p38:figure0,38,2019,12/31/2019,Dow Jones Industrials,Dow Jones Industrials,name,126.0,125.0,0.008
+MCD_2023:p38:figure0,38,2020,12/31/2020,McDonald's Corporation,McDonald's Corporation,name,128.0,127.0,0.00787
+MCD_2023:p38:figure0,38,2020,12/31/2020,S&P 500 Index,S&P 500 Index,name,156.0,156.0,0.0
+MCD_2023:p38:figure0,38,2020,12/31/2020,Dow Jones Industrials,Dow Jones Industrials,name,139.0,138.0,0.00725
+MCD_2023:p38:figure0,38,2021,12/31/2021,McDonald's Corporation,McDonald's Corporation,name,163.0,162.0,0.00617
+MCD_2023:p38:figure0,38,2021,12/31/2021,S&P 500 Index,S&P 500 Index,name,200.0,200.0,0.0
+MCD_2023:p38:figure0,38,2021,12/31/2021,Dow Jones Industrials,Dow Jones Industrials,name,166.0,166.0,0.0
+MCD_2023:p38:figure0,38,2022,12/31/2022,McDonald's Corporation,McDonald's Corporation,name,165.0,163.0,0.01227
+MCD_2023:p38:figure0,38,2022,12/31/2022,S&P 500 Index,S&P 500 Index,name,165.0,164.0,0.0061
+MCD_2023:p38:figure0,38,2022,12/31/2022,Dow Jones Industrials,Dow Jones Industrials,name,156.0,155.0,0.00645
+MCD_2023:p38:figure0,38,2023,12/31/2023,McDonald's Corporation,McDonald's Corporation,name,187.0,187.0,0.0
+MCD_2023:p38:figure0,38,2023,12/31/2023,S&P 500 Index,S&P 500 Index,name,207.0,207.0,0.0
+MCD_2023:p38:figure0,38,2023,12/31/2023,Dow Jones Industrials,Dow Jones Industrials,name,180.0,180.0,0.0
+MCD_2024:p41:figure0,41,2020,12/31/2020,McDonald's Corporation,McDonald's Corporation,name,112.0,111.0,0.00901
+MCD_2024:p41:figure0,41,2020,12/31/2020,S&P 500 Index,S&P 500 Index,name,118.0,118.0,0.0
+MCD_2024:p41:figure0,41,2020,12/31/2020,Dow Jones Industrials,Dow Jones Industrials,name,110.0,110.0,0.0
+MCD_2024:p41:figure0,41,2021,12/31/2021,McDonald's Corporation,McDonald's Corporation,name,143.0,142.0,0.00704
+MCD_2024:p41:figure0,41,2021,12/31/2021,S&P 500 Index,S&P 500 Index,name,153.0,152.0,0.00658
+MCD_2024:p41:figure0,41,2021,12/31/2021,Dow Jones Industrials,Dow Jones Industrials,name,134.0,133.0,0.00752
+MCD_2024:p41:figure0,41,2022,12/31/2022,McDonald's Corporation,McDonald's Corporation,name,144.0,143.0,0.00699
+MCD_2024:p41:figure0,41,2022,12/31/2022,S&P 500 Index,S&P 500 Index,name,125.0,125.0,0.0
+MCD_2024:p41:figure0,41,2022,12/31/2022,Dow Jones Industrials,Dow Jones Industrials,name,125.0,124.0,0.00806
+MCD_2024:p41:figure0,41,2023,12/31/2023,McDonald's Corporation,McDonald's Corporation,name,165.0,164.0,0.0061
+MCD_2024:p41:figure0,41,2023,12/31/2023,S&P 500 Index,S&P 500 Index,name,158.0,158.0,0.0
+MCD_2024:p41:figure0,41,2023,12/31/2023,Dow Jones Industrials,Dow Jones Industrials,name,145.0,144.0,0.00694
+MCD_2024:p41:figure0,41,2024,12/31/2024,McDonald's Corporation,McDonald's Corporation,name,166.0,165.0,0.00606
+MCD_2024:p41:figure0,41,2024,12/31/2024,S&P 500 Index,S&P 500 Index,name,197.0,197.0,0.0
+MCD_2024:p41:figure0,41,2024,12/31/2024,Dow Jones Industrials,Dow Jones Industrials,name,166.0,165.0,0.00606
+MRK_2024:p49:figure0,49,2020,2020,MERCK,MERCK,name,94.0,92.8,0.01293
+MRK_2024:p49:figure0,49,2020,2020,PEER GROUP,PEER GROUP,name,108.0,106.5,0.01408
+MRK_2024:p49:figure0,49,2020,2020,S&P 500,S&P 500,name,119.0,118.4,0.00507
+MRK_2024:p49:figure0,49,2021,2021,MERCK,MERCK,name,96.0,94.5,0.01587
+MRK_2024:p49:figure0,49,2021,2021,PEER GROUP,PEER GROUP,name,132.0,130.4,0.01227
+MRK_2024:p49:figure0,49,2021,2021,S&P 500,S&P 500,name,153.0,152.3,0.0046
+MRK_2024:p49:figure0,49,2022,2022,MERCK,MERCK,name,142.0,141.1,0.00638
+MRK_2024:p49:figure0,49,2022,2022,PEER GROUP,PEER GROUP,name,140.0,138.1,0.01376
+MRK_2024:p49:figure0,49,2022,2022,S&P 500,S&P 500,name,125.0,124.7,0.00241
+MRK_2024:p49:figure0,49,2023,2023,MERCK,MERCK,name,143.0,142.5,0.00351
+MRK_2024:p49:figure0,49,2023,2023,PEER GROUP,PEER GROUP,name,143.0,142.0,0.00704
+MRK_2024:p49:figure0,49,2023,2023,S&P 500,S&P 500,name,158.0,157.5,0.00317
+MRK_2024:p49:figure0,49,2024,2024,MERCK,MERCK,name,135.0,133.6,0.01048
+MRK_2024:p49:figure0,49,2024,2024,PEER GROUP,PEER GROUP,name,155.0,153.7,0.00846
+MRK_2024:p49:figure0,49,2024,2024,S&P 500,S&P 500,name,198.0,196.8,0.0061
+MRK_2025:p51:figure0,51,2021,2021,MERCK,MERCK,name,103.0,101.8,0.01179
+MRK_2025:p51:figure0,51,2021,2021,PEER GROUP,PEER GROUP,name,125.0,122.5,0.02041
+MRK_2025:p51:figure0,51,2021,2021,S&P 500,S&P 500,name,128.0,128.7,0.00544
+MRK_2025:p51:figure0,51,2022,2022,MERCK,MERCK,name,153.0,152.1,0.00592
+MRK_2025:p51:figure0,51,2022,2022,PEER GROUP,PEER GROUP,name,132.0,130.1,0.0146
+MRK_2025:p51:figure0,51,2022,2022,S&P 500,S&P 500,name,106.0,105.4,0.00569
+MRK_2025:p51:figure0,51,2023,2023,MERCK,MERCK,name,155.0,153.6,0.00911
+MRK_2025:p51:figure0,51,2023,2023,PEER GROUP,PEER GROUP,name,135.0,134.1,0.00671
+MRK_2025:p51:figure0,51,2023,2023,S&P 500,S&P 500,name,133.0,133.0,0.0
+MRK_2025:p51:figure0,51,2024,2024,MERCK,MERCK,name,145.0,144.0,0.00694
+MRK_2025:p51:figure0,51,2024,2024,PEER GROUP,PEER GROUP,name,146.0,145.5,0.00344
+MRK_2025:p51:figure0,51,2024,2024,S&P 500,S&P 500,name,166.0,166.3,0.0018
+MRK_2025:p51:figure0,51,2025,2025,MERCK,MERCK,name,159.0,158.1,0.00569
+MRK_2025:p51:figure0,51,2025,2025,PEER GROUP,PEER GROUP,name,199.0,198.3,0.00353
+MRK_2025:p51:figure0,51,2025,2025,S&P 500,S&P 500,name,196.0,196.0,0.0
+NVDA_2023:p35:figure0,35,01/27/19,1/27/2019,NVIDIA Corporation,NVIDIA Corporation,name,67.0,66.0,0.01515
+NVDA_2023:p35:figure0,35,01/27/19,1/27/2019,S&P 500,S&P 500,name,96.0,94.6,0.0148
+NVDA_2023:p35:figure0,35,01/27/19,1/27/2019,Nasdaq 100,Nasdaq 100,name,99.0,97.69,0.01341
+NVDA_2023:p35:figure0,35,01/26/20,1/26/2020,NVIDIA Corporation,NVIDIA Corporation,name,104.0,103.63,0.00357
+NVDA_2023:p35:figure0,35,01/26/20,1/26/2020,S&P 500,S&P 500,name,121.0,119.36,0.01374
+NVDA_2023:p35:figure0,35,01/26/20,1/26/2020,Nasdaq 100,Nasdaq 100,name,133.0,133.01,8e-05
+NVDA_2023:p35:figure0,35,01/31/21,1/31/2021,NVIDIA Corporation,NVIDIA Corporation,name,216.0,215.33,0.00311
+NVDA_2023:p35:figure0,35,01/31/21,1/31/2021,S&P 500,S&P 500,name,139.0,137.01,0.01452
+NVDA_2023:p35:figure0,35,01/31/21,1/31/2021,Nasdaq 100,Nasdaq 100,name,191.0,189.72,0.00675
+NVDA_2023:p35:figure0,35,01/30/22,1/30/2022,NVIDIA Corporation,NVIDIA Corporation,name,381.0,378.94,0.00544
+NVDA_2023:p35:figure0,35,01/30/22,1/30/2022,S&P 500,S&P 500,name,168.0,165.79,0.01333
+NVDA_2023:p35:figure0,35,01/30/22,1/30/2022,Nasdaq 100,Nasdaq 100,name,217.0,213.63,0.01577
+NVDA_2023:p35:figure0,35,01/29/23,1/29/2023,NVIDIA Corporation,NVIDIA Corporation,name,338.0,338.18,0.00053
+NVDA_2023:p35:figure0,35,01/29/23,1/29/2023,S&P 500,S&P 500,name,156.0,154.8,0.00775
+NVDA_2023:p35:figure0,35,01/29/23,1/29/2023,Nasdaq 100,Nasdaq 100,name,184.0,181.38,0.01444
+NVDA_2024:p33:figure0,33,01/26/20,1/26/2020,NVIDIA Corporation,NVIDIA Corporation,name,160.0,157.02,0.01898
+NVDA_2024:p33:figure0,33,01/26/20,1/26/2020,S&P 500,S&P 500,name,125.0,126.17,0.00927
+NVDA_2024:p33:figure0,33,01/26/20,1/26/2020,Nasdaq 100,Nasdaq 100,name,135.0,136.15,0.00845
+NVDA_2024:p33:figure0,33,01/31/21,1/31/2021,NVIDIA Corporation,NVIDIA Corporation,name,330.0,326.26,0.01146
+NVDA_2024:p33:figure0,33,01/31/21,1/31/2021,S&P 500,S&P 500,name,145.0,144.83,0.00117
+NVDA_2024:p33:figure0,33,01/31/21,1/31/2021,Nasdaq 100,Nasdaq 100,name,195.0,194.2,0.00412
+NVDA_2024:p33:figure0,33,01/30/22,1/30/2022,NVIDIA Corporation,NVIDIA Corporation,name,580.0,574.15,0.01019
+NVDA_2024:p33:figure0,33,01/30/22,1/30/2022,S&P 500,S&P 500,name,175.0,175.25,0.00143
+NVDA_2024:p33:figure0,33,01/30/22,1/30/2022,Nasdaq 100,Nasdaq 100,name,220.0,218.68,0.00604
+NVDA_2024:p33:figure0,33,01/29/23,1/29/2023,NVIDIA Corporation,NVIDIA Corporation,name,515.0,512.4,0.00507
+NVDA_2024:p33:figure0,33,01/29/23,1/29/2023,S&P 500,S&P 500,name,160.0,163.63,0.02218
+NVDA_2024:p33:figure0,33,01/29/23,1/29/2023,Nasdaq 100,Nasdaq 100,name,190.0,185.67,0.02332
+NVDA_2024:p33:figure0,33,01/28/24,1/28/2024,NVIDIA Corporation,NVIDIA Corporation,name,1540.0,1536.28,0.00242
+NVDA_2024:p33:figure0,33,01/28/24,1/28/2024,S&P 500,S&P 500,name,205.0,199.83,0.02587
+NVDA_2024:p33:figure0,33,01/28/24,1/28/2024,Nasdaq 100,Nasdaq 100,name,270.0,268.13,0.00697
+NVDA_2025:p35:figure0,35,01/31/21,1/31/2021,NVIDIA Corporation,NVIDIA Corporation,name,215.0,207.79,0.0347
+NVDA_2025:p35:figure0,35,01/31/21,1/31/2021,S&P 500,S&P 500,name,115.0,114.79,0.00183
+NVDA_2025:p35:figure0,35,01/31/21,1/31/2021,Nasdaq 100,Nasdaq 100,name,140.0,142.64,0.01851
+NVDA_2025:p35:figure0,35,01/30/22,1/30/2022,NVIDIA Corporation,NVIDIA Corporation,name,365.0,365.66,0.0018
+NVDA_2025:p35:figure0,35,01/30/22,1/30/2022,S&P 500,S&P 500,name,140.0,138.9,0.00792
+NVDA_2025:p35:figure0,35,01/30/22,1/30/2022,Nasdaq 100,Nasdaq 100,name,170.0,160.62,0.0584
+NVDA_2025:p35:figure0,35,01/29/23,1/29/2023,NVIDIA Corporation,NVIDIA Corporation,name,330.0,326.34,0.01122
+NVDA_2025:p35:figure0,35,01/29/23,1/29/2023,S&P 500,S&P 500,name,130.0,129.69,0.00239
+NVDA_2025:p35:figure0,35,01/29/23,1/29/2023,Nasdaq 100,Nasdaq 100,name,135.0,136.37,0.01005
+NVDA_2025:p35:figure0,35,01/28/24,1/28/2024,NVIDIA Corporation,NVIDIA Corporation,name,985.0,978.42,0.00673
+NVDA_2025:p35:figure0,35,01/28/24,1/28/2024,S&P 500,S&P 500,name,155.0,158.39,0.0214
+NVDA_2025:p35:figure0,35,01/28/24,1/28/2024,Nasdaq 100,Nasdaq 100,name,205.0,196.94,0.04093
+NVDA_2025:p35:figure0,35,01/26/25,1/26/2025,NVIDIA Corporation,NVIDIA Corporation,name,2300.0,2287.06,0.00566
+NVDA_2025:p35:figure0,35,01/26/25,1/26/2025,S&P 500,S&P 500,name,200.0,200.32,0.0016
+NVDA_2025:p35:figure0,35,01/26/25,1/26/2025,Nasdaq 100,Nasdaq 100,name,250.0,248.12,0.00758
+PFE_2023:p42:figure0,42,2019,2019,PFIZER,PFIZER,name,94.0,93.1,0.00967
+PFE_2023:p42:figure0,42,2019,2019,PEER GROUP,PEER GROUP,name,123.0,122.0,0.0082
+PFE_2023:p42:figure0,42,2019,2019,S&P 500,S&P 500,name,133.0,131.5,0.01141
+PFE_2023:p42:figure0,42,2019,2019,DRG Index,DRG Index,name,119.0,118.4,0.00507
+PFE_2023:p42:figure0,42,2020,2020,PFIZER,PFIZER,name,97.0,96.3,0.00727
+PFE_2023:p42:figure0,42,2020,2020,PEER GROUP,PEER GROUP,name,130.0,128.7,0.0101
+PFE_2023:p42:figure0,42,2020,2020,S&P 500,S&P 500,name,157.0,155.6,0.009
+PFE_2023:p42:figure0,42,2020,2020,DRG Index,DRG Index,name,130.0,128.7,0.0101
+PFE_2023:p42:figure0,42,2021,2021,PFIZER,PFIZER,name,161.0,160.5,0.00312
+PFE_2023:p42:figure0,42,2021,2021,PEER GROUP,PEER GROUP,name,154.0,154.4,0.00259
+PFE_2023:p42:figure0,42,2021,2021,S&P 500,S&P 500,name,201.0,200.3,0.00349
+PFE_2023:p42:figure0,42,2021,2021,DRG Index,DRG Index,name,160.0,158.8,0.00756
+PFE_2023:p42:figure0,42,2022,2022,PFIZER,PFIZER,name,145.0,143.8,0.00834
+PFE_2023:p42:figure0,42,2022,2022,PEER GROUP,PEER GROUP,name,180.0,179.9,0.00056
+PFE_2023:p42:figure0,42,2022,2022,S&P 500,S&P 500,name,165.0,164.0,0.0061
+PFE_2023:p42:figure0,42,2022,2022,DRG Index,DRG Index,name,171.0,171.1,0.00058
+PFE_2023:p42:figure0,42,2023,2023,PFIZER,PFIZER,name,86.0,84.5,0.01775
+PFE_2023:p42:figure0,42,2023,2023,PEER GROUP,PEER GROUP,name,208.0,207.8,0.00096
+PFE_2023:p42:figure0,42,2023,2023,S&P 500,S&P 500,name,206.0,207.0,0.00483
+PFE_2023:p42:figure0,42,2023,2023,DRG Index,DRG Index,name,185.0,184.3,0.0038
+PFE_2024:p40:figure0,40,2020,2020,PFIZER,PFIZER,name,104.0,103.4,0.0058
+PFE_2024:p40:figure0,40,2020,2020,PEER GROUP,PEER GROUP,name,106.0,105.5,0.00474
+PFE_2024:p40:figure0,40,2020,2020,S&P 500,S&P 500,name,119.0,118.4,0.00507
+PFE_2024:p40:figure0,40,2020,2020,DRG Index,DRG Index,name,110.0,108.7,0.01196
+PFE_2024:p40:figure0,40,2021,2021,PFIZER,PFIZER,name,173.0,172.5,0.0029
+PFE_2024:p40:figure0,40,2021,2021,PEER GROUP,PEER GROUP,name,127.0,126.6,0.00316
+PFE_2024:p40:figure0,40,2021,2021,S&P 500,S&P 500,name,153.0,152.3,0.0046
+PFE_2024:p40:figure0,40,2021,2021,DRG Index,DRG Index,name,135.0,134.2,0.00596
+PFE_2024:p40:figure0,40,2022,2022,PFIZER,PFIZER,name,155.0,154.5,0.00324
+PFE_2024:p40:figure0,40,2022,2022,PEER GROUP,PEER GROUP,name,148.0,147.5,0.00339
+PFE_2024:p40:figure0,40,2022,2022,S&P 500,S&P 500,name,126.0,124.7,0.01043
+PFE_2024:p40:figure0,40,2022,2022,DRG Index,DRG Index,name,145.0,144.5,0.00346
+PFE_2024:p40:figure0,40,2023,2023,PFIZER,PFIZER,name,91.0,90.8,0.0022
+PFE_2024:p40:figure0,40,2023,2023,PEER GROUP,PEER GROUP,name,171.0,170.1,0.00529
+PFE_2024:p40:figure0,40,2023,2023,S&P 500,S&P 500,name,158.0,157.5,0.00317
+PFE_2024:p40:figure0,40,2023,2023,DRG Index,DRG Index,name,156.0,155.7,0.00193
+PFE_2024:p40:figure0,40,2024,2024,PFIZER,PFIZER,name,90.0,88.8,0.01351
+PFE_2024:p40:figure0,40,2024,2024,PEER GROUP,PEER GROUP,name,178.0,177.4,0.00338
+PFE_2024:p40:figure0,40,2024,2024,S&P 500,S&P 500,name,197.0,196.8,0.00102
+PFE_2024:p40:figure0,40,2024,2024,DRG Index,DRG Index,name,164.0,163.6,0.00244
+PFE_2025:p40:figure0,40,2021,2021,PFIZER,PFIZER,name,167.0,166.7,0.0018
+PFE_2025:p40:figure0,40,2021,2021,PEER GROUP,PEER GROUP,name,120.0,119.3,0.00587
+PFE_2025:p40:figure0,40,2021,2021,S&P 500,S&P 500,name,130.0,128.7,0.0101
+PFE_2025:p40:figure0,40,2021,2021,DRG Index,DRG Index,name,124.0,123.4,0.00486
+PFE_2025:p40:figure0,40,2022,2022,PFIZER,PFIZER,name,150.0,149.4,0.00402
+PFE_2025:p40:figure0,40,2022,2022,PEER GROUP,PEER GROUP,name,142.0,141.3,0.00495
+PFE_2025:p40:figure0,40,2022,2022,S&P 500,S&P 500,name,106.0,105.4,0.00569
+PFE_2025:p40:figure0,40,2022,2022,DRG Index,DRG Index,name,134.0,133.0,0.00752
+PFE_2025:p40:figure0,40,2023,2023,PFIZER,PFIZER,name,89.0,87.8,0.01367
+PFE_2025:p40:figure0,40,2023,2023,PEER GROUP,PEER GROUP,name,163.0,162.1,0.00555
+PFE_2025:p40:figure0,40,2023,2023,S&P 500,S&P 500,name,134.0,133.0,0.00752
+PFE_2025:p40:figure0,40,2023,2023,DRG Index,DRG Index,name,144.0,143.3,0.00488
+PFE_2025:p40:figure0,40,2024,2024,PFIZER,PFIZER,name,87.0,85.8,0.01399
+PFE_2025:p40:figure0,40,2024,2024,PEER GROUP,PEER GROUP,name,170.0,169.8,0.00118
+PFE_2025:p40:figure0,40,2024,2024,S&P 500,S&P 500,name,166.0,166.3,0.0018
+PFE_2025:p40:figure0,40,2024,2024,DRG Index,DRG Index,name,151.0,150.8,0.00133
+PFE_2025:p40:figure0,40,2025,2025,PFIZER,PFIZER,name,87.0,86.4,0.00694
+PFE_2025:p40:figure0,40,2025,2025,PEER GROUP,PEER GROUP,name,211.0,211.0,0.0
+PFE_2025:p40:figure0,40,2025,2025,S&P 500,S&P 500,name,196.0,196.0,0.0
+PFE_2025:p40:figure0,40,2025,2025,DRG Index,DRG Index,name,187.0,186.7,0.00161
+PG_2023:p14:figure0,14,2019,"Cumulative Value of $100 Investment, through June 30 - 2019",P&G,P&G,name,145.0,145.0,0.0
+PG_2023:p14:figure0,14,2019,"Cumulative Value of $100 Investment, through June 30 - 2019",S&P 500,S&P 500,name,110.0,110.0,0.0
+PG_2023:p14:figure0,14,2019,"Cumulative Value of $100 Investment, through June 30 - 2019",S&P 500 Consumer Staples,S&P 500 Consumer Staples,name,116.0,116.0,0.0
+PG_2023:p14:figure0,14,2020,"Cumulative Value of $100 Investment, through June 30 - 2020",P&G,P&G,name,162.0,162.0,0.0
+PG_2023:p14:figure0,14,2020,"Cumulative Value of $100 Investment, through June 30 - 2020",S&P 500,S&P 500,name,119.0,119.0,0.0
+PG_2023:p14:figure0,14,2020,"Cumulative Value of $100 Investment, through June 30 - 2020",S&P 500 Consumer Staples,S&P 500 Consumer Staples,name,121.0,121.0,0.0
+PG_2023:p14:figure0,14,2021,"Cumulative Value of $100 Investment, through June 30 - 2021",P&G,P&G,name,187.0,188.0,0.00532
+PG_2023:p14:figure0,14,2021,"Cumulative Value of $100 Investment, through June 30 - 2021",S&P 500,S&P 500,name,167.0,167.0,0.0
+PG_2023:p14:figure0,14,2021,"Cumulative Value of $100 Investment, through June 30 - 2021",S&P 500 Consumer Staples,S&P 500 Consumer Staples,name,149.0,149.0,0.0
+PG_2023:p14:figure0,14,2022,"Cumulative Value of $100 Investment, through June 30 - 2022",P&G,P&G,name,205.0,205.0,0.0
+PG_2023:p14:figure0,14,2022,"Cumulative Value of $100 Investment, through June 30 - 2022",S&P 500,S&P 500,name,149.0,149.0,0.0
+PG_2023:p14:figure0,14,2022,"Cumulative Value of $100 Investment, through June 30 - 2022",S&P 500 Consumer Staples,S&P 500 Consumer Staples,name,159.0,159.0,0.0
+PG_2023:p14:figure0,14,2023,"Cumulative Value of $100 Investment, through June 30 - 2023",P&G,P&G,name,222.0,222.0,0.0
+PG_2023:p14:figure0,14,2023,"Cumulative Value of $100 Investment, through June 30 - 2023",S&P 500,S&P 500,name,179.0,179.0,0.0
+PG_2023:p14:figure0,14,2023,"Cumulative Value of $100 Investment, through June 30 - 2023",S&P 500 Consumer Staples,S&P 500 Consumer Staples,name,169.0,169.0,0.0
+PG_2024:p15:figure0,15,2020,"Cumulative Value of $100 Investment, through June 30 - 2020",P&G,P&G,name,112.0,112.0,0.0
+PG_2024:p15:figure0,15,2020,"Cumulative Value of $100 Investment, through June 30 - 2020",S&P 500 Index,S&P 500,name,108.0,108.0,0.0
+PG_2024:p15:figure0,15,2020,"Cumulative Value of $100 Investment, through June 30 - 2020",S&P 500 Consumer Staples Index,S&P 500 Consumer Staples,name,104.0,104.0,0.0
+PG_2024:p15:figure0,15,2021,"Cumulative Value of $100 Investment, through June 30 - 2021",P&G,P&G,name,129.0,129.0,0.0
+PG_2024:p15:figure0,15,2021,"Cumulative Value of $100 Investment, through June 30 - 2021",S&P 500 Index,S&P 500,name,151.0,151.0,0.0
+PG_2024:p15:figure0,15,2021,"Cumulative Value of $100 Investment, through June 30 - 2021",S&P 500 Consumer Staples Index,S&P 500 Consumer Staples,name,128.0,128.0,0.0
+PG_2024:p15:figure0,15,2022,"Cumulative Value of $100 Investment, through June 30 - 2022",P&G,P&G,name,141.0,141.0,0.0
+PG_2024:p15:figure0,15,2022,"Cumulative Value of $100 Investment, through June 30 - 2022",S&P 500 Index,S&P 500,name,135.0,135.0,0.0
+PG_2024:p15:figure0,15,2022,"Cumulative Value of $100 Investment, through June 30 - 2022",S&P 500 Consumer Staples Index,S&P 500 Consumer Staples,name,136.0,136.0,0.0
+PG_2024:p15:figure0,15,2023,"Cumulative Value of $100 Investment, through June 30 - 2023",P&G,P&G,name,153.0,153.0,0.0
+PG_2024:p15:figure0,15,2023,"Cumulative Value of $100 Investment, through June 30 - 2023",S&P 500 Index,S&P 500,name,162.0,162.0,0.0
+PG_2024:p15:figure0,15,2023,"Cumulative Value of $100 Investment, through June 30 - 2023",S&P 500 Consumer Staples Index,S&P 500 Consumer Staples,name,145.0,145.0,0.0
+PG_2024:p15:figure0,15,2024,"Cumulative Value of $100 Investment, through June 30 - 2024",P&G,P&G,name,171.0,170.0,0.00588
+PG_2024:p15:figure0,15,2024,"Cumulative Value of $100 Investment, through June 30 - 2024",S&P 500 Index,S&P 500,name,202.0,202.0,0.0
+PG_2024:p15:figure0,15,2024,"Cumulative Value of $100 Investment, through June 30 - 2024",S&P 500 Consumer Staples Index,S&P 500 Consumer Staples,name,157.0,157.0,0.0
+PG_2025:p15:figure0,15,2021,"Cumulative Value of $100 Investment, through June 30 - 2021",P&G,P&G,name,116.0,116.0,0.0
+PG_2025:p15:figure0,15,2021,"Cumulative Value of $100 Investment, through June 30 - 2021",S&P 500 Index,S&P 500,name,141.0,141.0,0.0
+PG_2025:p15:figure0,15,2021,"Cumulative Value of $100 Investment, through June 30 - 2021",S&P 500 Consumer Staples Index,S&P 500 Consumer Staples,name,123.0,123.0,0.0
+PG_2025:p15:figure0,15,2022,"Cumulative Value of $100 Investment, through June 30 - 2022",P&G,P&G,name,126.0,126.0,0.0
+PG_2025:p15:figure0,15,2022,"Cumulative Value of $100 Investment, through June 30 - 2022",S&P 500 Index,S&P 500,name,126.0,126.0,0.0
+PG_2025:p15:figure0,15,2022,"Cumulative Value of $100 Investment, through June 30 - 2022",S&P 500 Consumer Staples Index,S&P 500 Consumer Staples,name,131.0,131.0,0.0
+PG_2025:p15:figure0,15,2023,"Cumulative Value of $100 Investment, through June 30 - 2023",P&G,P&G,name,137.0,137.0,0.0
+PG_2025:p15:figure0,15,2023,"Cumulative Value of $100 Investment, through June 30 - 2023",S&P 500 Index,S&P 500,name,150.0,151.0,0.00662
+PG_2025:p15:figure0,15,2023,"Cumulative Value of $100 Investment, through June 30 - 2023",S&P 500 Consumer Staples Index,S&P 500 Consumer Staples,name,140.0,140.0,0.0
+PG_2025:p15:figure0,15,2024,"Cumulative Value of $100 Investment, through June 30 - 2024",P&G,P&G,name,152.0,152.0,0.0
+PG_2025:p15:figure0,15,2024,"Cumulative Value of $100 Investment, through June 30 - 2024",S&P 500 Index,S&P 500,name,187.0,187.0,0.0
+PG_2025:p15:figure0,15,2024,"Cumulative Value of $100 Investment, through June 30 - 2024",S&P 500 Consumer Staples Index,S&P 500 Consumer Staples,name,152.0,152.0,0.0
+PG_2025:p15:figure0,15,2025,"Cumulative Value of $100 Investment, through June 30 - 2025",P&G,P&G,name,151.0,151.0,0.0
+PG_2025:p15:figure0,15,2025,"Cumulative Value of $100 Investment, through June 30 - 2025",S&P 500 Index,S&P 500,name,216.0,216.0,0.0
+PG_2025:p15:figure0,15,2025,"Cumulative Value of $100 Investment, through June 30 - 2025",S&P 500 Consumer Staples Index,S&P 500 Consumer Staples,name,170.0,170.0,0.0
+UNH_2023:p26:figure0,26,12/19,12/19,UnitedHealth Group,UnitedHealth Group,name,121.0,119.99,0.00842
+UNH_2023:p26:figure0,26,12/19,12/19,S&P 500 Health Care,S&P Health Care Index,name,121.0,120.82,0.00149
+UNH_2023:p26:figure0,26,12/19,12/19,Series (Triangle),S&P 500 Index,legend,131.0,131.49,0.00373
+UNH_2023:p26:figure0,26,12/19,12/19,Series (Circle),Dow Jones US Industrial Average,legend,126.0,125.34,0.00527
+UNH_2023:p26:figure0,26,12/20,12/20,UnitedHealth Group,UnitedHealth Group,name,146.0,145.43,0.00392
+UNH_2023:p26:figure0,26,12/20,12/20,S&P 500 Health Care,S&P Health Care Index,name,137.0,137.07,0.00051
+UNH_2023:p26:figure0,26,12/20,12/20,Series (Triangle),S&P 500 Index,legend,156.0,155.68,0.00206
+UNH_2023:p26:figure0,26,12/20,12/20,Series (Circle),Dow Jones US Industrial Average,legend,138.0,137.53,0.00342
+UNH_2023:p26:figure0,26,12/21,12/21,UnitedHealth Group,UnitedHealth Group,name,211.0,211.18,0.00085
+UNH_2023:p26:figure0,26,12/21,12/21,S&P 500 Health Care,S&P Health Care Index,name,173.0,172.89,0.00064
+UNH_2023:p26:figure0,26,12/21,12/21,Series (Triangle),S&P 500 Index,legend,202.0,200.37,0.00813
+UNH_2023:p26:figure0,26,12/21,12/21,Series (Circle),Dow Jones US Industrial Average,legend,167.0,166.34,0.00397
+UNH_2023:p26:figure0,26,12/22,12/22,UnitedHealth Group,UnitedHealth Group,name,226.0,225.85,0.00066
+UNH_2023:p26:figure0,26,12/22,12/22,S&P 500 Health Care,S&P Health Care Index,name,170.0,169.51,0.00289
+UNH_2023:p26:figure0,26,12/22,12/22,Series (Triangle),S&P 500 Index,legend,164.0,164.08,0.00049
+UNH_2023:p26:figure0,26,12/22,12/22,Series (Circle),Dow Jones US Industrial Average,legend,155.0,154.92,0.00052
+UNH_2023:p26:figure0,26,12/23,12/23,UnitedHealth Group,UnitedHealth Group,name,228.0,227.65,0.00154
+UNH_2023:p26:figure0,26,12/23,12/23,S&P 500 Health Care,S&P Health Care Index,name,173.0,172.99,6e-05
+UNH_2023:p26:figure0,26,12/23,12/23,Series (Triangle),S&P 500 Index,legend,207.0,207.21,0.00101
+UNH_2023:p26:figure0,26,12/23,12/23,Series (Circle),Dow Jones US Industrial Average,legend,180.0,180.0,0.0
+UNH_2024:p26:figure0,26,12/20,12/20,UnitedHealth Group,UnitedHealth Group,name,121.0,121.2,0.00165
+UNH_2024:p26:figure0,26,12/20,12/20,S&P 500,S&P 500 Index,name,116.0,118.4,0.02027
+UNH_2024:p26:figure0,26,12/20,12/20,Dow Jones US Industrial Average,Dow Jones US Industrial Average,name,110.0,109.72,0.00255
+UNH_2024:p26:figure0,26,12/20,12/20,S&P 500 Health Care,S&P 500 Health Care Index,name,114.0,113.45,0.00485
+UNH_2024:p26:figure0,26,12/21,12/21,UnitedHealth Group,UnitedHealth Group,name,176.0,176.01,6e-05
+UNH_2024:p26:figure0,26,12/21,12/21,S&P 500,S&P 500 Index,name,153.0,152.39,0.004
+UNH_2024:p26:figure0,26,12/21,12/21,Dow Jones US Industrial Average,Dow Jones US Industrial Average,name,133.0,132.71,0.00219
+UNH_2024:p26:figure0,26,12/21,12/21,S&P 500 Health Care,S&P 500 Health Care Index,name,143.0,143.09,0.00063
+UNH_2024:p26:figure0,26,12/22,12/22,UnitedHealth Group,UnitedHealth Group,name,188.0,188.23,0.00122
+UNH_2024:p26:figure0,26,12/22,12/22,S&P 500,S&P 500 Index,name,124.0,124.79,0.00633
+UNH_2024:p26:figure0,26,12/22,12/22,Dow Jones US Industrial Average,Dow Jones US Industrial Average,name,123.0,123.6,0.00485
+UNH_2024:p26:figure0,26,12/22,12/22,S&P 500 Health Care,S&P 500 Health Care Index,name,140.0,140.29,0.00207
+UNH_2024:p26:figure0,26,12/23,12/23,UnitedHealth Group,UnitedHealth Group,name,190.0,189.73,0.00142
+UNH_2024:p26:figure0,26,12/23,12/23,S&P 500,S&P 500 Index,name,158.0,157.59,0.0026
+UNH_2024:p26:figure0,26,12/23,12/23,Dow Jones US Industrial Average,Dow Jones US Industrial Average,name,143.0,143.6,0.00418
+UNH_2024:p26:figure0,26,12/23,12/23,S&P 500 Health Care,S&P 500 Health Care Index,name,143.0,143.18,0.00126
+UNH_2024:p26:figure0,26,12/24,12/24,UnitedHealth Group,UnitedHealth Group,name,185.0,185.15,0.00081
+UNH_2024:p26:figure0,26,12/24,12/24,S&P 500,S&P 500 Index,name,197.0,197.02,0.0001
+UNH_2024:p26:figure0,26,12/24,12/24,Dow Jones US Industrial Average,Dow Jones US Industrial Average,name,165.0,165.12,0.00073
+UNH_2024:p26:figure0,26,12/24,12/24,S&P 500 Health Care,S&P 500 Health Care Index,name,147.0,146.87,0.00089
+UNH_2025:p27:figure0,27,12/21,12/21,UnitedHealth Group,UnitedHealth Group,name,146.0,145.21,0.00544
+UNH_2025:p27:figure0,27,12/21,12/21,S&P 500,S&P 500 Index,name,129.0,128.71,0.00225
+UNH_2025:p27:figure0,27,12/21,12/21,Dow Jones US Industrial Average,Dow Jones US Industrial Average,name,122.0,120.95,0.00868
+UNH_2025:p27:figure0,27,12/21,12/21,S&P 500 Health Care,S&P 500 Health Care Index,name,127.0,126.13,0.0069
+UNH_2025:p27:figure0,27,12/22,12/22,UnitedHealth Group,UnitedHealth Group,name,156.0,155.3,0.00451
+UNH_2025:p27:figure0,27,12/22,12/22,S&P 500,S&P 500 Index,name,106.0,105.4,0.00569
+UNH_2025:p27:figure0,27,12/22,12/22,Dow Jones US Industrial Average,Dow Jones US Industrial Average,name,113.0,112.65,0.00311
+UNH_2025:p27:figure0,27,12/22,12/22,S&P 500 Health Care,S&P 500 Health Care Index,name,124.0,123.67,0.00267
+UNH_2025:p27:figure0,27,12/23,12/23,UnitedHealth Group,UnitedHealth Group,name,157.0,156.54,0.00294
+UNH_2025:p27:figure0,27,12/23,12/23,S&P 500,S&P 500 Index,name,134.0,133.1,0.00676
+UNH_2025:p27:figure0,27,12/23,12/23,Dow Jones US Industrial Average,Dow Jones US Industrial Average,name,131.0,130.87,0.00099
+UNH_2025:p27:figure0,27,12/23,12/23,S&P 500 Health Care,S&P 500 Health Care Index,name,126.0,126.21,0.00166
+UNH_2025:p27:figure0,27,12/24,12/24,UnitedHealth Group,UnitedHealth Group,name,153.0,152.76,0.00157
+UNH_2025:p27:figure0,27,12/24,12/24,S&P 500,S&P 500 Index,name,167.0,166.4,0.00361
+UNH_2025:p27:figure0,27,12/24,12/24,Dow Jones US Industrial Average,Dow Jones US Industrial Average,name,151.0,150.49,0.00339
+UNH_2025:p27:figure0,27,12/24,12/24,S&P 500 Health Care,S&P 500 Health Care Index,name,130.0,129.46,0.00417
+UNH_2025:p27:figure0,27,12/25,12/25,UnitedHealth Group,UnitedHealth Group,name,103.0,102.18,0.00803
+UNH_2025:p27:figure0,27,12/25,12/25,S&P 500,S&P 500 Index,name,197.0,196.16,0.00428
+UNH_2025:p27:figure0,27,12/25,12/25,Dow Jones US Industrial Average,Dow Jones US Industrial Average,name,173.0,172.95,0.00029
+UNH_2025:p27:figure0,27,12/25,12/25,S&P 500 Health Care,S&P 500 Health Care Index,name,149.0,148.36,0.00431
+WMT_2024:p34:figure0,34,2020,"Fiscal Years Ended January 31, 2023 2024 - 2020",Walmart Inc.,Walmart Inc.,name,122.0,120.27,0.01438
+WMT_2024:p34:figure0,34,2020,"Fiscal Years Ended January 31, 2023 2024 - 2020",S&P 500 Index,S&P 500 Index,name,122.0,121.68,0.00263
+WMT_2024:p34:figure0,34,2020,"Fiscal Years Ended January 31, 2023 2024 - 2020",S&P 500 Consumer Discretionary Distribution & Retailing Index,S&P 500 Consumer Discretionary Distribution & Retailing Index,name,120.0,117.54,0.02093
+WMT_2024:p34:figure0,34,2021,"Fiscal Years Ended January 31, 2023 2024 - 2021",Walmart Inc.,Walmart Inc.,name,149.0,148.41,0.00398
+WMT_2024:p34:figure0,34,2021,"Fiscal Years Ended January 31, 2023 2024 - 2021",S&P 500 Index,S&P 500 Index,name,143.0,142.67,0.00231
+WMT_2024:p34:figure0,34,2021,"Fiscal Years Ended January 31, 2023 2024 - 2021",S&P 500 Consumer Discretionary Distribution & Retailing Index,S&P 500 Consumer Discretionary Distribution & Retailing Index,name,168.0,166.19,0.01089
+WMT_2024:p34:figure0,34,2022,"Fiscal Years Ended January 31, 2023 2024 - 2022",Walmart Inc.,Walmart Inc.,name,150.0,148.47,0.01031
+WMT_2024:p34:figure0,34,2022,"Fiscal Years Ended January 31, 2023 2024 - 2022",S&P 500 Index,S&P 500 Index,name,176.0,175.9,0.00057
+WMT_2024:p34:figure0,34,2022,"Fiscal Years Ended January 31, 2023 2024 - 2022",S&P 500 Consumer Discretionary Distribution & Retailing Index,S&P 500 Consumer Discretionary Distribution & Retailing Index,name,181.0,180.56,0.00244
+WMT_2024:p34:figure0,34,2023,"Fiscal Years Ended January 31, 2023 2024",Walmart Inc.,Walmart Inc.,name,155.0,153.58,0.00925
+WMT_2024:p34:figure0,34,2023,"Fiscal Years Ended January 31, 2023 2024",S&P 500 Index,S&P 500 Index,name,161.0,161.45,0.00279
+WMT_2024:p34:figure0,34,2023,"Fiscal Years Ended January 31, 2023 2024",S&P 500 Consumer Discretionary Distribution & Retailing Index,S&P 500 Consumer Discretionary Distribution & Retailing Index,name,150.0,147.66,0.01585
+WMT_2024:p34:figure0,34,2024,"Fiscal Years Ended January 31, 2023 2024",Walmart Inc.,Walmart Inc.,name,179.0,177.3,0.00959
+WMT_2024:p34:figure0,34,2024,"Fiscal Years Ended January 31, 2023 2024",S&P 500 Index,S&P 500 Index,name,195.0,195.06,0.00031
+WMT_2024:p34:figure0,34,2024,"Fiscal Years Ended January 31, 2023 2024",S&P 500 Consumer Discretionary Distribution & Retailing Index,S&P 500 Consumer Discretionary Distribution & Retailing Index,name,190.0,190.67,0.00351
+WMT_2025:p32:figure0,32,2021,"Fiscal Years Ended January 31, 2023 2024 2025 - 2021",Walmart Inc.,Walmart Inc.,name,126.0,124.77,0.00986
+WMT_2025:p32:figure0,32,2021,"Fiscal Years Ended January 31, 2023 2024 2025 - 2021",S&P 500 Index,S&P 500 Index,name,118.0,117.25,0.0064
+WMT_2025:p32:figure0,32,2021,"Fiscal Years Ended January 31, 2023 2024 2025 - 2021",S&P 500 Consumer Discretionary Distribution & Retailing Index,S&P 500 Consumer Discretionary Distribution & Retailing Index,name,141.0,141.39,0.00276
+WMT_2025:p32:figure0,32,2022,"Fiscal Years Ended January 31, 2023 2024 2025 - 2022",Walmart Inc.,Walmart Inc.,name,128.0,126.14,0.01475
+WMT_2025:p32:figure0,32,2022,"Fiscal Years Ended January 31, 2023 2024 2025 - 2022",S&P 500 Index,S&P 500 Index,name,145.0,144.56,0.00304
+WMT_2025:p32:figure0,32,2022,"Fiscal Years Ended January 31, 2023 2024 2025 - 2022",S&P 500 Consumer Discretionary Distribution & Retailing Index,S&P 500 Consumer Discretionary Distribution & Retailing Index,name,155.0,153.61,0.00905
+WMT_2025:p32:figure0,32,2023,"Fiscal Years Ended January 31, 2023 2024 2025",Walmart Inc.,Walmart Inc.,name,133.0,131.84,0.0088
+WMT_2025:p32:figure0,32,2023,"Fiscal Years Ended January 31, 2023 2024 2025",S&P 500 Index,S&P 500 Index,name,135.0,132.68,0.01749
+WMT_2025:p32:figure0,32,2023,"Fiscal Years Ended January 31, 2023 2024 2025",S&P 500 Consumer Discretionary Distribution & Retailing Index,S&P 500 Consumer Discretionary Distribution & Retailing Index,name,127.0,125.62,0.01099
+WMT_2025:p32:figure0,32,2024,"Fiscal Years Ended January 31, 2023 2024 2025",Walmart Inc.,Walmart Inc.,name,155.0,153.75,0.00813
+WMT_2025:p32:figure0,32,2024,"Fiscal Years Ended January 31, 2023 2024 2025",S&P 500 Index,S&P 500 Index,name,162.0,160.3,0.01061
+WMT_2025:p32:figure0,32,2024,"Fiscal Years Ended January 31, 2023 2024 2025",S&P 500 Consumer Discretionary Distribution & Retailing Index,S&P 500 Consumer Discretionary Distribution & Retailing Index,name,164.0,162.21,0.01104
+WMT_2025:p32:figure0,32,2025,"Fiscal Years Ended January 31, 2023 2024 2025",Walmart Inc.,Walmart Inc.,name,277.0,277.25,0.0009
+WMT_2025:p32:figure0,32,2025,"Fiscal Years Ended January 31, 2023 2024 2025",S&P 500 Index,S&P 500 Index,name,202.0,202.59,0.00291
+WMT_2025:p32:figure0,32,2025,"Fiscal Years Ended January 31, 2023 2024 2025",S&P 500 Consumer Discretionary Distribution & Retailing Index,S&P 500 Consumer Discretionary Distribution & Retailing Index,name,229.0,227.91,0.00478

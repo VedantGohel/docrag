@@ -39,8 +39,14 @@ datasets:
   resume:
     slug: docrag-b-resume
     title: DocRAG B resume
-    # Session B's fetched runs.duckdb and per-run files (`docrag kaggle upload resume`); attached
-    # only with `docrag kaggle push B --resume` (then started from the editor), so a rerun skips the finished runs
+    # Session B run 2's 9 runs (D60, uploaded 2026-12-15). Kept as it is: no longer any session's
+    # resume dataset, so `docrag kaggle upload` cannot add a version to it
+  resume_run3:
+    slug: docrag-b-resume-run3
+    title: DocRAG B resume run3
+    # Session B run 3's 11 official runs (runs.duckdb and per-run files; `docrag kaggle fetch B
+    # --large`, then `docrag kaggle upload resume_run3`, D63); attached only with
+    # `docrag kaggle push B --resume` (then started from the editor), so run 4 skips those runs
   e_resume:
     slug: docrag-e-resume
     title: DocRAG E resume
@@ -159,14 +165,22 @@ sessions:
     # float32 ColQwen2.5 pages the vision arm uses (D59): only A3's output is copied (runner: a
     # source inside a later source's output), A's and A2's are mounted for their ledgers
     sources: ["A", "A2", "A3"]
+    # The page files (D63) take every page vector from the cache, checked against the report of
+    # the session that computed it: ColSmol from Session A, ColQwen2.5 only from A3's float32
+    # vectors (A2's float16 ones stay out, D56); anything else stops the session before step 1
+    page_sources: {colsmol-256m: A, colqwen2.5: A3}
     required_secrets: [MISTRAL_API_KEY, GEMINI_API_KEY]
     scratch: true                  # data, cache and indexes on /tmp; the output is results/ only
     steps:
-      - [index, --all-arms]
+      - [index, --all-arms]        # no API key in its environment (runner: KEYLESS_COMMANDS)
+      - [preflight]                # D63 3b-3d, no API key either; a failed check stops here, $0
       - [ablate, --workers, "8"]   # 8 questions at once; API calls bounded per provider (D44)
       - [report]
       - [demo-screenshot, --install]
-    summary_files: [summary.json, summary.md, ledgers.json, results/runs.duckdb, results/tables/runs_overview.md, results/tables/runs_overview.csv, results/tables/ablations_by_factor.md, results/tables/systems.md, results/tables/significance.md, results/tables/significance.csv, results/tables/chart_hallucination.md, results/demo/demo.png, results/demo/demo.json]
+    summary_files: [summary.json, summary.md, ledgers.json, results/runs.duckdb, results/tables/runs_overview.md, results/tables/runs_overview.csv, results/tables/ablations_by_factor.md, results/tables/systems.md, results/tables/significance.md, results/tables/significance.csv, results/tables/chart_hallucination.md, results/tables/run_processes.md, results/demo/demo.png, results/demo/demo.json, results/parity/preflight.json, results/parity/restored_state.json, results/parity/page_search_parity_pipeline_B.json, results/parity/page_search_parity_vision_colqwen.json, results/parity/base_retrieval_parity.json, results/parity/memory_smoke.json]
     expected_hours: 6.0
-    resume_dataset: resume
+    resume_dataset: resume_run3
+    # Run 4 resumes from exactly run 3's 11 official runs (e61a6a7, D62); any other set restored
+    # stops the session before its first step
+    resume_runs: [8bb6ece876939dac, cafe0c649ab8d142, 0093f6a12e1ab6f3, bf7005842b602c79, 8b21c6a741795a4c, 0fd31c85f31bf840, 73cf8bba8fcee7ec, 4c38d754e5bce3fb, eb2c7a4d8017b6cc, faab79ee8e3ca600, 02bfcf5506620c97]
     time_budget_hours: 10.5       # checked between index builds and before every question (D44)

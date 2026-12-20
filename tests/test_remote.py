@@ -211,8 +211,8 @@ def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path, layout: 
         "docrag-sa3-colqwen-float32/results/tables/embed_validation.md": "ok + colqwen float32",
         "docrag-eval/goldset.jsonl": '{"qid": "q1"}\n{"qid": "q2"}\n',
         "docrag-eval/chart_labels.json": '{"c1": {}}',
-        f"docrag-b-resume/{layout}runs.duckdb": "db",
-        f"docrag-b-resume/{layout}runs/base.json": "{}",
+        f"docrag-b-resume-run3/{layout}runs.duckdb": "db",
+        f"docrag-b-resume-run3/{layout}runs/base.json": "{}",
     }
     for rel, text in files.items():
         (inputs / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -220,6 +220,7 @@ def test_a_scratch_session_keeps_data_out_of_the_output(tmp_path: Path, layout: 
     cfg = load_remote_config()
     s = cfg.sessions["B"]
     s.steps, s.gpu, s.datasets = [["config", "show"]], False, ["state", "eval"]
+    s.resume_runs, s.page_sources = [], {}  # tested on their own (test_preflight.py)
     summary = runner.main("B", cfg=cfg, input_root=inputs, work=work, repo=repo, scratch=scratch)
     get_settings.cache_clear()
 
@@ -264,7 +265,7 @@ def test_an_attached_resume_dataset_that_restores_nothing_stops_the_session(
     files = {
         "docrag-eval/goldset.jsonl": '{"qid": "q1"}\n',
         "docrag-eval/chart_labels.json": "{}",
-        "docrag-b-resume/somewhere/else/runs.duckdb": "db",
+        "docrag-b-resume-run3/somewhere/else/runs.duckdb": "db",
     }
     for rel, text in files.items():
         (inputs / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -272,6 +273,7 @@ def test_an_attached_resume_dataset_that_restores_nothing_stops_the_session(
     cfg = load_remote_config()
     s = cfg.sessions["B"]
     s.steps, s.gpu, s.datasets, s.sources = [["config", "show"]], False, ["state", "eval"], []
+    s.resume_runs, s.page_sources = [], {}
     with pytest.raises(RuntimeError, match="holds nothing to restore"):
         runner.main("B", cfg=cfg, input_root=inputs, work=work, repo=repo, scratch=scratch)
     get_settings.cache_clear()
@@ -519,18 +521,20 @@ def test_session_b_needs_the_eval_set_and_attaches_resume_only_when_asked(
     meta_path = kg.staging_root() / "sessions" / "B" / "kernel-metadata.json"
     meta = json.loads(meta_path.read_text())
     assert "someone/docrag-eval" in meta["dataset_sources"]
-    assert "someone/docrag-b-resume" not in meta["dataset_sources"]
+    assert "someone/docrag-b-resume-run3" not in meta["dataset_sources"]
     assert meta["kernel_sources"] == [
         "someone/docrag-sa-embed",
         "someone/docrag-sa2-colqwen",
         "someone/docrag-sa3-colqwen-float32",
     ]
-    with pytest.raises(kg.KaggleError, match="upload resume"):
+    fake.existing.add("someone/docrag-b-resume")  # run 2's: no longer B's resume dataset
+    with pytest.raises(kg.KaggleError, match="upload resume_run3"):
         kg.push("B", resume=True)
-    fake.existing.add("someone/docrag-b-resume")
+    fake.existing.add("someone/docrag-b-resume-run3")
     assert kg.push("B", resume=True)["resume"] is True
     meta = json.loads(meta_path.read_text())
-    assert "someone/docrag-b-resume" in meta["dataset_sources"]
+    assert "someone/docrag-b-resume-run3" in meta["dataset_sources"]
+    assert "someone/docrag-b-resume" not in meta["dataset_sources"]
 
 
 def test_upload_eval_stages_only_the_goldset_and_the_labels(
@@ -558,7 +562,9 @@ def test_upload_eval_stages_only_the_goldset_and_the_labels(
     assert (kg.staging_root() / "datasets" / "docrag-eval.uploaded.json").exists()
     assert (ev / "candidates.jsonl").exists()  # local files are read, never moved
     with pytest.raises(FileNotFoundError, match="fetch B --large"):
-        kg.upload("resume")
+        kg.upload("resume_run3")
+    with pytest.raises(kg.KaggleError, match="cannot upload 'resume'"):
+        kg.upload("resume")  # run 2's dataset is never versioned again (D63)
 
 
 def test_a_session_that_needs_keys_is_never_started_from_the_cli(

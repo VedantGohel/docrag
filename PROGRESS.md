@@ -750,6 +750,70 @@ Profile name: `cpu_api` (see `results/env.json`).
   attached but restores nothing stops the session before any step (it would otherwise redo and
   pay for every finished run). The same unpacking would scatter an e_resume upload's `cache/` and
   `processed/` into the top level; that now stops the session too instead of passing silently.
+- **D62 (Session B run 3: 11 of 26 runs, then an OS kill at pipeline B; owner decisions and
+  checks; 2026-12-20)** Run 3 (e61a6a7, T4 x2, 2026-12-15) saved 11 runs: base, chart_caption,
+  chart_none, chart_vlm_table_summary, chunking_fixed, chunking_parent, chunking_semantic,
+  embedder_bge_small, embedder_e5_base, generator_alt and naive_baseline. The OS then killed it
+  (exit -9) as pipeline_B opened its page index. Embedded Qdrant reloads a multivector
+  collection as Python lists, then float64 arrays: about 50 bytes per stored float at peak
+  (measured), so ~47 GB for ColSmol's 8.53 GB collection and ~31 GB for ColQwen2.5's 5.67 GB, on
+  a ~30 GB machine. Run 3 spent $1.1757; total $3.3390 (Google $0.9685, Mistral $2.3705); 46
+  Mistral HTTP 429s, all recovered. generator_alt has 2 no-answers (c0009, c0184, cut off at
+  5,120 output tokens), scored incorrect under D60's rule. Owner decisions: the official results
+  are run 3's 11 runs plus the other 15 from run 4 at the fix commit (D63); caps unchanged.
+  Checks before the fix, accepted by the owner's advisor:
+  (1a) chart_caption equals chart_none on this goldset: 33 of the 407 figures have caption text,
+  no figure chunk reaches the top 5 of any question in either run, and the 150 answers are
+  identical; it stays in the sweep, reported as a finding.
+  (1b) naive_baseline parses one element per page (`<doc>:p<N>:text0`); only 6 of the 185 gold
+  element ids have that form, so its element recall, nDCG@10 and MRR are not comparable (n/a);
+  it is compared on page recall (@1 0.264 vs base 0.444; @5 0.503 vs 0.739).
+  (1c) Run 2 vs run 3 on the 9 runs both made (`results/reproducibility_run2_vs_run3.md`, with the
+  results): retrieval identical in 1,350 of 1,350 questions; answers identical in 1,115 (82.6%);
+  25 verdicts changed, all from the answerer; the judge scored the 360 answers that were
+  identical in both runs the same (0 changes); accuracy within +-0.007 per run. The Mistral
+  answerer is not deterministic at temperature 0 (about +-1 question per run).
+  (1d) The Holm paragraph in METHODOLOGY was first written in e61a6a7, after run 2's results, so
+  it was not pre-specified. Pre-specified on 2026-09-18: pipelines are compared on page recall,
+  the naive baseline anchors every comparison, arms within the noise are listed. Owner's rule:
+  Holm over all 25 non-base arms vs base, one family per metric, raw p shown; vision_colqwen vs
+  pipeline_B is a family of one (raw p). Run 3's LLM reply cache lived on its scratch disk and is
+  not in its output, so run 4 starts without it: run-4-vs-base comparisons carry cross-session
+  answerer noise of about +-1 question.
+- **D63 (page files replace embedded Qdrant for the two page indexes; run 4's setup;
+  2026-12-20)** Owner-approved fix for D62's kill.
+  - Page index: one float32 file per page embedder (ColSmol for pipelines B and C, ColQwen2.5 for
+    vision_colqwen; `index/page_file.py`): `vectors.f32` (every page's patch vectors, rows
+    L2-normalized as Qdrant's upsert does), `offsets.npy` and `manifest.json` (dim, dtype, page
+    and patch counts, SHA-256 of each file, the source session and its report's SHA-256). Text
+    indexes stay in Qdrant.
+  - Search: exact cosine MaxSim over every page, computed as Qdrant's local mode does (stored
+    rows renormalized in float32, the query normalized in float64), read from disk in memory-
+    mapped windows of at most 256 MB; equal scores ranked by page order (Qdrant's order among
+    ties was arbitrary). Tested against embedded Qdrant on random, un-normalized vectors of
+    varied lengths with exact ties: same top-k ids, scores within 1e-5.
+  - Sources: the build takes every vector from the cache and computes none when a source is
+    declared (`page_sources` in configs/kaggle.yaml): ColSmol from Session A, ColQwen2.5 only from
+    A3's float32 vectors. The runner reads each session's own report and stops before step 1 for
+    anything but float32, a `@float16` namespace or CPU-fallback pages; the build also checks the
+    model id and that the distinct page images equal the report's page count (6,344).
+  - Isolation: pipeline_B, pipeline_C and vision_colqwen run first, each in a child process
+    (`eval/isolation.py`). An OS kill becomes a FAILED run (`results/runs/failed/`, with the
+    signal and peak RSS); the sweep, report and demo go on. Every run's metadata
+    (`runs.run_meta_json`, `summary.run_meta` in its JSON): process, exit code, peak RSS (wait4
+    ru_maxrss; RUSAGE_CHILDREN), content-cache hits and misses per namespace; report table
+    `run_processes.md`.
+  - Run 4: run 3's 11 runs go up as a new dataset, docrag-b-resume-run3 (run 2's docrag-b-resume
+    stays as it is and can no longer be versioned). B's `resume_runs` lists run 3's 11 run IDs;
+    the session stops before step 1 unless exactly those are restored. `index` and the new
+    `preflight` step run without API keys. `docrag preflight` (`eval/preflight.py`) checks the
+    restored runs and counts the cache entries, compares the page search with embedded Qdrant on
+    the real vectors of two filings (20 goldset questions, top 10, scores within 1e-4), recomputes
+    base's retrieval for all 150 questions against the official base run, and runs a memory
+    smoke on each page file. Results go to `results/parity/`; a failed check exits 6 and stops the
+    session before any API call.
+  - No config key was added, so no run ID changed: `tests/test_run_ids.py` pins all 26 (run 3's
+    11 and the 15 of its plan table).
 
 ## Phase log
 

@@ -750,14 +750,42 @@ def judge_validate(
     n: Annotated[int, typer.Option(help="Sample size")] = 50,
     labeler: Annotated[str, typer.Option()] = "human",
     base: BaseOpt = DEFAULT_BASE_CONFIG,
+    assist: Annotated[
+        bool,
+        typer.Option(
+            "--assist",
+            help="Show the pre-screen's suggested label, reasons and evidence for each answer "
+            "(data/eval/judge_prescreen.jsonl, made without the judge's verdict); every label "
+            "is typed, Enter alone does nothing",
+        ),
+    ] = False,
+    prescreen: Annotated[
+        Path | None,
+        typer.Option(help="Pre-screen file (default data/eval/judge_prescreen.jsonl)"),
+    ] = None,
+    export_blind: Annotated[
+        Path | None,
+        typer.Option(
+            help="Only write the sample without the judge's verdicts (the pre-screen's input) "
+            "to this file, then stop; nothing is labeled"
+        ),
+    ] = None,
 ) -> None:
     """Label a sample of judged answers by hand and compute Cohen's kappa vs the LLM judge."""
-    from docrag.eval.judge_validation import run_labeling, write_report
+    from docrag.eval.judge_validation import run_labeling, write_blind_sample, write_report
+    from docrag.eval.runner import load_goldset
 
     cfg = load_config(base, inline={"run.arm_kind": "base"})
     cfg.assert_eval_families()
     rh = run_hash or cfg.run_hash()
-    labels = run_labeling(rh, n=n, labeler=labeler)
+    questions = {g.qid: g.question for g in load_goldset(cfg.eval.goldset)}
+    if export_blind is not None:
+        path = write_blind_sample(rh, export_blind, questions, n=n)
+        console.print(f"wrote {path} (no judge verdicts)", markup=False)
+        return
+    labels = run_labeling(
+        rh, n=n, labeler=labeler, questions=questions, assist=assist, prescreen_path=prescreen
+    )
     console.print(f"wrote {write_report(labels, rh)}")
 
 

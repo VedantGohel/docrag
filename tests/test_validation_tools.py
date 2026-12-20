@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -150,3 +151,97 @@ def test_kappa_report_and_labeling_cli(tmp_path: Path) -> None:
     md = write_report(labels, "abc", out_dir=tmp_path / "tables")
     assert "Cohen's kappa" in md.read_text(encoding="utf-8")
     assert compute_kappa({})["kappa"] is None
+
+
+def _judged_run(db: Path, n: int = 10) -> None:
+    scores = [
+        QuestionScore(
+            qid=f"q{i}",
+            category="text_lookup",
+            answer_type="string",
+            difficulty="easy",
+            predicted=f"p{i}",
+            gold=f"g{i}",
+            correct=bool(i % 2),
+            judge_score=float(i % 2),
+            judge_rationale=f"judge reason {i}",
+        )
+        for i in range(n)
+    ]
+    summary = RunSummary(
+        run_hash="abc", run_name="base", arm_factor="base", arm_kind="base", config={},
+        n_questions=n, metrics={}, per_category={}, latency_p50_ms=1, latency_p95_ms=2,
+        cost_usd=0, index_size_mb=0, ingest_seconds=0, started_at="", finished_at="",
+    )  # fmt: skip
+    results_db.upsert_run(summary, scores, path=db)
+
+
+def test_the_blind_sample_never_shows_the_judge(tmp_path: Path) -> None:
+    from docrag.eval.judge_validation import write_blind_sample
+
+    db = tmp_path / "runs.duckdb"
+    _judged_run(db)
+    questions = {f"q{i}": f"question {i}?" for i in range(10)}
+    path = write_blind_sample("abc", tmp_path / "blind.jsonl", questions, n=6, seed=1, db_path=db)
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    sample = sample_for_validation("abc", n=6, seed=1, db_path=db)
+    assert [r["qid"] for r in rows] == [s["qid"] for s in sample]
+    assert all(r["question"] == questions[r["qid"]] for r in rows)
+    text = path.read_text(encoding="utf-8")
+    assert "judge" not in text and "correct" not in text  # no verdict, score or rationale
+
+
+def test_assist_mode_shows_the_suggestion_and_the_author_types_every_label(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from docrag.eval.judge_validation import JudgePrescreenRecord
+
+    db = tmp_path / "runs.duckdb"
+    _judged_run(db)
+    sample = sample_for_validation("abc", n=4, seed=1, db_path=db)
+    pre = tmp_path / "judge_prescreen.jsonl"
+    with pytest.raises(FileNotFoundError, match="pre-screen"):
+        run_judge_labeling(
+            "abc",
+            n=4,
+            seed=1,
+            ask=lambda p, **kw: "y",
+            db_path=db,
+            labels_path=tmp_path / "l.json",
+            assist=True,
+            prescreen_path=pre,
+        )
+    recs = [
+        JudgePrescreenRecord(item=s["qid"], suggestion="incorrect", reasons=[f"why {s['qid']}"])
+        for s in sample
+    ]
+    pre.write_text(recs[0].model_dump_json() + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="no suggestion for 3 items"):
+        run_judge_labeling(
+            "abc",
+            n=4,
+            seed=1,
+            ask=lambda p, **kw: "y",
+            db_path=db,
+            labels_path=tmp_path / "l.json",
+            assist=True,
+            prescreen_path=pre,
+        )
+    pre.write_text("".join(r.model_dump_json() + "\n" for r in recs), encoding="utf-8")
+    keys = iter(["", "x", "y", "n", "y", "n"])  # Enter alone and a wrong key ask again
+    asked: list[dict[str, object]] = []
+
+    def ask(prompt: str, **kw: object) -> str:
+        asked.append(kw)
+        return next(keys)
+
+    labels = run_judge_labeling("abc", n=4, seed=1, ask=ask, db_path=db,
+                                labels_path=tmp_path / "l.json", assist=True, prescreen_path=pre,
+                                questions={s["qid"]: f"Q {s['qid']}?" for s in sample})  # fmt: skip
+    assert all("default" not in kw for kw in asked)  # no default in assist mode
+    assert [labels[s["qid"]]["human_correct"] for s in sample] == [True, False, True, False]
+    assert all(v["suggested"] == "incorrect" for v in labels.values())  # recorded, not used
+    out = capsys.readouterr().out
+    assert "pre-screen suggests" in out and f"why {sample[0]['qid']}" in out
+    assert f"Q {sample[0]['qid']}?" in out
+    assert "judge reason" not in out  # the judge's rationale is never shown

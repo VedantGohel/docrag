@@ -1,0 +1,10 @@
+# The serving default (PROGRESS.md D70): what `docrag serve`, the Docker image and the demo
+# page answer with unless DOCRAG_ARM or DOCRAG_CONFIG names something else.
+#
+# An overlay on base.yaml equal to the top_k_12 ablation arm (pipeline A, 12 chunks to the
+# answerer): the best measured configuration that needs no GPU page index at serve time. Its
+# run hash is the top_k_12 run's, and it uses base's text index. It was chosen on the same 150
+# questions it was measured on (there is no held-out set), so its measured accuracy is an
+# optimistic estimate. base.yaml and the ablation arms are unchanged.
+run: {name: serve}
+retrieval: {top_k: 12}

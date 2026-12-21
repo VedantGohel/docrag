@@ -134,10 +134,14 @@ from the official ones and replace none of them.
 - **The cited strings are kept.** `tables/citation_remeasure_<arm>_answers.jsonl` has each
   answer with its citations as the model wrote them, the form of each, and both checks.
 - **Not the sweep's text.** 118, 131, 114 and 122 of 150 answers have the sweep's text.
-- **Cost.** The table's $0.4619 counts 11 answers that the session replayed from its own content
-  cache at their original cost: 10 identical prompts in two arms, and c0216, which the demo had
-  asked earlier in the session. The spend ledger's $0.4521 for the whole session, the demo
-  included, is what was billed. None of the answers came from the sweep's cache.
+- **Cost.** The spend ledger (`docrag spend`) billed $0.4521 for the whole session, the demo
+  included, which brings the project to $5.1320 (Google $1.0014, Mistral $4.1306).
+  - The "$" column and "Spent $0.4619" in `citation_remeasure.md` are the re-measure's cap
+    accounting, not metered spend. They count 11 answers that the session replayed from its own
+    content cache at their original cost: 10 identical prompts in two arms, and c0216, which the
+    demo had asked earlier in the session.
+  - The ledger plus those 11 equals the cap accounting plus the demo, to the micro-dollar, so
+    none of the answers came from the sweep's cache.
 
 ## Judge validation (from the owner's labels)
 

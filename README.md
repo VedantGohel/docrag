@@ -401,6 +401,8 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
   - The project's whole API spend so far is $5.13 of the $19 cap, from the merged spend ledger
     (`docrag spend`, 2026-12-21). The citation re-measure and the demo screenshot (Session D)
     cost $0.45 of it.
+  - The "$0.4619" in `citation_remeasure.md` is the re-measure's cap accounting, not metered
+    spend: it counts 11 answers replayed from the session's own cache at their original cost.
   - By provider: Google $1.00 and Mistral $4.13. Google's share includes an estimated $0.34 of
     Gemini thinking tokens the meter missed (D46, D47).
   - Only public SEC filing content is sent to the providers (see the datasheet).

@@ -1233,8 +1233,8 @@ Profile name: `cpu_api` (see `results/env.json`).
       the official ones.
   - **Spend.** The ledger's $0.4521 for the session is what was billed. The total is now
     $5.1320 of $19: Google $1.0014, Mistral $4.1306.
-    - The re-measure's own total, $0.4619, counts 11 answers that the session replayed from its
-      content cache at their original cost: 10 prompts that were identical in two arms, and
+    - The re-measure's own total, $0.4619, is its cap accounting, not metered spend. It counts
+      11 answers that the session replayed from its content cache at their original cost: 10 prompts that were identical in two arms, and
       c0216, which the demo had asked earlier.
     - The ledger plus those 11 equals the re-measure plus the demo, to the micro-dollar. So no
       answer came from the sweep's cache, and the cap counted the replays, which kept it on the

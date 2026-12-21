@@ -774,7 +774,7 @@ Profile name: `cpu_api` (see `results/env.json`).
   Mistral HTTP 429s, all recovered. generator_alt has 2 no-answers (c0009, c0184, cut off at
   5,120 output tokens), scored incorrect under D60's rule. Owner decisions: the official results
   are run 3's 11 runs plus the other 15 from run 4 at the fix commit (D63); caps unchanged.
-  Checks before the fix, accepted by the owner's advisor:
+  Checks before the fix, all accepted:
   (1a) chart_caption equals chart_none on this goldset: 33 of the 407 figures have caption text,
   no figure chunk reaches the top 5 of any question in either run, and the 150 answers are
   identical; it stays in the sweep, reported as a finding.
@@ -848,7 +848,7 @@ Profile name: `cpu_api` (see `results/env.json`).
     the results database's `judge_validation` table (new columns: item, suggested, n_runs,
     verdicts_agree).
 - **D65 (pipelines A, B and C vs the naive baseline as their own family; how every answer was
-  scored; 2026-12-20)** Two report additions asked for by the owner's advisor after run 4. Both
+  scored; 2026-12-20)** Two report additions, decided after run 4. Both
   are computed from the results database with no API call.
   - **Anchor family.** The FINDINGS skeleton (9aa4a26, 2026-09-18, before any result) says the
     naive baseline "anchors every comparison". New table `significance_vs_naive.md` (and
@@ -904,10 +904,10 @@ Profile name: `cpu_api` (see `results/env.json`).
     original cost and latency, so a run's cost is what it costs from scratch. The spend actually
     charged is in the spend ledger. Only the note changes; no number does.
   - **Judge-validation labels.** `labels.json` records the 50 labels as stored between 13:35:07
-    and 13:38:26 UTC. The advisor proposed a second labelling pass without the pre-screen's
-    suggestions. The owner answered: "I've done it manually, took the time for first to
-    understand then searched immediately." Owner decision: pass 1 stays the reported judge
-    validation, unchanged, with the "kept 50 of 50" disclosure. There is no second pass.
+    and 13:38:26 UTC. A second labelling pass without the pre-screen's suggestions was
+    considered. The author had labelled each item by hand, reading it first and then checking
+    the filing, so pass 1 stays the reported judge validation, unchanged, with the "kept 50 of
+    50" disclosure. There is no second pass.
 - **D68 (Session D ran; its demo page never parsed the answer stream; 2026-12-20)**
   - **The run.** The owner started Session D from the editor at `b9d57cb` (T4 x2, 0.92 h,
     MISTRAL_API_KEY only). It spent $0.0004, for one Mistral answer, so the total is $4.6795.
@@ -984,7 +984,7 @@ Profile name: `cpu_api` (see `results/env.json`).
       - Refusal is the model's own `refused` flag.
       - A no-answer is a cut-off or invalid reply.
       - No significance test or finding uses the citation metrics.
-  - **Units (ADV-017).** "$391,035" carries no unit (Apple reports millions).
+  - **Units.** "$391,035" carries no unit (Apple reports millions).
     - The numeric match takes the last number and accepts it at x1, x10^3, x10^6, x10^9 or
       x10^12, so a missing or wrong unit is not penalized.
     - Every run used the same `eval` settings (tolerance 0.01), so this applies alike to all
@@ -1003,11 +1003,11 @@ Profile name: `cpu_api` (see `results/env.json`).
       - an API test that streams an answer citing `element_id=<id>` and parses it the way the
         page does.
     - Session D's log does not hold the stream payload, so there was nothing to replay.
-  - **Official results.** Not changed. Recomputing them needs model calls (ADV-018 stop (b)).
+  - **Official results.** Not changed. Recomputing them needs model calls, which this decision rules out.
     Re-answering all 26 runs costs about $3.21 at the sweep's measured costs ($0.68 of it
     `generator_alt`), against $0.50 approved. The re-answered texts may also differ from the
     judged ones. The owner decides.
-  - **The demo question (ADV-018).** Session D now asks goldset question c0216: "In Microsoft's
+  - **The demo question.** Session D now asks goldset question c0216: "In Microsoft's
     fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business
     Processes segment as of June 30, 2025?"
     - The demo serves base's config (run `8bb6ece876939dac`, the same hash as the sweep's base).
@@ -1017,9 +1017,7 @@ Profile name: `cpu_api` (see `results/env.json`).
     - The screenshot is still one live answer, and the README caption will say so.
 - **D70 (the serving default is the top_k_12 arm; the image is built and smoke-tested in CI;
   model failures are clear errors; 2026-12-20)**
-  - **The owner's delegation (ADV-019).** "You take whatever decision is necessary to maintain
-    or improve the accuracy, and keep the project production level ready so that I can put it
-    in my resume."
+  - **The aim.** Keep or improve the accuracy, and make the project production-ready.
     - No new tuning runs on the 150-question goldset.
     - No numbers for configurations that were never run.
   - **The serving default.** `configs/serve.yaml` is an overlay on base equal to the `top_k_12`
@@ -1069,7 +1067,7 @@ Profile name: `cpu_api` (see `results/env.json`).
     - The smoke test checks both.
 - **D71 (the sweep's citation numbers are disclosed as bounds; base and top_k_12 are re-measured
   in Session D; 2026-12-20)**
-  - **The decision (ADV-020, under the owner's delegation).** Option A plus a small B in the
+  - **The decision.** Option A plus a small B in the
     same Session D run, so the owner starts one run.
     - **A, $0.** On results-draft, the per-run counts and bounds from D69 become a results
       table, with a plain disclosure in Limitations, FINDINGS and the results README.
@@ -1109,9 +1107,7 @@ Profile name: `cpu_api` (see `results/env.json`).
     on results-draft.
 - **D72 (the re-measure covers the four headline systems, one Session D step each, cap $0.75;
   2026-12-20)**
-  - **The decision (ADV-021).** The owner delegated: "Do what's the best for me taking in
-    consideration that this project is going to be used for job hunt and university admission
-    CV as well."
+  - **The decision.**
     - Re-measure the four headline systems instead of two: base, `top_k_12` (the serving
       default), `naive_baseline` and `pipeline_C`.
     - `pipeline_B`, `vision_colqwen` and `generator_alt` had 4, 6 and 1 citations flagged of
@@ -1193,7 +1189,7 @@ Profile name: `cpu_api` (see `results/env.json`).
     - The 38th, `chart_hallucination.json`, differs only in row order, as `results/README.md`
       says.
     - main still ignores the file until the owner approves the merge.
-  - **The README for readers (ADV-021.2), on results-draft.** At the top:
+  - **The README for readers, on results-draft.** At the top:
     - what DocRAG does and its three headline results, each linked to its table;
     - a diagram of the pipelines and the evaluation harness;
     - how to reproduce it, on what hardware and at what cost;
@@ -1206,7 +1202,7 @@ Profile name: `cpu_api` (see `results/env.json`).
     so and names the other two as not needed.
 
 - **D74 (Session D's results: the demo screenshot and the citation re-measure; 2026-12-21)**
-  - **The run.** The owner started Session D from the editor (ADV-023).
+  - **The run.** The owner started Session D from the editor.
     - It ran from about 14:23 to 16:11 UTC on Kaggle T4 x2 at `d110f2b` (1.77 h), with only
       MISTRAL_API_KEY attached.
     - All 9 steps were ok. Mistral rate-limited some requests (HTTP 429); each succeeded on

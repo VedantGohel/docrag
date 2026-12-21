@@ -86,6 +86,9 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Record the demo as a GIF (D77; stub models, offline sample)
         run: |
+          # the latency step's server holds the sample's embedded Qdrant store: stop it first
+          pkill -f "docrag serve --host 127.0.0.1 --port 8000" || true
+          sleep 3
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml uv run docrag demo-record \
             --phrase "How many manufacturing plants" --phrase "does Bolt operate?" --latency-n 50

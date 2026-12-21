@@ -60,6 +60,11 @@ def preview_query(url: str) -> str | None:
     return urllib.parse.parse_qs(parts.query).get("q", [""])[0]
 
 
+def preview_for(want: str) -> Callable[[Any], bool]:
+    """A response predicate: the ``/retrieve`` answer for exactly ``want``."""
+    return lambda r: preview_query(r.url) == want
+
+
 def find_ffmpeg(
     install: bool = False, run: Callable[..., Any] = subprocess.run, platform: str = sys.platform
 ) -> str:
@@ -127,9 +132,9 @@ def record_video(
     """Type ``typed`` phrase by phrase, waiting for each phrase's preview, press Enter, hold on
     the answer; the video goes to ``out_webm``. Times are seconds into the video."""
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import ViewportSize, sync_playwright
 
-    size = {"width": viewport[0], "height": viewport[1]}
+    size: ViewportSize = {"width": viewport[0], "height": viewport[1]}
     shown: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         browser = pw.chromium.launch()
@@ -145,9 +150,7 @@ def record_video(
         for ph in typed:
             so_far += ph
             want = so_far.strip()
-            with page.expect_response(
-                lambda r, want=want: preview_query(r.url) == want, timeout=30_000
-            ) as resp:
+            with page.expect_response(preview_for(want), timeout=30_000) as resp:
                 page.locator("#q").press_sequentially(ph, delay=type_delay_ms)
             d = resp.value.json()
             best = d["pages"][0] if d.get("pages") else None

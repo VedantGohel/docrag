@@ -68,3 +68,23 @@ def test_measure_refuses_an_answer_or_a_count_that_is_not_a_preview() -> None:
         measure("http://x", ["a b c"], n=1, warmup=0, get=answer)
     with pytest.raises(ValueError, match="nothing to time"):
         measure("http://x", ["too short"], n=1, get=answer)
+
+
+def test_the_untimed_previews_go_through_their_own_fetch() -> None:
+    """D78: on a cold server the first preview loads the embedder; the untimed ones get the
+    caller's long timeout, the timed ones keep the default."""
+    srv = FakeServer()
+    warmed: list[str] = []
+
+    def warm_get(url: str) -> dict[str, Any]:
+        warmed.append(url)
+        return srv.get(url)
+
+    measure(
+        "http://x", ["a b c d e"], n=4, warmup=2, get=srv.get, clock=srv.clock, warm_get=warm_get
+    )
+    assert [urllib.parse.parse_qs(urllib.parse.urlparse(u).query)["q"][0] for u in warmed] == [
+        "a b c",
+        "a b c d",
+    ]
+    assert len(srv.asked) == 6

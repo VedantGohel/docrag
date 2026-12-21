@@ -99,6 +99,7 @@ jobs:
           assert v["cited_box_drawn"], v
           assert len(v["previews"]) == 2 and all(p["best"] for p in v["previews"]), v
           assert 0 < g["bytes"] <= 8_000_000, g
+          assert d["warm_up_s"] is not None, d  # D78: the server retrieved once before ready
           print(json.dumps({"gif": g, "previews": v["previews"], "meta": v["meta"]}, indent=1))
           PY
           mkdir -p rec

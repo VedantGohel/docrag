@@ -1328,6 +1328,37 @@ Profile name: `cpu_api` (see `results/env.json`).
   - **Thumbnails from the PDF, one at a time.** PyMuPDF must not render from two threads at
     once, so a page with no page image is drawn from its PDF under a lock. Scaling and
     encoding stay parallel.
+- **D78 (the server can warm up before it reports ready; Session R's first run; 2026-12-21)**
+  - **Session R's first run.** Started from the editor at about 19:40 UTC on 2 x Tesla T4,
+    COMPLETE at 20:36 UTC (0.88 h). It built base's text index (5.3 min) and the thumbnails
+    (5.9 min), then `demo-record` stopped at its first search preview. Nothing was recorded
+    and no model was called: the session's spend is $0.0000.
+  - **Why it stopped.** The server reports ready once the pipeline objects are built. The
+    embedder and the reranker load on the first request that needs them. The preview timer
+    sent its untimed first preview with the default 30 s HTTP timeout. On the real corpus
+    that request had to load BGE-M3 onto the GPU first: the server log shows it loading the
+    embedder 25 s after the server reported ready, and the server stopping 30 s after it,
+    when the client gave up. CI's recording uses the stub models, which load at once.
+  - **`DOCRAG_WARM_UP=1`.** The service runs one retrieval of a fixed question before it
+    reports ready, which loads the embedder and the reranker.
+    - It never calls a paid model: when the served configuration has a query transform, the
+      warm-up is skipped.
+    - `/health` reports its time as `warm_up_s`.
+    - It is off by default, so `docrag serve`, the Docker image and the tests behave as
+      before.
+  - **The recorder turns it on** and writes `warm_up_s` to `demo_record.json`. Neither the
+    timed previews nor the recorded answer wait for a model to load, so the GIF shows a warm
+    server; its caption says so.
+  - **The timer's untimed previews get a long timeout** (the server's ready timeout: 900 s in
+    the recorder, `--ready-timeout` in `docrag preview-latency`), so a server started without
+    the warm-up also works. The timed previews keep 30 s.
+  - **The record is written before the GIF too.** If no GIF fits under 8 MB, the session's
+    output still holds `demo_record.json` and the recording (`demo.webm`).
+  - **Checked.** `tests/test_warm_up.py` (before ready, only when asked, never with a query
+    transform), the timer's and the recorder's tests, and CI's stub recording, which now
+    asserts `warm_up_s`.
+  - **Session R again** at this commit: the same session, gate and cost (one answer call).
+    The index and the thumbnails are built again, since the session keeps no scratch output.
 
 ## Phase log
 

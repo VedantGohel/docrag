@@ -112,11 +112,17 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     @contextmanager
-    def served(port: int, arm: str | None, ready_timeout_s: float) -> Iterator[Any]:
-        yield "http://127.0.0.1:1", {"ready": True, "run_hash": "abc123"}
+    def served(
+        port: int, arm: str | None, ready_timeout_s: float, warm_up: bool = False
+    ) -> Iterator[Any]:
+        # D78: the server warms up before it is ready, so nothing recorded waits for a load
+        assert warm_up is True
+        yield "http://127.0.0.1:1", {"ready": True, "run_hash": "abc123", "warm_up_s": 41.5}
 
-    def measure(url: str, questions: list[str], n: int) -> dict[str, Any]:
+    def measure(url: str, questions: list[str], n: int, warm_get: Any = None) -> dict[str, Any]:
         assert (questions, n) == (["a b c d"], 7)
+        # the untimed previews may load a model: they wait as long as the server's start
+        assert warm_get.keywords == {"timeout": 900}
         return {
             "requests": 7,
             "distinct_queries": 2,
@@ -148,6 +154,7 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     assert saved == info
     assert saved["question"] == "a b c d" and saved["phrases"] == ["a b c", "d"]
     assert saved["run_hash"] == "abc123" and saved["video"]["typed"] == ["a b c", " d"]
+    assert saved["warm_up_s"] == 41.5
     assert saved["preview_latency"] == {
         "requests": 7,
         "client_p50_ms": 40.0,
@@ -160,6 +167,28 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     assert "Search preview latency (GET /retrieve; L)" in (
         tmp_path / "preview_latency.md"
     ).read_text(encoding="utf-8")
+
+
+def test_a_gif_that_does_not_fit_leaves_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @contextmanager
+    def served(
+        port: int, arm: str | None, ready_timeout_s: float, warm_up: bool = False
+    ) -> Iterator[Any]:
+        yield "http://127.0.0.1:1", {"ready": True, "run_hash": "abc123", "warm_up_s": 1.0}
+
+    def to_gif(*args: Any) -> Any:
+        raise RuntimeError("no GIF under 8000000 bytes")
+
+    video = {"start_s": 1.0, "end_s": 9.0, "cited_box_drawn": True}
+    monkeypatch.setattr(ds, "served", served)
+    monkeypatch.setattr(dr, "record_video", lambda url, typed, webm: video)
+    monkeypatch.setattr(dr, "to_gif", to_gif)
+    with pytest.raises(RuntimeError, match="no GIF"):
+        dr.record(tmp_path, ["a b c"])
+    saved = json.loads((tmp_path / "demo_record.json").read_text(encoding="utf-8"))
+    assert saved["video"] == video and "gif" not in saved
 
 
 def test_the_recording_session_is_minimal_and_types_c0216() -> None:

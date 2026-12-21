@@ -11,7 +11,9 @@
 * ``GET  /elements/{element_id}``     - element metadata (page, bbox, type)
 * ``GET  /``                          - the single-page demo
 
-Structured JSON logging with request ids; graceful shutdown closes the vector store.
+Structured JSON logging with request ids; graceful shutdown closes the vector store. With
+``DOCRAG_WARM_UP=1`` the service runs one retrieval before it reports ready, so the first
+request does not load the embedder and reranker (PROGRESS.md D78).
 """
 
 from __future__ import annotations
@@ -41,6 +43,13 @@ from docrag.utils.logging import configure_logging, get_logger, new_request_id, 
 
 log = get_logger("docrag.api")
 
+# what the warm-up retrieves: any question over the corpus loads the same models
+WARM_UP_QUERY = "What was total revenue in the fiscal year?"
+
+
+def warm_up_wanted() -> bool:
+    return os.environ.get("DOCRAG_WARM_UP", "").lower() in ("1", "true", "yes")
+
 
 def serving_overrides() -> tuple[str, list[str | Path]]:
     """What the API serves on top of ``configs/base.yaml`` (D70), and a name for the log.
@@ -68,6 +77,7 @@ class AppState:
         self.stub = False
         self.ready = False
         self.error: str | None = None
+        self.warm_up_s: float | None = None  # how long the warm-up retrieval took, if run
         self.latencies: deque[float] = deque(maxlen=1000)
         self.n_requests = 0
         self.n_errors = 0
@@ -90,6 +100,8 @@ class AppState:
 
                 self.retriever = build_retriever(self.cfg, stub=self.stub)
                 self.answerer = Answerer(self.cfg, self.retriever, stub=self.stub)
+                if warm_up_wanted():
+                    self.warm_up_s = self.warm_up()
                 self.ready = True
                 self.error = None
                 log.info(
@@ -109,6 +121,20 @@ class AppState:
             except Exception as e:
                 self.error = f"{type(e).__name__}: {e}"
                 log.exception("pipeline failed to load")
+
+    def warm_up(self) -> float | None:
+        """Retrieve once without answering, so the embedder and reranker are loaded before
+        the first request. It never calls a paid model: a configured query transform would,
+        so then it is skipped. Returns the seconds it took, or None when skipped."""
+        assert self.cfg is not None and self.retriever is not None
+        if self.cfg.retrieval.query_transform != "none":
+            log.info("warm-up skipped: the query transform would call a model")
+            return None
+        t0 = time.perf_counter()
+        self.retriever.retrieve(WARM_UP_QUERY)
+        took = round(time.perf_counter() - t0, 1)
+        log.info("warm-up retrieval took %.1f s (no model call)", took)
+        return took
 
     def record(self, latency_ms: float, error: bool = False) -> None:
         with self._lock:

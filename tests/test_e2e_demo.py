@@ -1,0 +1,156 @@
+"""The demo page end to end in headless Chromium (PROGRESS.md D76).
+
+Type a question key by key, see the search preview (page cards and the dashed "best match so
+far" box), wait without answering, press Enter, and end on a grounded citation drawn on its
+page with the solid "cited by the answer" box. A second pass does the same with reduced motion.
+
+It serves the offline sample with the stub models (no key, no download). CI runs it in its own
+job after `playwright install`, with DOCRAG_E2E=1; elsewhere it is skipped.
+"""
+
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+import yaml
+
+from docrag.config import SAMPLE_CONFIG
+from docrag.demo_shot import PAGE_JS, READY_JS, wait_ready
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("DOCRAG_E2E") != "1",
+    reason="headless-browser test: set DOCRAG_E2E=1 (needs `playwright install chromium`)",
+)
+
+QUESTION = "How many manufacturing plants does Bolt operate?"
+KEY_DELAY_MS = 30  # typing speed: well under the page's 300 ms pause
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+@pytest.fixture
+def demo_url(tmp_path: Path) -> Iterator[str]:
+    """`docrag serve` on the offline sample, built under the test's own data folders."""
+    from docrag.index.store import reset_qdrant
+    from docrag.sample import prepare_sample
+
+    manifest = tmp_path / "sample" / "manifest.json"
+    reset_qdrant()
+    try:
+        prepare_sample(manifest)
+    finally:
+        reset_qdrant()
+    overlay = yaml.safe_load(SAMPLE_CONFIG.read_text(encoding="utf-8"))
+    overlay["corpus"] = {**overlay.get("corpus", {}), "manifest": manifest.as_posix()}
+    overlay_path = tmp_path / "e2e_sample.yaml"
+    overlay_path.write_text(yaml.safe_dump(overlay), encoding="utf-8")
+
+    port = _free_port()
+    env = {**os.environ, "DOCRAG_STUB": "1", "DOCRAG_CONFIG": str(overlay_path)}
+    env.pop("DOCRAG_ARM", None)
+    cmd = [sys.executable, "-m", "docrag", "serve", "--host", "127.0.0.1", "--port", str(port)]
+    server = subprocess.Popen(cmd, env=env)
+    url = f"http://127.0.0.1:{port}"
+    try:
+        wait_ready(url, timeout_s=180, poll_s=1.0)
+        yield url
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            server.kill()
+
+
+def _type_preview_enter(page, url: str) -> dict[str, object]:  # type: ignore[no-untyped-def]
+    requests: list[str] = []
+    page.on("request", lambda r: requests.append(r.url))
+    page.goto(url)
+    page.wait_for_function("() => document.getElementById('status').textContent.includes('ready')")
+    page.click("#q")
+    page.keyboard.type(QUESTION, delay=KEY_DELAY_MS)
+
+    # the search preview: page cards, the best one marked, its dashed box on the page
+    page.wait_for_selector("#cards .card.best", timeout=15_000)
+    page.wait_for_selector("#viewerwrap rect.preview", timeout=15_000)
+    page.wait_for_function(PAGE_JS, timeout=15_000)
+    page.wait_for_function(
+        "() => { const i = document.querySelector('#cards .card.best img');"
+        " return i && i.complete && i.naturalWidth > 0; }",
+        timeout=15_000,
+    )
+    preview_label = page.text_content(".box-label.preview")
+    best_card = page.text_content("#cards .card.best span") or ""
+    thumb_width = page.eval_on_selector("#cards .card.best img", "i => i.naturalWidth")
+
+    # a pause never answers: only Enter does
+    page.wait_for_timeout(1500)
+    asked_before_enter = [u for u in requests if u.endswith("/query")]
+    previews = [u for u in requests if "/retrieve?" in u]
+    answer_before_enter = page.text_content("#answer")
+
+    page.keyboard.press("Enter")
+    page.wait_for_function(READY_JS, timeout=60_000)
+    page.wait_for_selector("#viewerwrap rect.cited.active", timeout=15_000)
+    page.wait_for_function(PAGE_JS, timeout=15_000)
+    return {
+        "preview_label": preview_label,
+        "best_card": best_card,
+        "thumb_width": thumb_width,
+        "asked_before_enter": asked_before_enter,
+        "previews": previews,
+        "answer_before_enter": answer_before_enter,
+        "asked": [u for u in requests if u.endswith("/query")],
+        "error": (page.text_content("#err") or "").strip(),
+        "answer": (page.text_content("#answer") or "").strip(),
+        "meta": page.text_content("#meta") or "",
+        "cited_label": page.text_content(".box-label.cited"),
+        "title": page.text_content("#pagetitle") or "",
+        "chips": page.eval_on_selector_all(
+            ".chip:not(.ungrounded)", "cs => cs.map(c => c.textContent)"
+        ),
+        "note_shown": page.is_visible("#viewnote"),
+        "preview_boxes_left": page.eval_on_selector_all(
+            "#viewerwrap rect.preview", "rs => rs.length"
+        ),
+    }
+
+
+def test_type_preview_then_enter_ends_on_a_drawn_citation(demo_url: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            for motion in ("no-preference", "reduce"):
+                ctx = browser.new_context(
+                    viewport={"width": 1280, "height": 860}, reduced_motion=motion
+                )
+                got = _type_preview_enter(ctx.new_page(), demo_url)
+                ctx.close()
+
+                assert got["preview_label"] == "best match so far (search only)", motion
+                assert "p" in str(got["best_card"]) and got["thumb_width"] == 300, got
+                assert got["asked_before_enter"] == [] and got["answer_before_enter"] == "", got
+                # debounced: one preview after the typing stopped, not one per key
+                assert 1 <= len(got["previews"]) <= 3, got["previews"]
+
+                assert got["error"] == "" and got["answer"], got
+                assert len(got["asked"]) == 1, got["asked"]
+                assert "0 ungrounded" in str(got["meta"]) and got["chips"], got
+                assert got["cited_label"] == "cited by the answer", got
+                assert got["preview_boxes_left"] == 0 and got["note_shown"] is True, got
+                cited_doc = str(got["chips"][0]).split(":")[0]  # type: ignore[index]
+                assert str(got["title"]).startswith(cited_doc), got
+        finally:
+            browser.close()

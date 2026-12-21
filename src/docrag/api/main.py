@@ -1,6 +1,8 @@
 """FastAPI service for DocRAG.
 
 * ``POST /query``                     - answer a question (JSON, or SSE stream with ``stream=true``)
+* ``GET  /retrieve?q=``               - search preview while typing: candidate pages, no model call
+* ``GET  /docs/{doc_id}/thumb/{n}.webp`` - small page thumbnail (the preview's page cards)
 * ``GET  /health``                    - liveness: status, model + vector store, always 200
 * ``GET  /ready``                     - readiness: 200 once the pipeline is loaded, else 503
 * ``GET  /docs/{doc_id}/page/{n}.png`` - rendered page image (used by the demo to draw citations)
@@ -69,6 +71,9 @@ class AppState:
         self.latencies: deque[float] = deque(maxlen=1000)
         self.n_requests = 0
         self.n_errors = 0
+        # the search preview (GET /retrieve) is counted apart: it is not an answer
+        self.preview_latencies: deque[float] = deque(maxlen=1000)
+        self.n_previews = 0
         self.started_at = time.time()
         self._lock = threading.Lock()
 
@@ -110,6 +115,11 @@ class AppState:
             self.latencies.append(latency_ms)
             self.n_requests += 1
             self.n_errors += int(error)
+
+    def record_preview(self, latency_ms: float) -> None:
+        with self._lock:
+            self.preview_latencies.append(latency_ms)
+            self.n_previews += 1
 
 
 state = AppState()

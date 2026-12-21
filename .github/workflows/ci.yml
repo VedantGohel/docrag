@@ -55,3 +55,35 @@ jobs:
         run: docker image ls docrag:ci
       - name: Smoke test the container (no keys, offline sample)
         run: bash scripts/docker_smoke.sh docrag:ci
+
+  e2e:
+    # The demo page in headless Chromium (PROGRESS.md D76): type a question, see the search
+    # preview, press Enter, end on a grounded citation drawn on its page; then the preview's
+    # latency. Stub models and the offline sample: no key, no download.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOCRAG_SPEND_CEILING_USD: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.7"
+          enable-cache: true
+      - name: Install (pinned)
+        run: uv sync --all-groups --frozen
+      - name: Chromium for Playwright
+        run: uv run playwright install --with-deps chromium
+      - name: Type, preview, Enter, cited box (normal and reduced motion)
+        run: DOCRAG_E2E=1 uv run pytest -q tests/test_e2e_demo.py
+      - name: Search preview latency (stub models, offline sample)
+        run: |
+          set -o pipefail
+          uv run docrag sample
+          DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml \
+            uv run docrag serve --host 127.0.0.1 --port 8000 > serve.log 2>&1 &
+          uv run docrag preview-latency --url http://127.0.0.1:8000 --n 200 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Server log on failure
+        if: failure()
+        run: tail -n 80 serve.log || true

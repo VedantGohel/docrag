@@ -1,0 +1,70 @@
+"""The search preview's latency check (``docrag preview-latency``, D76) against a fake server."""
+
+from __future__ import annotations
+
+import urllib.parse
+from typing import Any
+
+import pytest
+
+from docrag.preview_latency import markdown, measure, typing_queries
+
+
+def test_typing_queries_are_the_prefixes_the_page_would_ask() -> None:
+    assert typing_queries(["Who is Bolt's auditor?", "a b c d"]) == [
+        "Who is Bolt's",
+        "Who is Bolt's auditor?",
+        "a b c",
+        "a b c d",
+    ]
+    # the page previews from three words on, so a shorter question is never timed
+    assert typing_queries(["Two words", "One"]) == []
+
+
+class FakeServer:
+    def __init__(self, ms_per_request: float = 12.0, count: bool = True) -> None:
+        self.now = 0.0
+        self.ms = ms_per_request
+        self.count = count
+        self.previews = 0
+        self.asked: list[str] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    def get(self, url: str) -> dict[str, Any]:
+        if url.endswith("/metrics"):
+            return {"previews": self.previews, "preview_p50_ms": 11.0, "preview_p95_ms": 14.0}
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["q"][0]
+        self.asked.append(q)
+        self.now += self.ms / 1000
+        if self.count:
+            self.previews += 1
+        return {"q": q, "pages": [], "search_only": True}
+
+
+def test_measure_times_every_request_and_checks_the_server_count() -> None:
+    srv = FakeServer()
+    res = measure("http://x", ["a b c d e"], n=10, warmup=2, get=srv.get, clock=srv.clock)
+    assert srv.asked[:2] == ["a b c", "a b c d"]  # warm-up, untimed
+    assert len(srv.asked) == 12
+    assert res["requests"] == 10 and res["distinct_queries"] == 3 and res["questions"] == 1
+    assert res["client_p50_ms"] == pytest.approx(12.0) and res["client_max_ms"] == 12.0
+    assert res["server_previews"] == 12 and res["server_p95_ms"] == 14.0
+    text = markdown(res, "stub models, offline sample", "abc123")
+    assert "| client (HTTP, one at a time) | 10 | 12.0 | 12.0 | 12.0 |" in text
+    assert "Run `abc123`; 3 distinct queries from 1 questions" in text
+
+
+def test_measure_refuses_an_answer_or_a_count_that_is_not_a_preview() -> None:
+    srv = FakeServer(count=False)
+    with pytest.raises(RuntimeError, match="counted 0 previews"):
+        measure("http://x", ["a b c"], n=3, warmup=0, get=srv.get, clock=srv.clock)
+
+    def answer(url: str) -> dict[str, Any]:
+        return {"previews": 0} if url.endswith("/metrics") else {"answer": "42"}
+
+    with pytest.raises(RuntimeError, match="unexpected /retrieve answer"):
+        measure("http://x", ["a b c"], n=1, warmup=0, get=answer)
+    with pytest.raises(ValueError, match="nothing to time"):
+        measure("http://x", ["too short"], n=1, get=answer)

@@ -7,8 +7,9 @@
 #      synthetic filings, stub models, no key, no download.
 #   3. The default command serves the sample (DOCRAG_STUB=1, DOCRAG_CONFIG=configs/sample.yaml).
 #      /health and /ready report ready, Docker's HEALTHCHECK (on /ready) turns healthy, a page
-#      image renders, and one JSON and one streamed /query return an answer whose citation is
-#      grounded and drawn.
+#      image renders, the search preview (/retrieve) returns pages and a page thumbnail renders
+#      (D76), and one JSON and one streamed /query return an answer whose citation is grounded
+#      and drawn.
 #
 # Usage: scripts/docker_smoke.sh [image]     (default: docrag:ci)
 set -euo pipefail
@@ -91,6 +92,23 @@ code=$(curl -sS --max-time 30 -o "$WORK/page.png" -w '%{http_code}' "$URL/docs/B
 echo "GET /docs/BOLT_2024/page/1.png -> $code, $(wc -c <"$WORK/page.png") bytes"
 test "$code" = 200
 python3 -c "import sys; assert open(sys.argv[1], 'rb').read(8) == b'\x89PNG\r\n\x1a\n'" "$WORK/page.png"
+
+code=$(curl -sS --max-time 30 -o "$WORK/retrieve.json" -w '%{http_code}' --get \
+  --data-urlencode "q=$QUESTION" "$URL/retrieve")
+echo "GET /retrieve -> $code"
+test "$code" = 200
+python3 - "$WORK/retrieve.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["search_only"] is True and d["pages"], d
+assert all(p["page"] >= 1 for p in d["pages"]), d
+print("preview:", [(p["doc_id"], p["page"]) for p in d["pages"]], d["latency_ms"], "ms")
+PY
+
+code=$(curl -sS --max-time 30 -o "$WORK/thumb.webp" -w '%{http_code}' "$URL/docs/BOLT_2024/thumb/1.webp")
+echo "GET /docs/BOLT_2024/thumb/1.webp -> $code, $(wc -c <"$WORK/thumb.webp") bytes"
+test "$code" = 200
+python3 -c "import sys; b = open(sys.argv[1], 'rb').read(12); assert b[:4] == b'RIFF' and b[8:12] == b'WEBP'" "$WORK/thumb.webp"
 
 code=$(post "$WORK/q3.json" "{\"question\": \"$QUESTION\"}")
 echo "POST /query -> $code"

@@ -819,6 +819,68 @@ def sample() -> None:
     )
 
 
+@app.command()
+def thumbs(
+    width: Annotated[int, typer.Option(help="Thumbnail width in pixels.")] = 300,
+    workers: Annotated[int, typer.Option(help="Pages made in parallel.")] = 4,
+    limit: LimitOpt = None,
+) -> None:
+    """Small WebP thumbnails of every page, for the demo's search preview (D76). Made from the
+    rendered page images (or the PDF for a page never rendered); existing ones are kept. The
+    pages are those of what the API serves (configs/serve.yaml, DOCRAG_ARM or DOCRAG_CONFIG)."""
+    from docrag.api.main import serving_overrides
+    from docrag.config import REPO_ROOT
+    from docrag.ingest.acquire import load_documents
+    from docrag.ingest.thumbs import build_thumbnails
+
+    served, overrides = serving_overrides()
+    cfg = load_config(DEFAULT_BASE_CONFIG, overrides)
+    manifest = Path(cfg.corpus.manifest)
+    manifest = manifest if manifest.is_absolute() else REPO_ROOT / manifest
+    docs = load_documents(manifest, limit)
+    info = build_thumbnails(docs, cfg.ingest.dpi, width=width, workers=workers)
+    console.print(
+        f"thumbnails ({served}): {info['pages']} pages of {info['documents']} filings, "
+        f"{info['made']} made, {info['kept']} kept, {info['bytes'] / 1e6:.1f} MB in {info['root']}",
+        markup=False,
+    )
+
+
+@app.command("preview-latency")
+def preview_latency_cmd(
+    url: Annotated[str, typer.Option(help="The running server.")] = "http://127.0.0.1:8000",
+    n: Annotated[int, typer.Option(help="Previews to time (the typed queries repeat).")] = 200,
+    goldset: Annotated[
+        Path | None, typer.Option(help="Time these questions (read only) instead of the sample's")
+    ] = None,
+    questions: Annotated[int, typer.Option(help="Goldset questions to use.")] = 20,
+    warmup: Annotated[int, typer.Option(help="Untimed previews first.")] = 3,
+    ready_timeout: Annotated[float, typer.Option(help="Seconds to wait for /health.")] = 300.0,
+    label: Annotated[str, typer.Option()] = "stub models, offline sample",
+    out: Annotated[Path | None, typer.Option(help="Also write <out>.json and <out>.md")] = None,
+) -> None:
+    """Time the search preview (GET /retrieve) on a running server as the demo page would ask
+    it while someone types (D76); prints a Markdown table. No model call, no spend."""
+    from docrag.demo_shot import wait_ready
+    from docrag.eval.runner import load_goldset
+    from docrag.offload.common import write_json
+    from docrag.preview_latency import SAMPLE_QUESTIONS, markdown, measure
+
+    health = wait_ready(url, ready_timeout, poll_s=1.0)
+    qs = SAMPLE_QUESTIONS
+    if goldset is not None:
+        qs = [g.question for g in load_goldset(goldset)][:questions]
+    res = measure(url, qs, n=n, warmup=warmup)
+    text = markdown(res, label, health.get("run_hash"))
+    if out is not None:
+        write_json(
+            out.with_suffix(".json"), {**res, "label": label, "run_hash": health.get("run_hash")}
+        )
+        out.with_suffix(".md").write_text(text, encoding="utf-8")
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
 @app.command("cite-remeasure")
 def cite_remeasure(
     arm: Annotated[

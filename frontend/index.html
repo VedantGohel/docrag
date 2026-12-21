@@ -9,12 +9,13 @@
     --bg: #f6f5f1; --surface: #ffffff; --ink: #14130f; --ink-2: #5a584f; --ink-3: #8b8980;
     --line: #e3e1d9; --accent: #2a78d6; --accent-ink: #ffffff; --warn: #eb6834; --good: #1baf7a;
     --hl: rgba(42,120,214,.18); --hl-stroke: #2a78d6; --hl-active: rgba(235,104,52,.22); --hl-active-stroke: #eb6834;
+    --pv-fill: rgba(42,120,214,.07);
     --radius: 12px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #171614; --surface: #1f1e1b; --ink: #f2f1ec; --ink-2: #c3c2b7; --ink-3: #8b8980; --line: #33322d;
-            --accent: #3987e5; --hl: rgba(57,135,229,.28); --hl-stroke: #3987e5; }
+            --accent: #3987e5; --hl: rgba(57,135,229,.28); --hl-stroke: #3987e5; --pv-fill: rgba(57,135,229,.12); }
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; }
@@ -33,11 +34,29 @@
   input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
   button { font: inherit; font-weight: 600; padding: 12px 18px; border-radius: 10px; border: none; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
   button[disabled] { opacity: .5; cursor: wait; }
+  .hint { color: var(--ink-3); font-size: 12.5px; margin-top: 8px; }
   .examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .examples button { background: transparent; color: var(--ink-2); border: 1px solid var(--line); padding: 6px 10px; font-weight: 500; font-size: 12.5px; }
+
+  /* search preview: page cards that flip in, slide to their new rank, then settle */
+  .preview { margin-top: 14px; }
+  .preview-h { display: flex; align-items: baseline; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--ink-3); min-height: 16px; }
+  .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 8px; perspective: 900px; }
+  .card { position: relative; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-2);
+          font: 500 11px var(--mono); overflow: hidden; text-align: left; transform-origin: 50% 50%;
+          transition: transform .38s cubic-bezier(.2,.7,.2,1), box-shadow .25s, border-color .25s; }
+  .card img { display: block; width: 100%; aspect-ratio: 612 / 792; object-fit: cover; object-position: top; background: #fff; }
+  .card span { display: block; padding: 4px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card.best { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); color: var(--ink); }
+  .card.enter { animation: flipin .45s cubic-bezier(.2,.7,.2,1) both; }
+  .card.best.settle { animation: settle .7s ease-out; }
+  @keyframes flipin { from { transform: rotateY(-90deg); opacity: 0; } to { transform: rotateY(0); opacity: 1; } }
+  @keyframes settle { 0% { box-shadow: 0 0 0 2px var(--accent); } 50% { box-shadow: 0 0 0 7px rgba(42,120,214,.22); } 100% { box-shadow: 0 0 0 2px var(--accent); } }
+
   .stage { font-family: var(--mono); font-size: 12px; color: var(--ink-3); margin: 14px 0 6px; min-height: 16px; }
-  .answer { font-size: 17px; line-height: 1.55; white-space: pre-wrap; min-height: 28px; }
+  .answer { font-size: 17px; line-height: 1.55; white-space: pre-wrap; min-height: 28px; transition: opacity .2s; }
   .answer.refusal { color: var(--warn); }
+  .answer.stale { opacity: .45; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
   .chip { font-family: var(--mono); font-size: 12px; padding: 5px 9px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); background: transparent; cursor: pointer; }
   .chip.active { background: var(--accent); color: var(--accent-ink); }
@@ -48,16 +67,36 @@
   .ctx { border-left: 3px solid var(--line); padding: 6px 10px; margin: 8px 0; font-size: 13px; color: var(--ink-2); }
   .ctx b { color: var(--ink); font-family: var(--mono); font-size: 12px; }
   .ctx.cited { border-left-color: var(--accent); }
-  .viewer { position: relative; display: inline-block; max-width: 100%; }
+
+  /* page viewer: turns to a new page, draws the preview's dashed box or the answer's solid box */
+  .viewnote { margin: 12px 16px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink-2); font-size: 13px; }
+  #viewerwrap { perspective: 1600px; }
+  .viewer { position: relative; display: inline-block; max-width: 100%; transform-origin: 0 50%; }
+  .viewer.flip-out { animation: pageout .18s ease-in forwards; }
+  .viewer.flip-in { animation: pagein .32s cubic-bezier(.2,.7,.2,1); }
+  @keyframes pageout { to { transform: rotateY(70deg); opacity: .15; } }
+  @keyframes pagein { from { transform: rotateY(-70deg); opacity: .15; } to { transform: rotateY(0); opacity: 1; } }
   .viewer img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
-  .viewer svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .viewer svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
   .viewer rect { fill: var(--hl); stroke: var(--hl-stroke); stroke-width: 3; rx: 4; }
-  .viewer rect.active { fill: var(--hl-active); stroke: var(--hl-active-stroke); }
+  .viewer rect.preview { fill: var(--pv-fill); stroke: var(--hl-stroke); stroke-width: 2.5; stroke-dasharray: 9 6; }
+  .viewer rect.cited.active { fill: var(--hl-active); stroke: var(--hl-active-stroke); }
+  .viewer rect.draw { stroke-dasharray: 5000; stroke-dashoffset: 5000; animation: draw .8s ease-out forwards; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  .box-label { position: absolute; transform: translateY(calc(-100% - 5px)); padding: 3px 8px; border-radius: 6px; font: 600 11.5px var(--sans); white-space: nowrap; pointer-events: none; }
+  .box-label.preview { background: var(--surface); color: var(--hl-stroke); border: 1.5px dashed var(--hl-stroke); }
+  .box-label.cited { background: var(--hl-active-stroke); color: #fff; }
   .pages { display: flex; gap: 6px; align-items: center; margin-left: auto; }
   .pages button { padding: 4px 9px; font-size: 12px; background: transparent; color: var(--ink-2); border: 1px solid var(--line); }
   .pages button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   .empty { color: var(--ink-3); font-size: 14px; }
   .err { color: var(--warn); font-family: var(--mono); font-size: 12px; margin-top: 8px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .viewer rect.draw { stroke-dashoffset: 0; }
+    .viewer rect.preview.draw { stroke-dasharray: 9 6; }
+  }
 </style>
 </head>
 <body>
@@ -71,9 +110,14 @@
     <div class="panel-h">Question</div>
     <div class="panel-b">
       <form id="form">
-        <input id="q" type="text" placeholder="e.g. What was Apple's total net sales in fiscal 2024?" autocomplete="off">
+        <input id="q" type="text" aria-label="Question" placeholder="e.g. What was Apple's total net sales in fiscal 2024?" autocomplete="off">
         <button id="go" type="submit">Ask</button>
       </form>
+      <div class="hint">The pages below follow your typing: a search preview, no answer model, no cost. Press Enter for the answer.</div>
+      <div class="preview" id="previewwrap" hidden>
+        <div class="preview-h"><span>search preview</span><span id="previewnote" aria-live="polite"></span></div>
+        <div class="cards" id="cards"></div>
+      </div>
       <div class="examples" id="examples"></div>
       <div class="stage" id="stage"></div>
       <div class="answer" id="answer"></div>
@@ -85,19 +129,29 @@
   </section>
   <section class="panel">
     <div class="panel-h"><span id="pagetitle">Source page</span><div class="pages" id="pages"></div></div>
-    <div class="panel-b" id="viewerwrap"><div class="empty">Cited regions are drawn on the source page here.</div></div>
+    <div class="viewnote" id="viewnote" hidden></div>
+    <div class="panel-b" id="viewerwrap"><div class="empty">Type a question: the best-matching page shows here, and the answer's cited region is drawn on its page.</div></div>
   </section>
 </main>
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const MIN_WORDS = 3, DEBOUNCE_MS = 300, N_PAGES = 5, FLIP_OUT_MS = 180;
+  const LABEL_PREVIEW = 'best match so far (search only)', LABEL_CITED = 'cited by the answer';
   const EXAMPLES = [
     "What was Apple's total net sales in fiscal 2024?",
     "How many employees did Microsoft have at the end of fiscal 2025?",
     "What was Merck's effective tax rate in 2023?",
     "Which segment generated the most revenue for Alphabet in 2025?",
   ];
-  let current = { elements: [], pagesByDoc: {}, active: null };
+  const previewCache = new Map();          // normalized query -> /retrieve response
+  let previewTimer = null, previewCtl = null, latestKey = '';
+  let mode = 'idle';                       // idle | preview | answering | answer
+  let preview = null;                      // the last preview shown
+  let current = { elements: [], active: null, ctx: null };
+  let viewSeq = 0;
 
   async function refreshStatus() {
     try {
@@ -110,22 +164,127 @@
 
   for (const ex of EXAMPLES) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = ex;
-    b.onclick = () => { $('q').value = ex; ask(ex); };
+    b.onclick = () => { $('q').value = ex; runPreview(ex); ask(ex); };
     $('examples').appendChild(b);
   }
 
+  // ---- search preview while typing (GET /retrieve): debounced, stale requests cancelled ----
+  const words = (s) => s.trim().split(/\s+/).filter(Boolean).length;
+  const keyOf = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+
+  $('q').addEventListener('input', () => {
+    const q = $('q').value;
+    if (mode === 'answer') { mode = 'preview'; $('answer').classList.add('stale'); }
+    clearTimeout(previewTimer);
+    if (words(q) < MIN_WORDS) {
+      if (previewCtl) previewCtl.abort();
+      latestKey = '';
+      $('previewnote').textContent = q.trim() ? `type ${MIN_WORDS} words or more` : '';
+      return;
+    }
+    previewTimer = setTimeout(() => runPreview(q), DEBOUNCE_MS);   // never answers: Enter does
+  });
+
+  async function runPreview(q) {
+    const key = keyOf(q); latestKey = key;
+    if (previewCache.has(key)) { renderPreview(previewCache.get(key), true); return; }
+    if (previewCtl) previewCtl.abort();
+    const ctl = new AbortController(); previewCtl = ctl;
+    try {
+      const res = await fetch(`/retrieve?q=${encodeURIComponent(q.trim())}&n=${N_PAGES}`, { signal: ctl.signal });
+      if (!res.ok) {
+        const t = await res.text(); let msg = t;
+        try { const d = JSON.parse(t).detail; msg = typeof d === 'string' ? d : JSON.stringify(d); } catch (_) {}
+        throw new Error(`${res.status}: ${msg}`);
+      }
+      const d = await res.json();
+      previewCache.set(key, d);
+      if (key === latestKey) renderPreview(d, false);
+    } catch (e) {
+      if (e.name !== 'AbortError' && key === latestKey) { $('previewwrap').hidden = false; $('previewnote').textContent = `preview unavailable (${e.message})`; }
+    } finally { if (previewCtl === ctl) previewCtl = null; }
+  }
+
+  function renderPreview(d, cached) {
+    preview = d;
+    $('previewwrap').hidden = false;
+    $('previewnote').textContent = d.pages.length
+      ? `· ${d.pages.length} pages · ${cached ? 'cached' : Math.round(d.latency_ms) + ' ms'} · no answer yet`
+      : '· no matching page';
+    renderCards(d.pages);
+    if (mode !== 'answering' && mode !== 'answer') {
+      mode = 'preview';
+      $('viewnote').hidden = true;
+      if (d.pages.length) showPreviewPage(d.pages[0]);
+    }
+  }
+
+  function renderCards(pages) {
+    const box = $('cards');
+    const before = new Map([...box.children].map((c) => [c.dataset.key, c.getBoundingClientRect()]));
+    const old = new Map([...box.children].map((c) => [c.dataset.key, c]));
+    const cards = pages.map((p, i) => {
+      const key = `${p.doc_id}:${p.page}`;
+      let c = old.get(key);
+      if (!c) {
+        c = makeCard(p);
+        if (!REDUCED) {                  // flip in, one after another; reduced motion: just appear
+          c.classList.add('enter'); c.style.animationDelay = `${i * 60}ms`;
+          c.addEventListener('animationend', () => { c.classList.remove('enter'); c.style.animationDelay = ''; }, { once: true });
+        }
+      }
+      c.classList.toggle('best', i === 0);
+      c.querySelector('span').textContent = `${i + 1}. ${p.doc_id} p${p.page}`;
+      c.title = `rank ${i + 1} of the search preview (score ${p.score})`;
+      return c;
+    });
+    box.replaceChildren(...cards);
+    if (!REDUCED) {
+      for (const c of cards) {           // FLIP: slide kept cards from their old place to the new one
+        const b = before.get(c.dataset.key);
+        if (!b || c.classList.contains('enter')) continue;
+        const a = c.getBoundingClientRect(), dx = b.left - a.left, dy = b.top - a.top;
+        if (!dx && !dy) continue;
+        c.style.transition = 'none'; c.style.transform = `translate(${dx}px, ${dy}px)`;
+        c.getBoundingClientRect();
+        requestAnimationFrame(() => { c.style.transition = ''; c.style.transform = ''; });
+      }
+      const best = cards[0];
+      if (best && !best.classList.contains('enter')) { best.classList.remove('settle'); void best.offsetWidth; best.classList.add('settle'); }
+    }
+  }
+
+  function makeCard(p) {
+    const c = document.createElement('button'); c.type = 'button'; c.className = 'card'; c.dataset.key = `${p.doc_id}:${p.page}`;
+    const img = document.createElement('img'); img.loading = 'lazy'; img.alt = `${p.doc_id} page ${p.page}`;
+    img.src = `/docs/${encodeURIComponent(p.doc_id)}/thumb/${p.page}.webp`;
+    c.append(img, document.createElement('span'));
+    c.onclick = () => {
+      const hit = (preview ? preview.pages : []).find((x) => `${x.doc_id}:${x.page}` === c.dataset.key);
+      if (hit) showPreviewPage(hit);
+    };
+    return c;
+  }
+
+  function showPreviewPage(p) {
+    $('pages').innerHTML = '';
+    const boxes = p.element ? [{ bbox: p.element.bbox, cls: 'preview', label: LABEL_PREVIEW }] : [];
+    showPage(p.doc_id, p.page, boxes, `${p.doc_id} · page ${p.page} · search preview`);
+  }
+
+  // ---- the answer (POST /query, streamed): only on Enter / Ask ----
   $('form').addEventListener('submit', (e) => { e.preventDefault(); const q = $('q').value.trim(); if (q) ask(q); });
 
-  function reset() {
-    $('answer').textContent = ''; $('answer').classList.remove('refusal'); $('chips').innerHTML = '';
+  function resetAnswer() {
+    $('answer').textContent = ''; $('answer').classList.remove('refusal', 'stale'); $('chips').innerHTML = '';
     $('meta').textContent = ''; $('err').textContent = ''; $('ctx').innerHTML = ''; $('stage').textContent = '';
-    $('viewerwrap').innerHTML = '<div class="empty">Cited regions are drawn on the source page here.</div>';
-    $('pages').innerHTML = ''; $('pagetitle').textContent = 'Source page';
-    current = { elements: [], pagesByDoc: {}, active: null };
+    $('viewnote').hidden = true;
+    current = { elements: [], active: null, ctx: null };
   }
 
   async function ask(question) {
-    reset(); $('go').disabled = true; $('stage').textContent = 'sending…';
+    clearTimeout(previewTimer);
+    resetAnswer(); mode = 'answering'; $('go').disabled = true; $('stage').textContent = 'sending…';
     try {
       const res = await fetch('/query', { method: 'POST', headers: { 'content-type': 'application/json', 'accept': 'text/event-stream' }, body: JSON.stringify({ question, stream: true }) });
       // a request the server could not serve says why (D70): FastAPI puts it in "detail"
@@ -133,7 +292,7 @@
       await readSSE(res, onEvent);
       if (!$('meta').textContent && !$('err').textContent) $('err').textContent = 'the answer stream ended without an answer';
     } catch (e) { $('err').textContent = String(e); }
-    finally { $('go').disabled = false; }
+    finally { $('go').disabled = false; if (mode === 'answering') mode = 'answer'; }
   }
 
   async function readSSE(res, handler) {
@@ -164,6 +323,7 @@
   }
 
   function finish(d) {
+    mode = 'answer';
     $('answer').textContent = d.answer; if (d.is_refusal) $('answer').classList.add('refusal');
     current.elements = d.cited_elements;
     $('meta').textContent = `${d.latency_ms} ms · $${d.cost_usd.toFixed(4)} · ${d.citations.length} citation(s), ${d.ungrounded_citations.length} ungrounded · run ${d.run_hash}`;
@@ -174,14 +334,28 @@
     }
     for (const u of d.ungrounded_citations) { const c = document.createElement('span'); c.className = 'chip ungrounded'; c.textContent = u; c.title = 'cited but not in the retrieved context'; chips.appendChild(c); }
     renderContext(null, d.citations);
-    if (d.cited_elements.length) showElement(d.cited_elements[0]);
+    const best = preview && preview.pages.length ? preview.pages[0] : null;
+    if (d.cited_elements.length) {
+      const el = d.cited_elements[0];
+      if (best && keyOf(preview.q) === keyOf($('q').value)) {
+        const same = best.doc_id === el.doc_id && best.page === el.page;
+        note(same
+          ? `The answer cites the search preview's best match, ${el.doc_id} page ${el.page}.`
+          : `The answer cites ${el.doc_id} page ${el.page}. The search preview's best match was ${best.doc_id} page ${best.page}: the answer reranks the candidates before it cites.`);
+      }
+      showElement(el);
+    } else if (best) {
+      note('The answer has no grounded citation to draw; the page shown is still the search preview.');
+    }
   }
+
+  function note(text) { $('viewnote').textContent = text; $('viewnote').hidden = false; }
 
   function renderContext(ctx, citations) {
     if (ctx) current.ctx = ctx;
     const box = $('ctx'); box.innerHTML = '';
     for (const c of (current.ctx || [])) {
-      const div = document.createElement('div'); div.className = 'ctx' + (c.element_ids.some(e => citations.includes(e)) ? ' cited' : '');
+      const div = document.createElement('div'); div.className = 'ctx' + (c.element_ids.some((e) => citations.includes(e)) ? ' cited' : '');
       div.innerHTML = `<b>#${c.rank} ${c.doc_id} p${c.pages.join(',')} · ${c.kind} · ${c.score.toFixed(3)}</b><br>${escapeHtml(c.text_preview)}`;
       box.appendChild(div);
     }
@@ -189,35 +363,72 @@
 
   function showElement(el) {
     current.active = el.element_id;
-    document.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.textContent === el.element_id));
-    showPage(el.doc_id, el.page);
+    document.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.textContent === el.element_id));
+    showCitedPage(el.doc_id, el.page);
   }
 
-  function showPage(docId, page) {
-    const els = current.elements.filter(e => e.doc_id === docId && e.page === page);
-    $('pagetitle').textContent = `${docId} · page ${page}`;
+  function showCitedPage(docId, page) {
+    const els = current.elements.filter((e) => e.doc_id === docId && e.page === page);
+    const boxes = els.map((e) => ({
+      bbox: e.bbox, cls: e.element_id === current.active ? 'cited active' : 'cited',
+      label: e.element_id === current.active ? LABEL_CITED : '', draw: true,
+    }));
     const pagesBox = $('pages'); pagesBox.innerHTML = '';
-    const uniq = [...new Map(current.elements.map(e => [`${e.doc_id}:${e.page}`, e])).values()];
+    const uniq = [...new Map(current.elements.map((e) => [`${e.doc_id}:${e.page}`, e])).values()];
     for (const e of uniq) {
       const b = document.createElement('button'); b.textContent = `${e.doc_id} p${e.page}`;
-      b.className = (e.doc_id === docId && e.page === page) ? 'active' : ''; b.onclick = () => showPage(e.doc_id, e.page); pagesBox.appendChild(b);
+      b.className = (e.doc_id === docId && e.page === page) ? 'active' : ''; b.onclick = () => showCitedPage(e.doc_id, e.page); pagesBox.appendChild(b);
     }
-    const wrap = $('viewerwrap'); wrap.innerHTML = '';
-    const v = document.createElement('div'); v.className = 'viewer';
-    const img = document.createElement('img'); img.src = `/docs/${encodeURIComponent(docId)}/page/${page}.png`; img.alt = `${docId} page ${page}`;
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 1000 1000'); svg.setAttribute('preserveAspectRatio', 'none');
-    for (const e of els) {
-      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      const b = e.bbox; r.setAttribute('x', b.l * 1000); r.setAttribute('y', b.t * 1000); r.setAttribute('width', (b.r - b.l) * 1000); r.setAttribute('height', (b.b - b.t) * 1000);
-      if (e.element_id === current.active) r.classList.add('active');
-      r.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(r);
-    }
-    v.appendChild(img); v.appendChild(svg); wrap.appendChild(v);
-    const active = els.find(e => e.element_id === current.active);
-    if (active) img.onload = () => { const y = (active.bbox.t) * img.clientHeight; wrap.scrollTo({ top: Math.max(0, y - 80), behavior: 'smooth' }); };
+    showPage(docId, page, boxes, `${docId} · page ${page}`);
   }
 
-  function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  // ---- the page viewer: turns to a new page, or redraws the boxes on the same one ----
+  function showPage(docId, page, boxes, title) {
+    const key = `${docId}:${page}`, seq = ++viewSeq, wrap = $('viewerwrap');
+    $('pagetitle').textContent = title;
+    const old = wrap.querySelector('.viewer');
+    if (old && old.dataset.key === key && !old.classList.contains('flip-out')) {
+      drawBoxes(old, boxes); scrollToBox(wrap, old.querySelector('img'), boxes); return;
+    }
+    const build = () => {
+      if (seq !== viewSeq) return;
+      const v = document.createElement('div'); v.className = 'viewer'; v.dataset.key = key;
+      const img = document.createElement('img'); img.alt = `${docId} page ${page}`;
+      img.src = `/docs/${encodeURIComponent(docId)}/page/${page}.png`;
+      const svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('viewBox', '0 0 1000 1000'); svg.setAttribute('preserveAspectRatio', 'none');
+      v.append(img, svg);
+      wrap.querySelectorAll('.viewer, .empty').forEach((n) => n.remove());
+      wrap.appendChild(v);
+      drawBoxes(v, boxes);
+      if (!REDUCED) { v.classList.add('flip-in'); v.addEventListener('animationend', (e) => { if (e.target === v) v.classList.remove('flip-in'); }); }
+      img.onload = () => scrollToBox(wrap, img, boxes);
+    };
+    if (old && !REDUCED) { old.classList.add('flip-out'); setTimeout(build, FLIP_OUT_MS); } else build();
+  }
+
+  function drawBoxes(v, boxes) {
+    const svg = v.querySelector('svg'); svg.replaceChildren();
+    v.querySelectorAll('.box-label').forEach((n) => n.remove());
+    for (const bx of boxes) {
+      const b = bx.bbox, r = document.createElementNS(SVGNS, 'rect');
+      r.setAttribute('x', b.l * 1000); r.setAttribute('y', b.t * 1000);
+      r.setAttribute('width', (b.r - b.l) * 1000); r.setAttribute('height', (b.b - b.t) * 1000);
+      r.setAttribute('class', bx.cls + (bx.draw && !REDUCED ? ' draw' : ''));
+      r.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(r);
+      if (bx.label) {
+        const l = document.createElement('div'); l.className = `box-label ${bx.cls.split(' ')[0]}`; l.textContent = bx.label;
+        l.style.left = `${b.l * 100}%`; l.style.top = `${b.t * 100}%`; v.appendChild(l);
+      }
+    }
+  }
+
+  function scrollToBox(wrap, img, boxes) {
+    if (!boxes.length || !img || !img.clientHeight) return;
+    const y = boxes[0].bbox.t * img.clientHeight;
+    wrap.scrollTo({ top: Math.max(0, y - 90), behavior: REDUCED ? 'auto' : 'smooth' });
+  }
+
+  function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 })();
 </script>
 </body>

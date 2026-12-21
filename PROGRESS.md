@@ -1254,6 +1254,46 @@ Profile name: `cpu_api` (see `results/env.json`).
   - **No hosted demo.** A public live demo would cost money to host, so there is none. The
     README says how to run the demo locally or in Docker on the offline sample.
 
+- **D76 (the demo page previews the search while you type and answers only on Enter;
+  2026-12-21)**
+  - **The aim.** Show what retrieval finds before the answer, at no cost, and leave the answer
+    step as it was.
+  - **`GET /retrieve?q=&n=`.** This runs only the served configuration's first stage: dense +
+    BM25 fused with RRF over the text index, on the question as typed.
+    - It makes no query-transform, reranker or model call, so it costs nothing.
+    - It returns the top pages (doc, page, rank, score), each with its first element and that
+      element's bbox, and `search_only: true`.
+    - `q` takes 3 to 2,000 characters and `n` 1 to 12 (default 5). Without a text index it
+      answers 409 with the reason.
+    - `/metrics` counts previews apart from answers, with their own p50 and p95.
+  - **The page.**
+    - After 3 words and a 300 ms pause, the page asks for a preview. A newer keystroke cancels
+      the older request, and repeated queries come from a cache.
+    - The top 5 pages appear as thumbnails, and a dashed box labelled "best match so far
+      (search only)" outlines the best element.
+    - It never answers on a pause. Enter asks `/query` and streams the answer as before. The
+      viewer turns to the cited page and draws a solid box labelled "cited by the answer".
+    - When the cited page is not the preview's best match, a note says so: the answer reranks
+      the candidates before it cites.
+    - With `prefers-reduced-motion`, nothing animates.
+  - **Thumbnails.** `docrag thumbs` writes a 300-px WebP (quality 70) of every page under
+    `data/page_images/thumbs_w300/`, from the page image or, for a page never rendered, from
+    the PDF at 72 dpi. `GET /docs/{doc_id}/thumb/{n}.webp` serves them, and makes a missing one
+    on first request.
+  - **Tests.**
+    - The API tests run in stub mode, with the answerer, the query transform and the reranker
+      set to raise if called. They cover `/retrieve`, the page's HTML (no answer on a pause)
+      and the thumbnails.
+    - CI's new `e2e` job runs the page in headless Chromium on the offline sample, with and
+      without reduced motion: type, preview, pause (no `/query`), Enter, a grounded drawn
+      citation.
+    - The same job then times 200 previews in stub mode (`docrag preview-latency`) and puts
+      the result in the job summary.
+    - The Docker smoke test also checks `/retrieve` and one thumbnail.
+  - **Unchanged.** No table, run id, config or evaluation path changes. The preview uses the
+    retriever's existing first stage, and `/query` is as it was. The real corpus's latency is
+    measured when the README animation is recorded on Kaggle.
+
 ## Phase log
 
 ### Phase 0 — Scaffold and environment

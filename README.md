@@ -117,7 +117,7 @@ transform, pipeline, page retriever, top-k, answer model).
 | 5 Vision-native | done: page indexes of ColSmol-256M (pipelines B and C) and ColQwen2.5 (the vision_colqwen arm), searched with exact MaxSim over float32 page files (PROGRESS.md D63) |
 | 6 Retrieval / fusion / generation | done: pipelines A, B and C ran in the sweep |
 | 7 Metrics, judge, ablations | done: 26 official runs (Session B runs 3 and 4), significance tests and judge validation; see "Headline results" |
-| 8 Deployment | API + demo page done; the API serves `configs/serve.yaml` (the top_k_12 arm) by default; the Docker image is built and smoke-tested in CI (no key: stub models and the offline sample); the demo screenshot comes from Session D |
+| 8 Deployment | API + demo page done; the API serves `configs/serve.yaml` (the top_k_12 arm) by default; the demo page shows a live search preview while you type (`/retrieve`, no model call) and answers on Enter; the Docker image is built and smoke-tested in CI (no key: stub models and the offline sample), and the demo page is tested end to end in headless Chromium; the demo screenshot comes from Session D |
 
 Corpus numbers: `results/tables/corpus_stats.md` (`docrag corpus-stats`). API workload and
 calendar: `results/tables/quota_plan.md` (`docrag quota-plan`). CPU time and disk for the
@@ -194,11 +194,15 @@ without Docker, Qdrant runs in embedded local mode under `data/processed/qdrant`
 
 To try the API with no key and no data, `docrag sample` writes, parses and indexes three
 synthetic filings with the stub models; then serve them with
-`DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml docrag serve`. CI does the same inside the
-Docker image on every push (`scripts/docker_smoke.sh`): the container starts, `/ready`
-turns ready, Docker's healthcheck (on `/ready`) passes, and a query returns an answer with a
+`DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml docrag serve` and open
+http://localhost:8000. In Docker, the same sample is
+`docker run --rm -v docrag-data:/app/data <image> docrag sample`, then
+`docker run -p 8000:8000 -v docrag-data:/app/data -e DOCRAG_STUB=1 -e DOCRAG_CONFIG=configs/sample.yaml <image>`.
+CI does the same inside the Docker image on every push (`scripts/docker_smoke.sh`): the
+container starts, `/ready` turns ready, Docker's healthcheck (on `/ready`) passes, the search
+preview returns pages, a page thumbnail renders, and a query returns an answer with a
 grounded, drawn citation. With no data or no key the API answers with the reason (503)
-instead of hanging; `/health` is liveness and always answers.
+instead of hanging; `/health` is liveness and always answers. There is no hosted demo.
 
 ### The key-free layout pass
 
@@ -276,6 +280,31 @@ model side cannot serve gets a status and the reason: 503 (a missing key, named;
 billing or spend stop), 502 (a failed call) or 504 (no answer within
 `DOCRAG_ANSWER_TIMEOUT_S`, default 120 s); the demo page shows it.
 
+### The demo page
+
+The page at `/` previews the search while you type and answers only when you press Enter.
+
+* **While you type.** After 3 words and a 300 ms pause, the page asks `GET /retrieve?q=`.
+  That runs only the served configuration's first stage (dense + BM25 fused with RRF over the
+  text index). It makes no reranker or model call, so it costs nothing. The page shows the top
+  5 candidate pages as thumbnails and outlines the best element with a dashed box labelled
+  "best match so far (search only)". A newer keystroke cancels the older request, and repeated
+  queries come from a cache.
+* **On Enter.** The page asks `/query` (the whole pipeline: reranker and answerer) and streams
+  the answer. The viewer turns to the cited page and draws a solid box labelled "cited by the
+  answer". If the answer cites a different page from the preview's best match, the page says
+  so: the answer reranks the candidates before it cites. It never answers on a pause.
+* **Thumbnails.** `docrag thumbs` writes a 300-px WebP of every page to
+  `data/page_images/thumbs_w300/`. The API makes a missing one on first request and serves it
+  with a long cache lifetime.
+* **Motion.** The cards flip in and settle, and the viewer turns the page. With
+  `prefers-reduced-motion` set, the page skips the animation.
+* **Tests.** `tests/test_api.py` checks `/retrieve` in stub mode, including that it makes no
+  model call. CI's `e2e` job runs `tests/test_e2e_demo.py` in headless Chromium on the offline
+  sample: type, preview, pause (no answer), Enter, a grounded drawn citation. It also puts
+  `/retrieve`'s p50/p95 in stub mode in the job summary (`docrag preview-latency`); those
+  are the offline sample's numbers, not the real index's.
+
 ## Commands
 
 | Command | Purpose |
@@ -303,6 +332,8 @@ billing or spend stop), 502 (a failed call) or 504 (no answer within
 | `docrag chart-axis-score` | axis-read chart values vs the filing's own table (no API calls) |
 | `docrag report` | regenerate `results/tables` and `results/figures` deterministically |
 | `docrag serve` | FastAPI service + demo (serves `configs/serve.yaml` by default) |
+| `docrag thumbs [--width 300] [--workers 4] [--limit N]` | 300-px WebP page thumbnails for the demo's search preview (made once; existing ones are kept) |
+| `docrag preview-latency [--url U] [--n 200] [--goldset G]` | time the search preview (`/retrieve`) on a running server as the page asks it while someone types; p50/p95/max, no model call |
 | `docrag sample` | Offline sample: three synthetic filings, stub models, no key |
 
 ## Headline results

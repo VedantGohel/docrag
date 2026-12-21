@@ -303,3 +303,111 @@ def test_metrics_and_index_page(client: TestClient) -> None:
     docs = client.get("/documents").json()
     assert {d["doc_id"] for d in docs} == {"ACME_2024", "BOLT_2024", "CORE_2024"}
     assert os.environ.get("DOCRAG_STUB") == "1"
+
+
+# -- the search preview behind the demo's type-ahead (GET /retrieve, D76) -----------------------
+PREVIEW_Q = "How many manufacturing plants does Bolt operate"
+
+
+def test_retrieve_previews_pages_without_any_model_call(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The preview is the served first retrieval stage only: no query transform, no reranker,
+    no answer model, so it never spends anything."""
+    import docrag.api.routes as routes
+
+    def no_model(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise AssertionError("the search preview must not call a model")
+
+    monkeypatch.setattr(routes.state.answerer, "answer", no_model)
+    monkeypatch.setattr(routes.state.retriever.transformer, "transform", no_model)
+    if routes.state.retriever.reranker is not None:
+        monkeypatch.setattr(routes.state.retriever.reranker, "score", no_model)
+    r = client.get("/retrieve", params={"q": PREVIEW_Q})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["search_only"] is True and d["q"] == PREVIEW_Q and d["latency_ms"] >= 0
+    pages = d["pages"]
+    assert 1 <= len(pages) <= 5
+    assert [p["rank"] for p in pages] == list(range(1, len(pages) + 1))
+    assert len({(p["doc_id"], p["page"]) for p in pages}) == len(pages)  # distinct pages
+    assert ("BOLT_2024", 1) in {(p["doc_id"], p["page"]) for p in pages}
+    for p in pages:
+        el = p["element"]
+        assert el is not None and el["element_id"].startswith(f"{p['doc_id']}:p{p['page']}:")
+        b = el["bbox"]
+        assert 0.0 <= b["l"] < b["r"] <= 1.0 and 0.0 <= b["t"] < b["b"] <= 1.0
+
+
+def test_retrieve_follows_the_served_first_stage(client: TestClient) -> None:
+    """Its pages are those of the fused candidate list, in order (the answer reranks it)."""
+    import docrag.api.routes as routes
+
+    cands = routes.state.retriever._text_candidates([PREVIEW_Q])
+    seen: list[tuple[str, int]] = []
+    for it in cands:
+        for pg in it.pages:
+            if (it.doc_id, pg) not in seen:
+                seen.append((it.doc_id, pg))
+    got = client.get("/retrieve", params={"q": PREVIEW_Q, "n": 3}).json()["pages"]
+    assert [(p["doc_id"], p["page"]) for p in got] == seen[:3]
+
+
+def test_retrieve_validates_its_input(client: TestClient) -> None:
+    assert client.get("/retrieve", params={"q": "ab"}).status_code == 422
+    assert client.get("/retrieve", params={"q": PREVIEW_Q, "n": 0}).status_code == 422
+    assert client.get("/retrieve", params={"q": PREVIEW_Q, "n": 13}).status_code == 422
+    assert client.get("/retrieve").status_code == 422
+
+
+def test_retrieve_without_a_text_index_says_so(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import docrag.api.routes as routes
+
+    monkeypatch.setattr(routes.state.retriever, "index", None)
+    r = client.get("/retrieve", params={"q": PREVIEW_Q})
+    assert r.status_code == 409 and "text index" in r.json()["detail"]
+
+
+def test_retrieve_is_counted_apart_from_answers(client: TestClient) -> None:
+    before = client.get("/metrics").json()
+    for _ in range(3):
+        assert client.get("/retrieve", params={"q": PREVIEW_Q}).status_code == 200
+    m = client.get("/metrics").json()
+    assert m["previews"] == before["previews"] + 3 and m["requests"] == before["requests"]
+    assert m["preview_p50_ms"] is not None and m["preview_p95_ms"] >= m["preview_p50_ms"]
+
+
+def test_page_thumbnails(client: TestClient) -> None:
+    import io
+
+    from PIL import Image
+
+    from docrag.ingest.thumbs import THUMB_WIDTH, thumb_path
+
+    r = client.get("/docs/BOLT_2024/thumb/1.webp")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    assert r.content[:4] == b"RIFF" and r.content[8:12] == b"WEBP"
+    assert "max-age" in r.headers["cache-control"]
+    with Image.open(io.BytesIO(r.content)) as im:
+        assert im.width == THUMB_WIDTH and im.height > im.width  # a portrait page
+    assert thumb_path("BOLT_2024", 1).exists()  # made once, then served from the file
+    assert client.get("/docs/BOLT_2024/thumb/1.webp").content == r.content
+    assert client.get("/docs/NOPE_2024/thumb/1.webp").status_code == 404
+    assert client.get("/docs/BOLT_2024/thumb/0.webp").status_code == 404
+    assert client.get("/docs/BOLT_2024/thumb/99.webp").status_code == 404
+
+
+def test_the_demo_page_previews_and_never_answers_on_a_pause(client: TestClient) -> None:
+    """The page calls /retrieve while typing (debounced, at least 3 words) and /query only on
+    submit; it labels the dashed preview box and the solid cited box."""
+    html = client.get("/").text
+    assert "/retrieve?q=" in html and "/thumb/" in html
+    assert "best match so far (search only)" in html and "cited by the answer" in html
+    assert "prefers-reduced-motion" in html and "AbortController" in html
+    assert "MIN_WORDS = 3, DEBOUNCE_MS = 300" in html
+    # /query is posted from ask() only, which runs on submit or an example click
+    assert html.count("fetch('/query'") == 1
+    timer = html.split("previewTimer = setTimeout(", 1)[1].split(";", 1)[0]
+    assert "runPreview" in timer and "ask" not in timer

@@ -7,23 +7,26 @@ import json
 import os
 import time
 from collections.abc import AsyncIterator
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from docrag.api.main import FRONTEND, serving_overrides, state
+from docrag.api.preview import DEFAULT_PAGES, MAX_PAGES, PreviewUnavailable, preview_pages
 from docrag.config import REPO_ROOT, get_settings
 from docrag.eval.metrics import percentile
 from docrag.generate.citations import verify_citations
 from docrag.generate.llm import LLMError, ProviderRateLimited
 from docrag.ingest.acquire import load_documents
 from docrag.ingest.render import page_image_path, render_document
-from docrag.schemas import RetrievedItem
+from docrag.ingest.thumbs import ensure_thumbnail, thumb_path
+from docrag.schemas import Document, RetrievedItem
 from docrag.utils.cost import SpendCeilingExceeded
 from docrag.utils.logging import get_logger, request_id_var
 from docrag.utils.usage import QuotaStop
@@ -209,6 +212,32 @@ async def query(req: QueryRequest) -> Any:
     return EventSourceResponse(events(), sep="\n")
 
 
+@router.get("/retrieve")
+async def retrieve(
+    q: str = Query(min_length=3, max_length=2000, description="the question as typed so far"),
+    n: int = Query(DEFAULT_PAGES, ge=1, le=MAX_PAGES, description="how many pages"),
+) -> dict[str, Any]:
+    """Search preview for the demo's type-ahead (D76): the served configuration's fused dense
+    and sparse candidates for ``q``, as pages, best first. No query transform, no reranker and
+    no model call, so it costs nothing. The answer (``POST /query``) reranks before it cites,
+    so its page can differ from this preview's best match."""
+    _require_ready()
+    t0 = time.perf_counter()
+    try:
+        pages = await _in_thread(preview_pages, state.retriever, q, n)
+    except PreviewUnavailable as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    latency = (time.perf_counter() - t0) * 1000
+    state.record_preview(latency)
+    return {
+        "q": q,
+        "pages": pages,
+        "search_only": True,
+        "latency_ms": round(latency, 1),
+        "run_hash": state.cfg.run_hash() if state.cfg else "",
+    }
+
+
 async def answer_events(question: str) -> AsyncIterator[dict[str, Any]]:
     """The events of one streamed answer: status, retrieved, answer_delta..., answer, done.
     A failure raises out of it; ``query`` turns that into an ``error`` event (D70)."""
@@ -307,12 +336,16 @@ async def metrics() -> dict[str, Any]:
     from docrag.utils.cost import get_tracker
 
     lat = list(state.latencies)
+    prev = list(state.preview_latencies)
     tr = get_tracker()
     out: dict[str, Any] = {
         "requests": state.n_requests,
         "errors": state.n_errors,
         "latency_p50_ms": round(percentile(lat, 0.5), 1) if lat else None,
         "latency_p95_ms": round(percentile(lat, 0.95), 1) if lat else None,
+        "previews": state.n_previews,
+        "preview_p50_ms": round(percentile(prev, 0.5), 1) if prev else None,
+        "preview_p95_ms": round(percentile(prev, 0.95), 1) if prev else None,
         "spend_usd_total": round(tr.total_usd, 4),
         "spend_ceiling_usd": tr.ceiling_usd,
         "cache": get_cache().stats.as_dict(),
@@ -363,6 +396,32 @@ async def page_png(doc_id: str, page: int) -> FileResponse:
         raise HTTPException(status_code=404, detail="page not available")
     return FileResponse(
         str(path), media_type="image/png", headers={"cache-control": "public, max-age=86400"}
+    )
+
+
+@lru_cache(maxsize=4)
+def _served_documents(manifest: str) -> dict[str, Document]:
+    path = Path(manifest)
+    path = path if path.is_absolute() else REPO_ROOT / path
+    return {d.doc_id: d for d in load_documents(path)}
+
+
+@router.get("/docs/{doc_id}/thumb/{page}.webp")
+async def page_thumb(doc_id: str, page: int) -> FileResponse:
+    """A small WebP of the page for the search preview's cards (D76). ``docrag thumbs`` makes
+    them all ahead of time; a missing one is made on first request."""
+    _require_ready()
+    assert state.cfg is not None
+    docs = _served_documents(state.cfg.corpus.manifest)
+    if doc_id not in docs or page < 1 or page > docs[doc_id].n_pages:
+        raise HTTPException(status_code=404, detail="unknown document/page")
+    path = thumb_path(doc_id, page)
+    if not path.exists():
+        await run_in_threadpool(ensure_thumbnail, docs[doc_id], page, state.cfg.ingest.dpi)
+    return FileResponse(
+        str(path),
+        media_type="image/webp",
+        headers={"cache-control": "public, max-age=604800, immutable"},
     )
 
 

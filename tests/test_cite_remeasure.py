@@ -120,7 +120,7 @@ def test_remeasure_scores_new_answers_both_ways(fakes: None, tmp_path: Path) -> 
 
 
 def test_the_four_headline_systems_in_session_d_order() -> None:
-    """ADV-021 (D72): base, the serving default, the naive baseline and pipeline C, last."""
+    """D72: base, the serving default, the naive baseline and pipeline C, last."""
     assert cr.REMEASURE_ARMS == ("base", "top_k_12", "naive_baseline", "pipeline_C")
     assert cr.DEFAULT_CAP_USD == 0.75
     hashes = {a: cr.arm_config(a).run_hash() for a in cr.REMEASURE_ARMS}

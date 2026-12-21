@@ -28,11 +28,11 @@ from docrag.utils.logging import get_logger
 
 log = get_logger("docrag.cite_remeasure")
 
-# The four headline systems (ADV-021, D72): base, the serving default (top_k_12, D70), the
+# The four headline systems (D72): base, the serving default (top_k_12, D70), the
 # naive baseline and pipeline C, in Session D's order (pipeline C last: it loads page vectors).
 # pipeline_B, vision_colqwen and generator_alt had 2 to 6 citations flagged each; not re-measured.
 REMEASURE_ARMS = ("base", "top_k_12", "naive_baseline", "pipeline_C")
-DEFAULT_CAP_USD = 0.75  # actual spend of the whole re-measure, every arm together (ADV-021)
+DEFAULT_CAP_USD = 0.75  # actual spend of the whole re-measure, every arm together (D72)
 TABLE = "citation_remeasure"
 
 

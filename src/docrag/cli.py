@@ -600,10 +600,41 @@ def gate_cmd(
             "data/kaggle/gate_demo.json",
         ),
     ] = False,
+    record: Annotated[
+        bool,
+        typer.Option(
+            "--record",
+            help="Cost the recording session (R) instead: one demo answer with the serving "
+            "default (D77), worst case -> data/kaggle/gate_record.json",
+        ),
+    ] = False,
 ) -> None:
     """Check every condition for starting the sweep (Session B) -> data/kaggle/gate.json."""
     from docrag.gate import run_gate
 
+    if record:
+        from docrag.eval.quota_plan import demo_cost_by_family
+
+        # the recording asks one question with the serving default; its previews make no
+        # model call
+        worst = demo_cost_by_family(load_config(base, [SERVE_CONFIG]))
+        res = run_gate(base, vision_arm=False, sweep=worst, out_name="gate_record.json")
+        t = Table(title="Gate before Session R: the recording's one answer")
+        for col in ("check", "ok", "detail"):
+            t.add_column(col, overflow="fold")
+        for c in res["checks"]:
+            t.add_row(c["check"], "yes" if c["ok"] else "NO", c["detail"])
+        console.print(t)
+        console.print(
+            "Session R worst case: "
+            + ", ".join(f"{f} ${v:.4f}" for f, v in sorted(worst.items()))
+            + "; gate: "
+            + ("PASSED" if res["sweep_ok"] else "NOT passed"),
+            markup=False,
+        )
+        if not res["sweep_ok"]:
+            raise typer.Exit(1)
+        return
     if demo:
         from docrag.eval.cite_remeasure import (
             DEFAULT_CAP_USD,
@@ -954,6 +985,72 @@ def demo_screenshot(
     info = capture(out, question or DEFAULT_QUESTION, port=port, arm=arm)
     write_json(out.with_suffix(".json"), info)
     console.print(f"wrote {out}: {info['meta']}", markup=False)
+
+
+@app.command("demo-record")
+def demo_record_cmd(
+    question: Annotated[
+        str | None, typer.Option(help="Question to type, in groups of 5 words")
+    ] = None,
+    phrase: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--phrase", help="Type the question in these phrases, in order (not with --question)"
+        ),
+    ] = None,
+    arm: ArmOpt = None,
+    port: Annotated[int, typer.Option()] = 8765,
+    latency_goldset: Annotated[
+        Path | None,
+        typer.Option(help="Time the preview on these questions first (read only)"),
+    ] = None,
+    latency_n: Annotated[int, typer.Option(help="Previews to time first (0: none)")] = 0,
+    latency_questions: Annotated[int, typer.Option(help="Goldset questions to time")] = 20,
+    latency_label: Annotated[str, typer.Option()] = "the served corpus and models",
+    max_mb: Annotated[float, typer.Option(help="Largest GIF, in MB (10^6 bytes)")] = 8.0,
+    install: Annotated[
+        bool, typer.Option(help="Install Chromium for Playwright and ffmpeg first (Kaggle)")
+    ] = False,
+) -> None:
+    """Serve the demo, time its search preview, then record it typing one question phrase by
+    phrase and answering it: a GIF for the README (results/demo/demo.gif) of at most --max-mb
+    (D77). One generator call; the previews cost nothing."""
+    from docrag.demo_record import find_ffmpeg, record, typed_phrases
+    from docrag.demo_shot import DEFAULT_QUESTION, install_browser
+    from docrag.eval.runner import load_goldset
+    from docrag.preview_latency import SAMPLE_QUESTIONS
+
+    try:
+        typed = typed_phrases(question, phrase, DEFAULT_QUESTION)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
+    if install:
+        install_browser()
+    ffmpeg = find_ffmpeg(install=install)  # before the server starts
+    latency_qs = SAMPLE_QUESTIONS
+    if latency_goldset is not None:
+        latency_qs = [g.question for g in load_goldset(latency_goldset)][:latency_questions]
+    out_dir = get_settings().results_dir / "demo"
+    info = record(
+        out_dir,
+        typed,
+        port=port,
+        arm=arm,
+        latency_questions=latency_qs,
+        latency_n=latency_n,
+        latency_label=latency_label,
+        max_bytes=int(max_mb * 1e6),
+        ffmpeg=ffmpeg,
+    )
+    gif, video = info["gif"], info["video"]
+    console.print(
+        f"wrote {gif['path']}: {gif['bytes'] / 1e6:.2f} MB, {gif['duration_s']} s at "
+        f"{gif['fps']} fps, {gif['width']} px; cited box drawn: {video['cited_box_drawn']}; "
+        f"{video['meta']}",
+        markup=False,
+    )
+    if "preview_latency" in info:
+        console.print_json(json.dumps(info["preview_latency"]))
 
 
 @app.command("judge-validate")

@@ -10,6 +10,7 @@ the files with a long cache lifetime, and makes a missing one on first request.
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -24,6 +25,9 @@ from docrag.schemas import Document
 THUMB_WIDTH = 300
 THUMB_QUALITY = 70
 SOURCE_DPI = 72  # enough for a 300 px thumbnail of a US-letter page (612 px at 72 dpi)
+# PyMuPDF must not render from two threads at once: a page never rendered to an image is
+# drawn from its PDF one at a time; scaling and encoding stay parallel
+_PDF_LOCK = threading.Lock()
 
 
 def thumb_path(doc_id: str, page: int, width: int = THUMB_WIDTH, root: Path | None = None) -> Path:
@@ -57,7 +61,9 @@ def ensure_thumbnail(
         with Image.open(src) as im:
             make_thumbnail(im, dst, width)
     else:
-        make_thumbnail(render_page(resolve_pdf_path(doc), page, SOURCE_DPI), dst, width)
+        with _PDF_LOCK:
+            image = render_page(resolve_pdf_path(doc), page, SOURCE_DPI)
+        make_thumbnail(image, dst, width)
     return dst, True
 
 

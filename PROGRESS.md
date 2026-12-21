@@ -1294,6 +1294,41 @@ Profile name: `cpu_api` (see `results/env.json`).
     retriever's existing first stage, and `/query` is as it was. The real corpus's latency is
     measured when the README animation is recorded on Kaggle.
 
+- **D77 (the README animation is recorded in its own Kaggle session, R; 2026-12-21)**
+  - **The aim.** A 10 to 20 s animation of the real demo for the README: typing, the
+    preview's pages, Enter, and the cited table outlined. It also measures the preview's
+    latency on the real index.
+  - **`docrag demo-record`.** It serves the demo with the serving default, as the screenshot
+    does, then:
+    - It times the preview first (`docrag.preview_latency`, no model call).
+    - It records headless Chromium (Playwright's video) while it types the question a phrase
+      at a time. After each phrase it waits until that phrase's preview has come back, then
+      holds 0.8 s so the cards settle.
+    - It presses Enter and holds 2.5 s on the answer's cited region.
+    - ffmpeg cuts the video to the typing and the answer and makes a GIF. Frame rate and
+      width step down (12 fps at 960 px, down to 8 fps at 640 px) until it is at most 8 MB.
+    - It writes `results/demo/demo.gif`, `demo_record.json` (phrases, each preview's best
+      page, the answer, whether the cited box was drawn) and `preview_latency.{json,md}`.
+    - The previews cost nothing. The answer is one generator call.
+  - **The question.** Goldset c0216, the screenshot's question, word for word, typed in
+    three phrases: "In Microsoft's fiscal 2025 Form 10-K:", "What is the total unearned
+    revenue", "for the Productivity and Business Processes segment as of June 30, 2025?".
+  - **Session R** (`docrag-sr-recording`, GPU, MISTRAL_API_KEY only).
+    - Its inputs are those of Session D without B: A, A2 and A3.
+    - Steps: base's text index from the cache, every page's thumbnail (both without a key),
+      then `demo-record`. The preview is timed on the goldset's first 20 questions as typed,
+      300 requests.
+    - Only its summary and `results/` are kept. Nothing in it replaces the official results.
+  - **Gate.** `docrag gate --record` costs the one answer at the sweep's per-call bounds into
+    `data/kaggle/gate_record.json`, with the same checks as Session D's gate.
+  - **Checked before it costs anything.** CI's `e2e` job records the offline sample with the
+    stub models the same way. It checks that both previews showed, that the cited box was
+    drawn and that the GIF is at most 8 MB, and keeps the GIF and a few frames as a build
+    artifact.
+  - **Thumbnails from the PDF, one at a time.** PyMuPDF must not render from two threads at
+    once, so a page with no page image is drawn from its PDF under a lock. Scaling and
+    encoding stay parallel.
+
 ## Phase log
 
 ### Phase 0 — Scaffold and environment

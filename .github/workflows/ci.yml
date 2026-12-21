@@ -84,6 +84,32 @@ jobs:
             uv run docrag serve --host 127.0.0.1 --port 8000 > serve.log 2>&1 &
           uv run docrag preview-latency --url http://127.0.0.1:8000 --n 200 \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Record the demo as a GIF (D77; stub models, offline sample)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml uv run docrag demo-record \
+            --phrase "How many manufacturing plants" --phrase "does Bolt operate?" --latency-n 50
+          python3 - <<'PY'
+          import json
+          d = json.load(open("results/demo/demo_record.json"))
+          v, g = d["video"], d["gif"]
+          assert v["cited_box_drawn"], v
+          assert len(v["previews"]) == 2 and all(p["best"] for p in v["previews"]), v
+          assert 0 < g["bytes"] <= 8_000_000, g
+          print(json.dumps({"gif": g, "previews": v["previews"], "meta": v["meta"]}, indent=1))
+          PY
+          mkdir -p rec
+          cp results/demo/demo.gif results/demo/demo_record.json rec/
+          ffmpeg -loglevel error -i results/demo/demo.gif -vf "select=not(mod(n\,18))" \
+            -fps_mode vfr rec/frame_%02d.png
+      - name: Keep the stub recording for a look
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-recording-stub
+          path: rec/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Server log on failure
         if: failure()
         run: tail -n 80 serve.log || true

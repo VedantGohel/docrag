@@ -1352,6 +1352,8 @@ Profile name: `cpu_api` (see `results/env.json`).
   - **The timer's untimed previews get a long timeout** (the server's ready timeout: 900 s in
     the recorder, `--ready-timeout` in `docrag preview-latency`), so a server started without
     the warm-up also works. The timed previews keep 30 s.
+  - **The record is written before the GIF too.** If no GIF fits under 8 MB, the session's
+    output still holds `demo_record.json` and the recording (`demo.webm`).
   - **Checked.** `tests/test_warm_up.py` (before ready, only when asked, never with a query
     transform), the timer's and the recorder's tests, and CI's stub recording, which now
     asserts `warm_up_s`.

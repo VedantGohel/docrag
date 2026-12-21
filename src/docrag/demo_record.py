@@ -260,8 +260,10 @@ def record(
         video = record_video(url, typed, webm)
     start = max(0.0, video["start_s"] - LEAD_S)
     duration = video["end_s"] - start
-    gif = to_gif(ffmpeg, webm, out_dir / "demo.gif", start, duration, max_bytes)
     info["video"] = video
+    # written before the conversion too: if no GIF fits, the record and demo.webm remain
+    write_json(out_dir / "demo_record.json", info)
+    gif = to_gif(ffmpeg, webm, out_dir / "demo.gif", start, duration, max_bytes)
     info["gif"] = {**gif, "path": str(out_dir / "demo.gif"), "duration_s": round(duration, 2)}
     write_json(out_dir / "demo_record.json", info)
     return info

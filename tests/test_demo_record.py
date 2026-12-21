@@ -169,6 +169,28 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     ).read_text(encoding="utf-8")
 
 
+def test_a_gif_that_does_not_fit_leaves_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @contextmanager
+    def served(
+        port: int, arm: str | None, ready_timeout_s: float, warm_up: bool = False
+    ) -> Iterator[Any]:
+        yield "http://127.0.0.1:1", {"ready": True, "run_hash": "abc123", "warm_up_s": 1.0}
+
+    def to_gif(*args: Any) -> Any:
+        raise RuntimeError("no GIF under 8000000 bytes")
+
+    video = {"start_s": 1.0, "end_s": 9.0, "cited_box_drawn": True}
+    monkeypatch.setattr(ds, "served", served)
+    monkeypatch.setattr(dr, "record_video", lambda url, typed, webm: video)
+    monkeypatch.setattr(dr, "to_gif", to_gif)
+    with pytest.raises(RuntimeError, match="no GIF"):
+        dr.record(tmp_path, ["a b c"])
+    saved = json.loads((tmp_path / "demo_record.json").read_text(encoding="utf-8"))
+    assert saved["video"] == video and "gif" not in saved
+
+
 def test_the_recording_session_is_minimal_and_types_c0216() -> None:
     """Session R (D77): base's text index, the thumbnails, then one recording of the serving
     default answering goldset c0216, typed in three phrases; one key, its own output."""

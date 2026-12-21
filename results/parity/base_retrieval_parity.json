@@ -1,0 +1,1063 @@
+{
+ "ok": true,
+ "questions": 150,
+ "identical": 150,
+ "differ": [],
+ "missing": [],
+ "extra": [],
+ "run_hash": "8bb6ece876939dac",
+ "saved_from": "8bb6ece876939dac_base.json",
+ "seconds": 515.5,
+ "retrieved": {
+  "c0001": [
+   "PFE_2024:layout:00031",
+   "PFE_2025:layout:00030",
+   "PFE_2025:layout:00469",
+   "PFE_2024:layout:00703",
+   "PFE_2024:layout:00704"
+  ],
+  "c0002": [
+   "PFE_2023:layout:00029",
+   "PFE_2025:layout:00030",
+   "PFE_2024:layout:00031",
+   "PFE_2024:layout:00029",
+   "PFE_2023:layout:00028"
+  ],
+  "c0004": [
+   "NKE_2024:layout:00224",
+   "MSFT_2023:layout:00266",
+   "MSFT_2025:layout:00246",
+   "NKE_2023:layout:00220",
+   "JNJ_2025:layout:00213"
+  ],
+  "c0007": [
+   "MCD_2023:layout:00167",
+   "MCD_2024:layout:00168",
+   "ABBV_2023:layout:00203",
+   "ABBV_2024:layout:00206",
+   "ABBV_2025:layout:00218"
+  ],
+  "c0008": [
+   "MCD_2023:layout:00169",
+   "MCD_2024:layout:00170",
+   "UNH_2023:layout:00317",
+   "UNH_2023:layout:00318",
+   "PEP_2023:layout:00216"
+  ],
+  "c0009": [
+   "TMO_2023:layout:00319",
+   "TMO_2024:layout:00333",
+   "TMO_2025:layout:00344",
+   "TMO_2025:layout:00507",
+   "TMO_2023:layout:00464"
+  ],
+  "c0011": [
+   "JNJ_2025:layout:00235",
+   "JNJ_2024:layout:00233",
+   "JNJ_2023:layout:00236",
+   "JNJ_2024:layout:00409",
+   "JNJ_2024:layout:00165"
+  ],
+  "c0014": [
+   "COST_2024:layout:00048",
+   "COST_2025:layout:00050",
+   "COST_2023:layout:00050",
+   "COST_2024:layout:00009",
+   "COST_2025:layout:00009"
+  ],
+  "c0015": [
+   "PEP_2023:layout:00106",
+   "PEP_2023:layout:00096",
+   "PEP_2025:layout:00494",
+   "PEP_2025:layout:00492",
+   "PEP_2023:layout:00501"
+  ],
+  "c0017": [
+   "GOOGL_2023:layout:00089",
+   "GOOGL_2024:layout:00082",
+   "GOOGL_2025:layout:00082",
+   "NVDA_2023:layout:00110",
+   "NVDA_2025:layout:00126"
+  ],
+  "c0019": [
+   "PG_2024:layout:00133",
+   "PG_2024:layout:00005",
+   "PG_2025:layout:00004",
+   "PG_2023:layout:00007",
+   "UNH_2023:layout:00292"
+  ],
+  "c0022": [
+   "NKE_2023:layout:00106",
+   "NKE_2024:layout:00114",
+   "KO_2024:layout:00407",
+   "ADBE_2023:layout:00546",
+   "KO_2023:layout:00427"
+  ],
+  "c0023": [
+   "NKE_2023:layout:00033",
+   "NKE_2024:layout:00032",
+   "ABBV_2023:layout:00370",
+   "NKE_2023:layout:00445",
+   "NKE_2023:layout:00446"
+  ],
+  "c0026": [
+   "MRK_2024:layout:00107",
+   "AAPL_2025:layout:00037",
+   "MRK_2024:layout:00092",
+   "AAPL_2025:layout:00097",
+   "MRK_2023:layout:00125"
+  ],
+  "c0028": [
+   "TMO_2025:layout:00374",
+   "TMO_2023:layout:00350",
+   "TMO_2024:layout:00366",
+   "TMO_2025:layout:00367",
+   "AAPL_2025:layout:00116"
+  ],
+  "c0030": [
+   "KO_2024:layout:00011",
+   "KO_2025:layout:00009",
+   "KO_2025:layout:00420",
+   "KO_2025:layout:00604",
+   "KO_2024:layout:00596"
+  ],
+  "c0032": [
+   "UNH_2025:layout:00149",
+   "UNH_2023:layout:00135",
+   "CSCO_2025:layout:00143",
+   "TMO_2023:layout:00117",
+   "CSCO_2024:layout:00141"
+  ],
+  "c0035": [
+   "LLY_2024:layout:00126",
+   "LLY_2025:layout:00442",
+   "LLY_2025:layout:00045",
+   "LLY_2024:layout:00495",
+   "LLY_2024:layout:00496"
+  ],
+  "c0038": [
+   "META_2025:layout:00232",
+   "META_2024:layout:00234",
+   "META_2024:layout:00060",
+   "META_2025:layout:00053",
+   "META_2025:layout:00234"
+  ],
+  "c0042": [
+   "MSFT_2024:layout:00042",
+   "MSFT_2023:layout:00021",
+   "MSFT_2024:layout:00018",
+   "MSFT_2025:layout:00513",
+   "MSFT_2023:layout:00545"
+  ],
+  "c0044": [
+   "AAPL_2025:layout:00032",
+   "AAPL_2023:layout:00040",
+   "AAPL_2024:layout:00039",
+   "GOOGL_2023:layout:00040",
+   "GOOGL_2025:layout:00034"
+  ],
+  "c0047": [
+   "MRK_2025:layout:00122",
+   "MRK_2025:layout:00199",
+   "MRK_2023:layout:00180",
+   "MRK_2024:layout:00186",
+   "MRK_2024:layout:00119"
+  ],
+  "c0049": [
+   "LLY_2025:layout:00012",
+   "PFE_2024:layout:00123",
+   "PFE_2023:layout:00122",
+   "PFE_2025:layout:00129",
+   "LLY_2023:layout:00011"
+  ],
+  "c0050": [
+   "CSCO_2023:layout:00114",
+   "CSCO_2023:layout:00559",
+   "CSCO_2024:layout:00666",
+   "CSCO_2024:layout:00667",
+   "CSCO_2025:layout:00659"
+  ],
+  "c0051": [
+   "UNH_2024:layout:00373",
+   "UNH_2025:layout:00399",
+   "UNH_2024:layout:00368",
+   "UNH_2024:layout:00369",
+   "UNH_2023:layout:00373"
+  ],
+  "c0052": [
+   "UNH_2024:layout:00010",
+   "UNH_2023:layout:00009",
+   "UNH_2025:layout:00011",
+   "UNH_2023:layout:00103",
+   "UNH_2024:layout:00099"
+  ],
+  "c0059": [
+   "ADBE_2025:layout:00480",
+   "ADBE_2025:layout:00481",
+   "MRK_2025:layout:00338",
+   "CSCO_2025:layout:00560",
+   "KO_2025:layout:00297"
+  ],
+  "c0063": [
+   "NVDA_2025:layout:00397",
+   "NVDA_2025:layout:00385",
+   "NVDA_2025:layout:00386",
+   "NVDA_2025:layout:00278",
+   "NVDA_2025:layout:00350"
+  ],
+  "c0064": [
+   "NVDA_2025:layout:00400",
+   "NVDA_2025:layout:00279",
+   "NVDA_2024:layout:00292",
+   "AAPL_2025:layout:00273",
+   "ADBE_2025:layout:00297"
+  ],
+  "c0065": [
+   "WMT_2024:layout:00303",
+   "WMT_2024:layout:00304",
+   "WMT_2025:layout:00298",
+   "WMT_2025:layout:00299",
+   "WMT_2025:layout:00029"
+  ],
+  "c0067": [
+   "MRK_2023:layout:00306",
+   "MRK_2024:layout:00309",
+   "PFE_2023:layout:00310",
+   "META_2024:layout:00463",
+   "META_2024:layout:00464"
+  ],
+  "c0068": [
+   "META_2024:layout:00492",
+   "CSCO_2024:layout:00600",
+   "CSCO_2024:layout:00601",
+   "MSFT_2025:layout:00422",
+   "MSFT_2023:layout:00450"
+  ],
+  "c0075": [
+   "TMO_2023:layout:00462",
+   "TMO_2023:layout:00463",
+   "TMO_2024:layout:00486",
+   "TMO_2024:layout:00487",
+   "TMO_2025:layout:00503"
+  ],
+  "c0076": [
+   "TMO_2025:layout:00507",
+   "TMO_2025:layout:00508",
+   "TMO_2024:layout:00492",
+   "TMO_2025:layout:00509",
+   "TMO_2023:layout:00468"
+  ],
+  "c0077": [
+   "MSFT_2024:layout:00400",
+   "MSFT_2023:layout:00389",
+   "MSFT_2025:layout:00367",
+   "MSFT_2025:layout:00368",
+   "MSFT_2024:layout:00570"
+  ],
+  "c0080": [
+   "CSCO_2024:layout:00398",
+   "CSCO_2025:layout:00386",
+   "AAPL_2024:layout:00190",
+   "AAPL_2025:layout:00181",
+   "TMO_2024:layout:00427"
+  ],
+  "c0081": [
+   "CSCO_2025:layout:00579",
+   "CSCO_2025:layout:00580",
+   "CSCO_2024:layout:00588",
+   "CSCO_2024:layout:00589",
+   "CSCO_2025:layout:00581"
+  ],
+  "c0083": [
+   "PG_2025:layout:00229",
+   "PG_2024:layout:00227",
+   "PG_2023:layout:00359",
+   "PG_2023:layout:00360",
+   "PG_2024:layout:00378"
+  ],
+  "c0087": [
+   "NKE_2024:layout:00412",
+   "NKE_2024:layout:00413",
+   "NKE_2023:layout:00423",
+   "NKE_2024:layout:00411",
+   "AAPL_2024:layout:00287"
+  ],
+  "c0090": [
+   "ABBV_2025:layout:00430",
+   "ABBV_2025:layout:00431",
+   "ABBV_2025:layout:00007",
+   "ABBV_2025:layout:00433",
+   "ABBV_2025:layout:00434"
+  ],
+  "c0091": [
+   "TMO_2023:layout:00370",
+   "TMO_2023:layout:00371",
+   "TMO_2025:layout:00469",
+   "TMO_2025:layout:00470",
+   "TMO_2024:layout:00454"
+  ],
+  "c0094": [
+   "COST_2023:layout:00237",
+   "COST_2023:layout:00238",
+   "COST_2023:layout:00239",
+   "COST_2023:layout:00240",
+   "COST_2024:layout:00235"
+  ],
+  "c0096": [
+   "ABBV_2025:layout:00237",
+   "ABBV_2024:layout:00226",
+   "ABBV_2023:layout:00219",
+   "ABBV_2024:layout:00228",
+   "ABBV_2025:layout:00239"
+  ],
+  "c0100": [
+   "LLY_2024:layout:00497",
+   "LLY_2024:layout:00498",
+   "LLY_2025:layout:00444",
+   "LLY_2025:layout:00445",
+   "LLY_2025:layout:00442"
+  ],
+  "c0104": [
+   "PFE_2024:layout:00409",
+   "PFE_2025:layout:00407",
+   "ABBV_2025:layout:00277",
+   "MRK_2024:layout:00310",
+   "ABBV_2024:layout:00268"
+  ],
+  "c0106": [
+   "MRK_2024:layout:00553",
+   "PG_2024:layout:00340",
+   "PG_2023:layout:00321",
+   "PEP_2024:layout:00447",
+   "MRK_2023:layout:00545"
+  ],
+  "c0107": [
+   "JNJ_2024:layout:00085",
+   "JNJ_2023:layout:00089",
+   "JNJ_2025:layout:00092",
+   "JNJ_2024:layout:00359",
+   "JNJ_2023:layout:00352"
+  ],
+  "c0108": [
+   "JNJ_2024:layout:00558",
+   "JNJ_2024:layout:00559",
+   "JNJ_2025:layout:00553",
+   "JNJ_2025:layout:00554",
+   "JNJ_2023:layout:00536"
+  ],
+  "c0109": [
+   "AAPL_2025:layout:00264",
+   "AAPL_2025:layout:00265",
+   "AAPL_2024:layout:00275",
+   "AAPL_2024:layout:00276",
+   "NKE_2024:layout:00165"
+  ],
+  "c0113": [
+   "NKE_2025:layout:00384",
+   "NKE_2025:layout:00385",
+   "ADBE_2025:layout:00498",
+   "LLY_2025:layout:00413",
+   "WMT_2025:layout:00415"
+  ],
+  "c0116": [
+   "LLY_2025:layout:00442",
+   "LLY_2025:layout:00443",
+   "LLY_2024:layout:00495",
+   "LLY_2024:layout:00496",
+   "MSFT_2025:layout:00517"
+  ],
+  "c0117": [
+   "PG_2025:layout:00250",
+   "PG_2024:layout:00247",
+   "PG_2023:layout:00229",
+   "PG_2023:layout:00230",
+   "PG_2024:layout:00280"
+  ],
+  "c0118": [
+   "PG_2025:layout:00054",
+   "PG_2024:layout:00055",
+   "UNH_2025:layout:00106",
+   "PG_2023:layout:00055",
+   "NVDA_2025:layout:00139"
+  ],
+  "c0119": [
+   "NVDA_2024:layout:00330",
+   "NVDA_2025:layout:00325",
+   "NVDA_2025:layout:00324",
+   "NVDA_2023:layout:00302",
+   "NVDA_2024:layout:00387"
+  ],
+  "c0121": [
+   "ABBV_2023:layout:00108",
+   "ABBV_2024:layout:00111",
+   "ABBV_2023:layout:00006",
+   "ABBV_2024:layout:00007",
+   "ABBV_2024:layout:00428"
+  ],
+  "c0122": [
+   "ABBV_2025:layout:00115",
+   "ABBV_2023:layout:00107",
+   "ABBV_2024:layout:00110",
+   "ABBV_2024:layout:00359",
+   "ABBV_2023:layout:00346"
+  ],
+  "c0126": [
+   "META_2024:layout:00435",
+   "META_2025:layout:00437",
+   "META_2025:layout:00254",
+   "META_2024:layout:00258",
+   "META_2025:layout:00438"
+  ],
+  "c0127": [
+   "KO_2023:layout:00040",
+   "PG_2023:layout:00013",
+   "JNJ_2025:layout:00555",
+   "JNJ_2025:layout:00556",
+   "JNJ_2024:layout:00561"
+  ],
+  "c0128": [
+   "JNJ_2023:layout:00350",
+   "JNJ_2025:layout:00352",
+   "JNJ_2024:layout:00558",
+   "JNJ_2024:layout:00559",
+   "JNJ_2025:layout:00553"
+  ],
+  "c0133": [
+   "LLY_2024:layout:00340",
+   "LLY_2023:layout:00102",
+   "LLY_2023:layout:00329",
+   "LLY_2025:layout:00442",
+   "LLY_2024:layout:00495"
+  ],
+  "c0134": [
+   "LLY_2023:layout:00102",
+   "LLY_2023:layout:00328",
+   "LLY_2023:layout:00329",
+   "ABBV_2023:layout:00109",
+   "LLY_2024:layout:00341"
+  ],
+  "c0137": [
+   "KO_2023:layout:00430",
+   "PG_2024:layout:00247",
+   "KO_2025:layout:00424",
+   "KO_2025:layout:00426",
+   "KO_2024:layout:00414"
+  ],
+  "c0138": [
+   "KO_2024:layout:00444",
+   "KO_2023:layout:00462",
+   "KO_2023:layout:00463",
+   "KO_2023:layout:00464",
+   "KO_2024:layout:00559"
+  ],
+  "c0139": [
+   "PFE_2023:layout:00485",
+   "PFE_2023:layout:00136",
+   "PFE_2024:layout:00487",
+   "PFE_2023:layout:00076",
+   "PFE_2024:layout:00689"
+  ],
+  "c0140": [
+   "PFE_2023:layout:00136",
+   "PFE_2023:layout:00485",
+   "PFE_2023:layout:00438",
+   "PFE_2024:layout:00487",
+   "PFE_2023:layout:00161"
+  ],
+  "c0141": [
+   "NKE_2024:layout:00133",
+   "NKE_2024:layout:00130",
+   "NKE_2025:layout:00125",
+   "NKE_2025:layout:00117",
+   "NKE_2025:layout:00322"
+  ],
+  "c0142": [
+   "NKE_2024:layout:00121",
+   "NKE_2024:layout:00133",
+   "NKE_2025:layout:00127",
+   "NKE_2025:layout:00117",
+   "NKE_2025:layout:00336"
+  ],
+  "c0143": [
+   "AAPL_2023:layout:00330",
+   "AAPL_2023:layout:00331",
+   "AAPL_2023:layout:00246",
+   "AAPL_2024:layout:00249",
+   "AAPL_2025:layout:00238"
+  ],
+  "c0144": [
+   "AAPL_2025:layout:00238",
+   "AAPL_2025:layout:00239",
+   "AAPL_2024:layout:00249",
+   "AAPL_2023:layout:00245",
+   "UNH_2023:layout:00099"
+  ],
+  "c0147": [
+   "MRK_2024:layout:00438",
+   "MRK_2024:layout:00439",
+   "MRK_2025:layout:00453",
+   "MRK_2025:layout:00454",
+   "MRK_2025:layout:00607"
+  ],
+  "c0148": [
+   "MRK_2024:layout:00438",
+   "MRK_2024:layout:00439",
+   "MRK_2025:layout:00453",
+   "MRK_2025:layout:00454",
+   "MRK_2023:layout:00430"
+  ],
+  "c0149": [
+   "MCD_2024:layout:00017",
+   "MCD_2024:layout:00076",
+   "MCD_2024:layout:00275",
+   "MCD_2023:layout:00015",
+   "MCD_2024:layout:00301"
+  ],
+  "c0150": [
+   "MCD_2023:layout:00015",
+   "MCD_2024:layout:00017",
+   "MCD_2024:layout:00275",
+   "MCD_2024:layout:00301",
+   "MCD_2023:layout:00295"
+  ],
+  "c0152": [
+   "CSCO_2023:layout:00339",
+   "CSCO_2024:layout:00440",
+   "CSCO_2024:layout:00441",
+   "CSCO_2025:layout:00431",
+   "CSCO_2025:layout:00432"
+  ],
+  "c0153": [
+   "META_2024:layout:00465",
+   "META_2024:layout:00466",
+   "META_2025:layout:00469",
+   "ABBV_2024:layout:00451",
+   "ABBV_2024:layout:00452"
+  ],
+  "c0154": [
+   "META_2025:layout:00483",
+   "META_2024:layout:00479",
+   "META_2024:layout:00480",
+   "COST_2024:layout:00291",
+   "PEP_2024:layout:00397"
+  ],
+  "c0155": [
+   "ABBV_2024:layout:00112",
+   "ABBV_2023:layout:00373",
+   "MRK_2024:layout:00151",
+   "ABBV_2023:layout:00109",
+   "ABBV_2024:layout:00385"
+  ],
+  "c0156": [
+   "ABBV_2023:layout:00373",
+   "ABBV_2024:layout:00112",
+   "ABBV_2023:layout:00109",
+   "UNH_2024:layout:00095",
+   "ABBV_2024:layout:00385"
+  ],
+  "c0157": [
+   "PG_2025:layout:00249",
+   "PG_2025:layout:00250",
+   "PG_2023:layout:00229",
+   "PG_2023:layout:00230",
+   "PG_2024:layout:00246"
+  ],
+  "c0158": [
+   "PG_2025:layout:00249",
+   "PG_2025:layout:00250",
+   "PG_2024:layout:00246",
+   "PG_2024:layout:00247",
+   "PG_2023:layout:00229"
+  ],
+  "c0162": [
+   "ABBV_2025:layout:00116",
+   "ABBV_2025:layout:00007",
+   "ABBV_2024:layout:00111",
+   "ABBV_2024:layout:00007",
+   "ABBV_2023:layout:00108"
+  ],
+  "c0163": [
+   "META_2025:layout:00223",
+   "MRK_2025:layout:00451",
+   "MRK_2025:layout:00452",
+   "LLY_2025:layout:00121",
+   "MRK_2025:layout:00448"
+  ],
+  "c0164": [
+   "MRK_2025:layout:00449",
+   "MRK_2025:layout:00452",
+   "MRK_2023:layout:00428",
+   "MRK_2025:layout:00628",
+   "MRK_2024:layout:00437"
+  ],
+  "c0165": [
+   "KO_2024:layout:00413",
+   "KO_2024:layout:00414",
+   "KO_2024:layout:00444",
+   "KO_2025:layout:00450",
+   "KO_2024:layout:00450"
+  ],
+  "c0166": [
+   "KO_2024:layout:00414",
+   "KO_2024:layout:00413",
+   "KO_2023:layout:00432",
+   "KO_2023:layout:00431",
+   "KO_2025:layout:00425"
+  ],
+  "c0167": [
+   "PG_2023:layout:00229",
+   "PG_2023:layout:00230",
+   "PG_2024:layout:00246",
+   "PG_2024:layout:00247",
+   "PG_2025:layout:00249"
+  ],
+  "c0168": [
+   "PG_2024:layout:00055",
+   "PG_2025:layout:00054",
+   "UNH_2024:layout:00095",
+   "PG_2023:layout:00055",
+   "NVDA_2024:layout:00141"
+  ],
+  "c0173": [
+   "CSCO_2024:layout:00432",
+   "GOOGL_2024:layout:00342",
+   "GOOGL_2024:layout:00343",
+   "GOOGL_2025:layout:00337",
+   "GOOGL_2025:layout:00338"
+  ],
+  "c0177": [
+   "JNJ_2025:layout:00401",
+   "JNJ_2025:layout:00402",
+   "JNJ_2024:layout:00406",
+   "JNJ_2023:layout:00391",
+   "PG_2025:layout:00289"
+  ],
+  "c0178": [
+   "COST_2025:layout:00230",
+   "COST_2024:layout:00226",
+   "JNJ_2025:layout:00401",
+   "JNJ_2025:layout:00402",
+   "CSCO_2025:layout:00453"
+  ],
+  "c0180": [
+   "CSCO_2025:layout:00431",
+   "CSCO_2025:layout:00432",
+   "CSCO_2023:layout:00339",
+   "CSCO_2024:layout:00440",
+   "CSCO_2024:layout:00441"
+  ],
+  "c0182": [
+   "LLY_2024:layout:00111",
+   "LLY_2024:layout:00341",
+   "LLY_2023:layout:00102",
+   "LLY_2025:layout:00121",
+   "LLY_2025:layout:00442"
+  ],
+  "c0184": [
+   "UNH_2025:layout:00352",
+   "UNH_2025:layout:00353",
+   "UNH_2024:layout:00328",
+   "UNH_2024:layout:00329",
+   "UNH_2023:layout:00331"
+  ],
+  "c0185": [
+   "UNH_2025:layout:00352",
+   "UNH_2025:layout:00353",
+   "UNH_2023:layout:00331",
+   "UNH_2023:layout:00332",
+   "UNH_2024:layout:00328"
+  ],
+  "c0186": [
+   "NVDA_2023:layout:00303",
+   "NVDA_2023:layout:00304",
+   "NVDA_2025:layout:00325",
+   "NVDA_2025:layout:00326",
+   "NVDA_2024:layout:00331"
+  ],
+  "c0189": [
+   "KO_2023:layout:00627",
+   "KO_2023:layout:00628",
+   "KO_2023:layout:00629",
+   "KO_2023:layout:00630",
+   "KO_2025:layout:00606"
+  ],
+  "c0192": [
+   "PG_2025:layout:00050",
+   "PG_2024:layout:00051",
+   "MSFT_2025:layout:00180",
+   "MSFT_2025:layout:00372",
+   "COST_2025:layout:00094"
+  ],
+  "c0193": [
+   "PG_2024:layout:00053",
+   "PG_2025:layout:00052",
+   "PG_2023:layout:00053",
+   "PG_2023:layout:00100",
+   "JNJ_2025:layout:00146"
+  ],
+  "c0194": [
+   "PFE_2025:layout:00144",
+   "PFE_2025:layout:00525",
+   "PFE_2025:layout:00485",
+   "PFE_2023:layout:00535",
+   "PFE_2024:layout:00549"
+  ],
+  "c0195": [
+   "NKE_2024:layout:00165",
+   "PFE_2025:layout:00144",
+   "WMT_2025:layout:00139",
+   "KO_2025:layout:00200",
+   "COST_2025:layout:00248"
+  ],
+  "c0196": [
+   "ABBV_2024:layout:00579",
+   "ABBV_2024:layout:00580",
+   "ABBV_2023:layout:00564",
+   "ABBV_2023:layout:00565",
+   "ABBV_2025:layout:00577"
+  ],
+  "c0197": [
+   "ABBV_2025:layout:00577",
+   "ABBV_2025:layout:00578",
+   "ABBV_2024:layout:00579",
+   "ABBV_2024:layout:00580",
+   "ABBV_2023:layout:00564"
+  ],
+  "c0198": [
+   "CSCO_2025:layout:00661",
+   "CSCO_2024:layout:00668",
+   "CSCO_2024:layout:00669",
+   "CSCO_2023:layout:00558",
+   "CSCO_2023:layout:00559"
+  ],
+  "c0199": [
+   "CSCO_2025:layout:00043",
+   "CSCO_2025:layout:00661",
+   "CSCO_2023:layout:00558",
+   "CSCO_2023:layout:00556",
+   "META_2024:layout:00264"
+  ],
+  "c0202": [
+   "MCD_2023:layout:00051",
+   "MCD_2023:layout:00015",
+   "MCD_2024:layout:00053",
+   "MCD_2024:layout:00190",
+   "MCD_2023:layout:00189"
+  ],
+  "c0203": [
+   "MCD_2023:layout:00052",
+   "MCD_2023:layout:00051",
+   "MCD_2024:layout:00054",
+   "MCD_2024:layout:00190",
+   "MCD_2023:layout:00015"
+  ],
+  "c0204": [
+   "MRK_2023:layout:00602",
+   "KO_2023:layout:00633",
+   "KO_2024:layout:00600",
+   "KO_2024:layout:00601",
+   "KO_2025:layout:00608"
+  ],
+  "c0207": [
+   "COST_2025:layout:00301",
+   "COST_2025:layout:00299",
+   "COST_2025:layout:00300",
+   "COST_2023:layout:00297",
+   "COST_2023:layout:00298"
+  ],
+  "c0208": [
+   "META_2025:layout:00438",
+   "META_2024:layout:00436",
+   "META_2025:layout:00437",
+   "META_2024:layout:00435",
+   "META_2025:layout:00254"
+  ],
+  "c0209": [
+   "META_2024:layout:00436",
+   "META_2025:layout:00438",
+   "META_2025:layout:00437",
+   "META_2024:layout:00435",
+   "META_2025:layout:00434"
+  ],
+  "c0210": [
+   "AAPL_2023:layout:00205",
+   "AAPL_2024:layout:00208",
+   "AAPL_2025:layout:00198",
+   "AAPL_2023:layout:00106",
+   "AAPL_2023:layout:00206"
+  ],
+  "c0211": [
+   "AAPL_2023:layout:00205",
+   "AAPL_2024:layout:00208",
+   "AAPL_2023:layout:00328",
+   "AAPL_2023:layout:00329",
+   "AAPL_2025:layout:00198"
+  ],
+  "c0213": [
+   "PG_2024:layout:00053",
+   "PG_2025:layout:00052",
+   "PG_2023:layout:00053",
+   "PG_2023:layout:00100",
+   "PG_2024:layout:00325"
+  ],
+  "c0214": [
+   "WMT_2025:layout:00309",
+   "WMT_2025:layout:00310",
+   "WMT_2024:layout:00314",
+   "WMT_2024:layout:00315",
+   "WMT_2025:layout:00122"
+  ],
+  "c0215": [
+   "WMT_2025:layout:00121",
+   "WMT_2025:layout:00237",
+   "WMT_2025:layout:00161",
+   "WMT_2024:layout:00122",
+   "WMT_2025:layout:00123"
+  ],
+  "c0216": [
+   "MSFT_2025:layout:00467",
+   "MSFT_2025:layout:00468",
+   "MSFT_2023:layout:00500",
+   "MSFT_2024:layout:00516",
+   "MSFT_2024:layout:00546"
+  ],
+  "c0220": [
+   "NKE_2023:layout:00126",
+   "NKE_2024:layout:00130",
+   "NKE_2023:layout:00140",
+   "NKE_2023:layout:00115",
+   "NKE_2023:layout:00138"
+  ],
+  "c0221": [
+   "AAPL_2023:layout:00116",
+   "AAPL_2023:layout:00106",
+   "AAPL_2023:layout:00109",
+   "AAPL_2023:layout:00110",
+   "AAPL_2024:layout:00253"
+  ],
+  "c0222": [
+   "JNJ_2023:layout:00478",
+   "PG_2023:layout:00306",
+   "JNJ_2023:layout:00237",
+   "AAPL_2023:layout:00274",
+   "AAPL_2023:layout:00275"
+  ],
+  "c0225": [
+   "UNH_2023:layout:00297",
+   "UNH_2023:layout:00298",
+   "UNH_2023:layout:00295",
+   "UNH_2025:layout:00316",
+   "UNH_2025:layout:00317"
+  ],
+  "c0226": [
+   "UNH_2023:layout:00297",
+   "UNH_2023:layout:00298",
+   "UNH_2025:layout:00316",
+   "UNH_2025:layout:00317",
+   "UNH_2024:layout:00294"
+  ],
+  "c0232": [
+   "NVDA_2023:layout:00338",
+   "GOOGL_2024:layout:00161",
+   "UNH_2023:layout:00359",
+   "UNH_2023:layout:00360",
+   "NVDA_2024:layout:00266"
+  ],
+  "c0234": [
+   "PG_2025:layout:00361",
+   "PG_2025:layout:00362",
+   "PG_2024:layout:00354",
+   "PG_2024:layout:00355",
+   "PG_2023:layout:00335"
+  ],
+  "c0235": [
+   "MCD_2023:layout:00267",
+   "MCD_2023:layout:00268",
+   "MCD_2023:layout:00294",
+   "MCD_2023:layout:00295",
+   "MCD_2024:layout:00300"
+  ],
+  "c0236": [
+   "MCD_2023:layout:00015",
+   "MCD_2023:layout:00051",
+   "MCD_2024:layout:00017",
+   "MCD_2023:layout:00294",
+   "MCD_2023:layout:00295"
+  ],
+  "c0237": [
+   "PG_2025:layout:00272",
+   "TMO_2025:layout:00366",
+   "WMT_2025:layout:00323",
+   "WMT_2025:layout:00324",
+   "WMT_2025:layout:00139"
+  ],
+  "c0238": [
+   "GOOGL_2023:layout:00170",
+   "GOOGL_2024:layout:00161",
+   "META_2025:layout:00462",
+   "META_2024:layout:00460",
+   "GOOGL_2025:layout:00155"
+  ],
+  "c0239": [
+   "MRK_2025:layout:00528",
+   "MRK_2025:layout:00529",
+   "MRK_2023:layout:00501",
+   "MRK_2023:layout:00502",
+   "MRK_2025:layout:00494"
+  ],
+  "c0240": [
+   "MRK_2024:layout:00219",
+   "MRK_2023:layout:00213",
+   "MRK_2025:layout:00231",
+   "PEP_2023:layout:00128",
+   "KO_2023:layout:00226"
+  ],
+  "c0243": [
+   "ADBE_2023:layout:00215",
+   "NVDA_2023:layout:00265",
+   "NVDA_2024:layout:00292",
+   "ADBE_2025:layout:00199",
+   "ADBE_2024:layout:00215"
+  ],
+  "c0249": [
+   "GOOGL_2023:layout:00370",
+   "GOOGL_2023:layout:00172",
+   "GOOGL_2023:layout:00295",
+   "GOOGL_2024:layout:00288",
+   "GOOGL_2025:layout:00330"
+  ],
+  "c0253": [
+   "MCD_2023:layout:00057",
+   "MCD_2024:layout:00257",
+   "MCD_2024:layout:00258",
+   "MCD_2023:layout:00251",
+   "MCD_2023:layout:00252"
+  ],
+  "c0255": [
+   "ABBV_2024:layout:00007",
+   "ABBV_2025:layout:00007",
+   "AAPL_2023:layout:00007",
+   "ABBV_2023:layout:00419",
+   "ABBV_2024:layout:00428"
+  ],
+  "c0256": [
+   "WMT_2025:layout:00425",
+   "WMT_2025:layout:00423",
+   "WMT_2025:layout:00353",
+   "WMT_2025:layout:00321",
+   "WMT_2025:layout:00322"
+  ],
+  "c0264": [
+   "MCD_2024:layout:00080",
+   "MCD_2024:layout:00190",
+   "MCD_2024:layout:00039",
+   "MCD_2024:layout:00332",
+   "MSFT_2024:layout:00147"
+  ],
+  "c0265": [
+   "PG_2023:layout:00226",
+   "COST_2023:layout:00217",
+   "JNJ_2023:layout:00358",
+   "PG_2023:layout:00051",
+   "CSCO_2023:layout:00338"
+  ],
+  "c0267": [
+   "NKE_2024:layout:00121",
+   "NKE_2025:layout:00117",
+   "NKE_2025:layout:00125",
+   "NKE_2025:layout:00320",
+   "NKE_2024:layout:00130"
+  ],
+  "c0270": [
+   "KO_2024:layout:00184",
+   "ABBV_2024:layout:00151",
+   "MCD_2024:layout:00070",
+   "ABBV_2024:layout:00292",
+   "ABBV_2024:layout:00258"
+  ],
+  "c0273": [
+   "CSCO_2024:layout:00637",
+   "UNH_2025:layout:00381",
+   "UNH_2023:layout:00358",
+   "UNH_2024:layout:00355",
+   "JNJ_2023:layout:00479"
+  ],
+  "c0280": [
+   "MCD_2024:layout:00074",
+   "PG_2024:layout:00095",
+   "WMT_2025:layout:00139",
+   "WMT_2024:layout:00140",
+   "PEP_2024:layout:00168"
+  ],
+  "c0282": [
+   "WMT_2025:layout:00323",
+   "WMT_2025:layout:00154",
+   "NVDA_2025:layout:00344",
+   "GOOGL_2025:layout:00353",
+   "WMT_2025:layout:00335"
+  ],
+  "c0283": [
+   "KO_2025:layout:00459",
+   "KO_2025:layout:00460",
+   "CSCO_2024:layout:00553",
+   "KO_2023:layout:00471",
+   "KO_2023:layout:00472"
+  ],
+  "c0285": [
+   "META_2025:layout:00237",
+   "META_2024:layout:00434",
+   "META_2024:layout:00240",
+   "META_2025:layout:00469",
+   "META_2025:layout:00470"
+  ],
+  "c0286": [
+   "KO_2024:layout:00362",
+   "KO_2025:layout:00364",
+   "KO_2025:layout:00357",
+   "KO_2024:layout:00350",
+   "KO_2025:layout:00155"
+  ],
+  "c0288": [
+   "NKE_2025:layout:00117",
+   "NKE_2025:layout:00125",
+   "NKE_2024:layout:00121",
+   "NKE_2025:layout:00014",
+   "NKE_2025:layout:00319"
+  ],
+  "c0289": [
+   "NKE_2025:layout:00125",
+   "NKE_2025:layout:00117",
+   "NKE_2025:layout:00137",
+   "NKE_2025:layout:00139",
+   "NKE_2024:layout:00130"
+  ],
+  "c0290": [
+   "PFE_2024:layout:00478",
+   "PFE_2024:layout:00525",
+   "PFE_2025:layout:00511",
+   "PFE_2024:layout:00703",
+   "PFE_2024:layout:00704"
+  ],
+  "c0294": [
+   "ABBV_2025:layout:00007",
+   "ABBV_2024:layout:00007",
+   "ABBV_2024:layout:00430",
+   "ABBV_2023:layout:00421",
+   "ABBV_2025:layout:00429"
+  ],
+  "c0297": [
+   "WMT_2024:layout:00314",
+   "WMT_2025:layout:00309",
+   "WMT_2024:layout:00372",
+   "WMT_2024:layout:00373",
+   "WMT_2025:layout:00369"
+  ],
+  "c0298": [
+   "TMO_2023:layout:00350",
+   "TMO_2023:layout:00351",
+   "TMO_2024:layout:00363",
+   "TMO_2024:layout:00492",
+   "TMO_2025:layout:00509"
+  ]
+ }
+}

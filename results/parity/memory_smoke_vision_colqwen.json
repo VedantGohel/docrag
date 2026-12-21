@@ -1,0 +1,19 @@
+{
+ "arm": "vision_colqwen",
+ "embedder": "colqwen2.5",
+ "pages": 6447,
+ "patches": 4867485,
+ "file_mb": 2376.7,
+ "queries": 5,
+ "seconds_per_query": [
+  12.018,
+  12.486,
+  4.146,
+  4.094,
+  4.133
+ ],
+ "rss_before_search_mb": 1788.2,
+ "search_peak_mb": 2045.8,
+ "search_added_mb": 257.6,
+ "process_peak_mb": 9595.8
+}

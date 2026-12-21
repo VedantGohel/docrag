@@ -1,0 +1,4 @@
+arm,accuracy,acc:text_lookup,acc:table_lookup,acc:chart_reading,acc:multi_hop,acc:numeric_computation,acc:unanswerable,ElRec@5,nDCG@10,CitPrec,p50ms,$/q,NoAns
+base,0.6667,0.9333,0.7027,0.6579,0.4091,0.5333,0.5,0.581,0.5631,0.6036,4430.7989,0.0006,0
+pipeline_B,0.58,0.7,0.5946,0.5526,0.5,0.2667,1.0,0.4824,0.3496,0.9795,10724.8399,0.0011,0
+pipeline_C,0.76,0.8,0.7838,0.7368,0.6818,0.7333,0.875,0.7465,0.7191,0.8273,11598.9734,0.001,0

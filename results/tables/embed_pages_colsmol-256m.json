@@ -1,0 +1,8 @@
+{
+ "embedder": "colsmol-256m",
+ "hf_id": "vidore/colSmol-256M",
+ "dtype": "float32",
+ "namespace": "vemb:vidore/colSmol-256M",
+ "pages": 6344,
+ "seconds": 10362.3
+}

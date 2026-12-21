@@ -12,7 +12,7 @@ data/eval/review_progress.json
 data/eval/crops/
 models/
 # Results database: local until the real runs are final, then committed on purpose
-results/runs.duckdb
+# results/runs.duckdb is tracked: the 26 official runs are final (PROGRESS.md D32, D73)
 results/runs.duckdb-wal
 results/*.duckdb.wal
 results/tmp/

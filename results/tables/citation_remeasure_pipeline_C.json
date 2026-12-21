@@ -1,0 +1,27 @@
+{
+ "n": 150,
+ "answers_with_citations": 138,
+ "raw_citations": 206,
+ "forms": {
+  "bare": 174,
+  "tag": 28,
+  "other_wrapped": 0,
+  "no_id": 4
+ },
+ "citation_precision_exact": 0.8188405797101449,
+ "citation_precision_fixed": 0.9818840579710145,
+ "ungrounded_rate_exact": 0.17333333333333334,
+ "ungrounded_rate_fixed": 0.02666666666666667,
+ "no_answers": 0,
+ "same_answer_text_as_sweep": 122,
+ "compared_with_sweep": 150,
+ "cost_usd": 0.146883,
+ "arm": "pipeline_C",
+ "run_hash": "304e44739d48edfd",
+ "questions": 150,
+ "stopped": null,
+ "error": null,
+ "worst_case_per_question_usd": 0.005203,
+ "seconds": 1734.8,
+ "complete": true
+}

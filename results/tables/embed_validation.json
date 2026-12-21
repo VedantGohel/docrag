@@ -1,0 +1,66 @@
+{
+ "min_cosine": 0.9999,
+ "checks": {
+  "text bge-m3 (max_length 1024)": {
+   "what": "text bge-m3 (max_length 1024)",
+   "n": 400,
+   "not_cached": 0,
+   "min": 0.9999998807907104,
+   "mean": 1.0,
+   "passed": true
+  },
+  "text bge-small (max_length 1024)": {
+   "what": "text bge-small (max_length 1024)",
+   "n": 200,
+   "not_cached": 0,
+   "min": 0.9999998807907104,
+   "mean": 1.0,
+   "passed": true
+  },
+  "text e5-base (max_length 1024)": {
+   "what": "text e5-base (max_length 1024)",
+   "n": 200,
+   "not_cached": 0,
+   "min": 0.9999998807907104,
+   "mean": 1.0,
+   "passed": true
+  },
+  "pages colsmol-256m": {
+   "what": "pages colsmol-256m",
+   "n": 5,
+   "not_cached": 0,
+   "min": 1.0,
+   "mean": 1.0,
+   "passed": true
+  },
+  "pages colqwen2.5": {
+   "what": "pages colqwen2.5",
+   "n": 5,
+   "not_cached": 0,
+   "nonfinite": 0,
+   "cpu_fallback": 0,
+   "patch_count_mismatch": 0,
+   "min": 0.9999999403953552,
+   "mean": 0.9999999880790711,
+   "min_patch": 0.9999665021896362,
+   "threshold": 0.9999,
+   "passed": true
+  }
+ },
+ "superseded": {
+  "pages colqwen2.5 (float16 vs CPU float32)": {
+   "what": "pages colqwen2.5 (float16 vs CPU float32)",
+   "n": 5,
+   "not_cached": 0,
+   "nonfinite": 0,
+   "cpu_fallback": 0,
+   "patch_count_mismatch": 0,
+   "min": 0.9895315170288086,
+   "mean": 0.9938326358795166,
+   "min_patch": 0.04768487811088562,
+   "threshold": 0.995,
+   "passed": false
+  }
+ },
+ "passed": true
+}

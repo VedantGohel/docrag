@@ -1,0 +1,160 @@
+{
+  "overall": {
+    "n": 50,
+    "agree": 49,
+    "agreement": 0.98,
+    "agreement_ci95": [
+      0.895,
+      0.996
+    ],
+    "kappa": 0.959,
+    "confusion": {
+      "tp": 28,
+      "fp": 0,
+      "fn": 1,
+      "tn": 21
+    },
+    "labels": {
+      "author": {
+        "correct": 29,
+        "incorrect": 21
+      },
+      "judge": {
+        "correct": 28,
+        "incorrect": 22
+      }
+    },
+    "judge_precision": 1.0,
+    "judge_recall": 0.966,
+    "verdict": "acceptable (kappa >= 0.6)"
+  },
+  "families": {
+    "text pipelines": {
+      "n": 40,
+      "agree": 39,
+      "disagree": 1,
+      "agreement": 0.975,
+      "agreement_ci95": [
+        0.871,
+        0.996
+      ]
+    },
+    "vision arms": {
+      "n": 8,
+      "agree": 8,
+      "disagree": 0,
+      "note": "counts only (n < 10)"
+    },
+    "generator_alt": {
+      "n": 2,
+      "agree": 2,
+      "disagree": 0,
+      "note": "counts only (n < 10)"
+    }
+  },
+  "suggestions": {
+    "n": 50,
+    "kept": 50,
+    "changed": 0,
+    "changed_share": 0.0
+  },
+  "items_given_by_several_runs": 25,
+  "items_whose_runs_got_different_verdicts": 0,
+  "per_run": {
+    "base": {
+      "n": 2,
+      "agree": 2
+    },
+    "chart_none": {
+      "n": 1,
+      "agree": 1
+    },
+    "chart_vlm_table_summary": {
+      "n": 3,
+      "agree": 3
+    },
+    "chunking_fixed": {
+      "n": 2,
+      "agree": 2
+    },
+    "chunking_parent": {
+      "n": 2,
+      "agree": 1
+    },
+    "chunking_semantic": {
+      "n": 2,
+      "agree": 2
+    },
+    "embedder_bge_small": {
+      "n": 2,
+      "agree": 2
+    },
+    "generator_alt": {
+      "n": 2,
+      "agree": 2
+    },
+    "naive_baseline": {
+      "n": 3,
+      "agree": 3
+    },
+    "pipeline_B": {
+      "n": 2,
+      "agree": 2
+    },
+    "pipeline_C": {
+      "n": 3,
+      "agree": 3
+    },
+    "qt_hyde": {
+      "n": 3,
+      "agree": 3
+    },
+    "qt_multi_query": {
+      "n": 3,
+      "agree": 3
+    },
+    "qt_rewrite": {
+      "n": 3,
+      "agree": 3
+    },
+    "reranker_off": {
+      "n": 1,
+      "agree": 1
+    },
+    "retrieval_dense": {
+      "n": 3,
+      "agree": 3
+    },
+    "retrieval_sparse": {
+      "n": 3,
+      "agree": 3
+    },
+    "top_k_12": {
+      "n": 3,
+      "agree": 3
+    },
+    "top_k_3": {
+      "n": 3,
+      "agree": 3
+    },
+    "top_k_8": {
+      "n": 1,
+      "agree": 1
+    },
+    "vision_colqwen": {
+      "n": 3,
+      "agree": 3
+    }
+  },
+  "disagreements": [
+    {
+      "item": "c0202:84c826528ac9",
+      "qid": "c0202",
+      "run": "chunking_parent",
+      "gold": "95% and $25,494 million",
+      "predicted": "Franchised restaurants represented approximately 95% of McDonald's restaurants worldwide at December 31, 2023. Total Revenues for 2023 were $25.46 billion.",
+      "judge": "incorrect",
+      "author": "correct"
+    }
+  ]
+}

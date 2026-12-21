@@ -2,6 +2,30 @@
 
 [![ci](https://github.com/VedantGohel/docrag/actions/workflows/ci.yml/badge.svg)](https://github.com/VedantGohel/docrag/actions/workflows/ci.yml)
 
+**In short.** DocRAG answers questions about company annual reports (60 SEC 10-K filings from
+21 companies, 6,447 pages) and shows the table, chart or paragraph each answer comes from. It
+compares three ways of finding the right page: reading the parsed text (A), looking at page
+images (B), and both together (C). All three are tested on the same 150 questions, each checked
+by hand. Every number below links to the table it comes from.
+
+- **Pipeline C answers 76.0% of the questions correctly, against 54.7% for a naive baseline**
+  (Holm-corrected p < 0.001 over the three pipeline comparisons;
+  [`significance_vs_naive.md`](results/tables/significance_vs_naive.md),
+  [`runs_overview.md`](results/tables/runs_overview.md)).
+- **Changing pipeline B's page retriever from ColSmol-256M to ColQwen2.5 lifts it from 58.0% to
+  76.0%** (p < 0.001; [`significance.md`](results/tables/significance.md)).
+- **The LLM judge, which grades the free-text answers, agrees with the author on 98% of 50
+  sampled answers** (Cohen's kappa 0.959; [`judge_validation.md`](results/tables/judge_validation.md)).
+  The author kept the pre-screen's suggested label on all 50
+  ([how the labels were made](results/README.md#judge-validation-from-the-owners-labels)).
+
+![DocRAG demo: the answer $50,567 million, its cited table outlined on page 78](results/demo/demo.png)
+
+*A single live answer from the serving default (the top_k_12 arm) to goldset question c0216,
+taken in Session D at commit `d110f2b`. The answer, $50,567 million, matches the goldset. Its one
+citation, `MSFT_2025:p78:table1` (a gold element), is grounded and drawn on page 78 of
+Microsoft's fiscal 2025 10-K.*
+
 DocRAG answers questions over SEC 10-K filings whose answers live in prose, tables, or charts,
 and ships with an ablation harness that measures which design choices actually matter.
 Two retrieval pipelines are built and compared head to head, plus their fusion:
@@ -15,22 +39,85 @@ Two retrieval pipelines are built and compared head to head, plus their fusion:
 Every answer cites element ids that are programmatically verified against the retrieved set;
 ungrounded citations are reported as a metric, never dropped.
 
-![demo](docs/img/demo.png)
-*(screenshot placeholder — captured once the real index is built)*
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph offline["Built once, on a Kaggle GPU"]
+    pdf["60 filings (PDF)"] --> parse["Docling layout parse:<br/>text, tables, charts"]
+    parse --> enrich["tables as Markdown/HTML + summary;<br/>charts read by a VLM"]
+    enrich --> tidx["text index:<br/>BGE-M3 dense + BM25"]
+    pdf --> pages["page images"] --> pidx["page index:<br/>ColSmol-256M or ColQwen2.5,<br/>float32 page files"]
+  end
+  q["question"] --> a["A: hybrid search,<br/>RRF"]
+  q --> b["B: exact MaxSim<br/>over pages"]
+  tidx -.-> a
+  pidx -.-> b
+  a --> rr["cross-encoder<br/>rerank"]
+  a --> c["C: RRF fusion<br/>of A and B"]
+  b --> c
+  c --> rr
+  rr --> ans["answerer: Mistral Small<br/>(mistral-small-2603)"]
+  b --> ans
+  ans --> chk["citation check:<br/>cited ids vs shown ids"]
+  chk --> out["answer + cited regions"]
+  subgraph harness["Evaluation harness"]
+    gold["150 hand-checked questions"] --> score["numbers and yes/no by match;<br/>unanswerables by the refusal check;<br/>free text by the LLM judge"]
+    score --> tests["paired tests vs base and vs the naive baseline,<br/>Holm-corrected"]
+  end
+  out --> score
+```
+
+Pipeline A reranks its own candidates; pipeline B passes its pages straight to the answerer as
+images; pipeline C fuses both lists, then reranks. The 26 runs of the sweep change one design
+choice at a time (chunking, tables, charts, embedder, retrieval mode, reranker, query
+transform, pipeline, page retriever, top-k, answer model).
+
+## Reproduce
+
+| What | How | Hardware | Cost |
+|---|---|---|---|
+| Every table and figure from the stored results | `uv sync`, then `uv run docrag report` (reads `results/runs.duckdb`) | any CPU, no key | $0 |
+| The API on a tiny offline sample | `uv run docrag sample`, then `DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml uv run docrag serve` | any CPU, no key | $0 |
+| The whole evaluation: parse, embed, index, 26 runs, judge | the Kaggle sessions in [docs/KAGGLE.md](docs/KAGGLE.md), each `uv run docrag kaggle push <session>` and started from the Kaggle editor | Kaggle T4 x2 | $5.13 of metered API spend for the whole project so far: Google $1.00, Mistral $4.13 (`docrag spend`, 2026-12-21; [Limitations](#limitations-honest-list-updated-as-results-come-in)) |
+
+## Engineering notes
+
+- **A 47 GB memory blow-up, replaced by exact search over page files.** Embedded Qdrant reloaded
+  a page-index collection as Python lists, then float64 arrays: about 47 GB for ColSmol's
+  8.53 GB collection on a ~30 GB machine, so the OS killed the sweep ([PROGRESS.md](PROGRESS.md)
+  D58, D62). The page vectors now sit in float32 page files, searched with exact MaxSim over
+  memory-mapped windows (D63). Before the rerun, the page files gave the same top 10 as Qdrant on 20 of 20
+  questions with both page retrievers ([`results/README.md`](results/README.md)). In the sweep the
+  largest run peaked at 8,553 MB ([`run_processes.md`](results/tables/run_processes.md)).
+- **A citation bug, found by the live demo.** The demo screenshot showed a correct answer whose
+  citation was struck out as ungrounded: the model had copied the whole context tag
+  (`element_id=...`) and the verifier compared strings exactly ([PROGRESS.md](PROGRESS.md) D69).
+  The fix lives in the one function that the API and the evaluation share, with tests on the
+  real string. The sweep's citation metrics are disclosed as bounds
+  ([`citation_bug_bounds.md`](results/tables/citation_bug_bounds.md)); see Limitations.
+  Re-measured with new answers for four systems, citation precision is 0.975 to 1.000 with the
+  fixed check and 0.591 to 0.857 with the old exact check on the same answers
+  ([`citation_remeasure.md`](results/tables/citation_remeasure.md)).
+- **Run-to-run reproducibility.** Nine runs were repeated in two sessions: retrieval was
+  identical for all 1,350 questions, and the judge scored the 360 answers that were identical
+  in both the same. The answerer is not deterministic at temperature 0: accuracy moved by at
+  most one question of 150 per run
+  ([`reproducibility_run2_vs_run3.md`](results/reproducibility_run2_vs_run3.md)).
 
 ## Status
 
 | Phase | State |
 |---|---|
 | 0 Scaffold + environment | done |
-| 1 Corpus | done: 60 filings, 21 companies, 6,521 pages; manifest committed |
-| 2 Naive baseline + harness | code done; real run pending API keys and the goldset |
-| 3 Eval set | 259 candidates generated (Session E); review by the author in progress (`eval-review --target 150 --assist`: a pre-screen suggests, the author decides) |
-| 4 Parse-and-index | layout parse of the first PDFs done (Docling, 66,352 elements), kept as the fallback; the 60 filings are re-rendered with UTF-8 (6,447 pages) and their layout v3 parse runs on a Kaggle GPU (Session 0, docs/KAGGLE.md); real enrichment next (Session E) |
-| 5 Vision-native | code done; index build pending (ColSmol on CPU, document subset) |
-| 6 Retrieval / fusion / generation | code done; pipeline A smoke-tested on 3 real filings with stub models |
-| 7 Metrics, judge, ablations | code done; report pipeline tested on a synthetic results DB; runs pending keys + goldset |
-| 8 Deployment | API + demo page done; the API serves `configs/serve.yaml` (the top_k_12 arm) by default; the Docker image is built and smoke-tested in CI (no key: stub models and the offline sample) |
+| 1 Corpus | done: 60 filings, 21 companies, 6,447 pages in the UTF-8 re-render that every official run used (the first render had 6,521; PROGRESS.md D24, D34); manifest committed |
+| 2 Naive baseline + harness | done: the naive baseline is one of the 26 official runs |
+| 3 Eval set | done: 150 human-verified questions (`data/eval/goldset.jsonl`); a pre-screen suggested, the author decided every question (PROGRESS.md D53) |
+| 4 Parse-and-index | done: the 60 filings re-rendered with UTF-8 (6,447 pages) and parsed with Docling, layout v3 (`29c5c8b1ecc18fe4`, 64,883 elements), on a Kaggle GPU; enriched in Session E; text indexes built in Session B (docs/KAGGLE.md) |
+| 5 Vision-native | done: page indexes of ColSmol-256M (pipelines B and C) and ColQwen2.5 (the vision_colqwen arm), searched with exact MaxSim over float32 page files (PROGRESS.md D63) |
+| 6 Retrieval / fusion / generation | done: pipelines A, B and C ran in the sweep |
+| 7 Metrics, judge, ablations | done: 26 official runs (Session B runs 3 and 4), significance tests and judge validation; see "Headline results" |
+| 8 Deployment | API + demo page done; the API serves `configs/serve.yaml` (the top_k_12 arm) by default; the Docker image is built and smoke-tested in CI (no key: stub models and the offline sample); the demo screenshot comes from Session D |
 
 Corpus numbers: `results/tables/corpus_stats.md` (`docrag corpus-stats`). API workload and
 calendar: `results/tables/quota_plan.md` (`docrag quota-plan`). CPU time and disk for the
@@ -118,7 +205,7 @@ instead of hanging; `/health` is liveness and always answers.
 Ingestion has two stages. `.\make.ps1 ingest -Stub` (= `uv run docrag ingest --stub`) runs
 the first one without any API key: page rendering, Docling layout parsing and figure crops
 for every filing, written to `data/processed/layout/<layout_signature>/`. This is the
-expensive part (about 5.5 s/page, roughly 10 h for the 6,521-page corpus on a 4-core CPU).
+expensive part (about 5.5 s/page, roughly 10 h for the first render's 6,521 pages on a 4-core CPU).
 
 * **Resumable.** Each filing is saved as soon as it is parsed; re-running the same command
   skips filings that are already on disk, so the pass can be stopped and restarted freely.
@@ -178,8 +265,10 @@ the breakdown.
 
 `configs/serve.yaml` is the serving default: the `top_k_12` arm (pipeline A with 12 chunks
 to the answerer), the best measured configuration that needs no GPU page index. Its run
-hash is the `top_k_12` run's and it uses base's text index. It was chosen on the same 150 questions it was measured on (there is no held-out
-set), so its measured accuracy is an optimistic estimate.
+hash is the `top_k_12` run's and it uses base's text index. It was measured at 0.760
+accuracy, tied best with `pipeline_C` and `vision_colqwen` (`results/tables/runs_overview.md`),
+but it was chosen on the same 150 questions it was measured on (there is no held-out set), so
+0.760 is an optimistic estimate.
 `base.yaml` and the arms are unchanged (`tests/test_serving.py` pins all 26 run ids).
 `docrag serve --arm <arm>` (or `DOCRAG_ARM`; `base` for base.yaml) serves an arm and
 `DOCRAG_CONFIG` an overlay file; `/config` reports which one is served. A request the
@@ -211,15 +300,81 @@ billing or spend stop), 502 (a failed call) or 504 (no answer within
 | `docrag ablate [--dry-run]` | all arms, one factor at a time, with spend projection |
 | `docrag judge-validate` | the author's labels vs the LLM judge → Cohen's kappa |
 | `docrag chart-label` | chart ground truth → VLM hallucination rate by chart type |
+| `docrag chart-axis-score` | axis-read chart values vs the filing's own table (no API calls) |
 | `docrag report` | regenerate `results/tables` and `results/figures` deterministically |
 | `docrag serve` | FastAPI service + demo (serves `configs/serve.yaml` by default) |
 | `docrag sample` | Offline sample: three synthetic filings, stub models, no key |
 
 ## Headline results
 
-**[TBD]** — produced by `make report` after the ablation sweep. Tables are broken out by
-question category (text_lookup, table_lookup, chart_reading, multi_hop, numeric_computation,
-unanswerable). Judge-based numbers are reported together with the judge-validation kappa.
+*Results draft, not yet approved by the owner.* These are 26 runs on the human-verified goldset of
+150 questions, from two Kaggle sessions (`results/README.md`). The full write-up is in
+`docs/FINDINGS.md`. Every number here is copied from a table in `results/tables/` (built by
+`make report`); those tables are broken out by question category (text_lookup, table_lookup,
+chart_reading, multi_hop, numeric_computation, unanswerable). Pipelines are compared on page
+recall@5. "Significant" means Holm p < 0.05 within the comparison's own family.
+
+| run | what it is | page recall@5 | accuracy |
+|---|---|---|---|
+| naive_baseline | PyMuPDF text dump, fixed 512-token chunks, dense-only top-5, no reranking | 0.503 | 0.547 |
+| base (pipeline A) | parse-and-index: hybrid retrieval, reranker, charts read into tables | 0.739 | 0.667 |
+| pipeline_B | vision-native, ColSmol-256M page retriever | 0.482 | 0.580 |
+| vision_colqwen | pipeline B with ColQwen2.5 as the page retriever | 0.736 | 0.760 |
+| pipeline_C | fusion of A and B (ColSmol) | 0.764 | 0.760 |
+| top_k_12 | base, with 12 chunks passed to the answerer instead of 5 | 0.739 | 0.760 |
+
+- **Pipelines vs the naive baseline** (`significance_vs_naive.md`; Holm over the 3 pipelines).
+  - A and C find a gold page in the top 5 significantly more often: page recall@5 +0.236 and
+    +0.261, both with Holm p < 0.001.
+  - C also answers significantly more questions correctly: +0.213, Holm p < 0.001.
+  - A's accuracy gain, +0.120, is not significant (raw p 0.027, Holm p 0.055).
+  - B with ColSmol is no better than naive on page recall@5 (-0.021, p 0.775).
+- **ColSmol vs ColQwen2.5** (`significance.md`; a family of one, so raw p). ColQwen2.5 lifts
+  pipeline B by +0.254 on page recall@5 and +0.180 on accuracy (34 wins / 7 losses). Both have
+  p < 0.001.
+- **Single factors vs base** (`significance.md`; Holm over the 25 arms).
+  - No arm's accuracy differs significantly from base's.
+  - The largest differences, as raw p / Holm p:
+    - top_k_12: +0.093 (0.003 / 0.064);
+    - top_k_8: +0.073 (0.007 / 0.177);
+    - the VLM's chart tables plus its summary: +0.053, 8 wins / 0 losses (0.008 / 0.180);
+    - HyDE: -0.073 (0.043 / 0.866).
+  - Dense-only retrieval is the only single factor with a significant page recall@5 change:
+    -0.092 (Holm p 0.041).
+  - 19 arms are within the noise; `docs/FINDINGS.md` lists them.
+- **What the LLM judge scored** (`scoring_scope.md`).
+  - The judge scored 1,212 of the 3,900 answers (31%): the string answers that were neither a
+    refusal nor a no-answer. The rest were scored by tolerance match, match or the refusal
+    check.
+  - On 50 sampled judged answers, the judge agrees with the author on 49
+    (`judge_validation.md`): 98.0% (Wilson 95% CI 89.5% to 99.6%), Cohen's kappa 0.959.
+  - Pre-screen suggestions: the author kept 50 and changed 0 of 50 (0.0% changed).
+- **Provenance** (`results/README.md`).
+  - 11 runs come from `e61a6a7` (Session B run 3) and 15 from `0ead624` (run 4). Only the page
+    indexes changed between the two commits.
+  - Checked before run 4:
+    - the new page files returned embedded Qdrant's top 10 for 20 of 20 questions, with both
+      page retrievers (check 3b);
+    - base's retrieval was identical for 150 of 150 questions (check 3c).
+  - The answerer is not deterministic at temperature 0. The same run in two sessions moved by
+    at most one question of 150, so comparisons between run-4 arms and base carry about one
+    question of noise.
+
+Chart reading: on 34 hand-checked charts with printed data labels (6 types), 0 of 372 values were
+wrong (95% upper bound ≈ 0.8%, rule of three). That covers charts that print their values: 70 of the
+123 charts read, holding 45% of the values. The other 53, nearly all five-year shareholder-return
+graphs, have to be read off the axis. For 36 of them the filing prints the same values in a table
+beside the graph; against those tables, 93.4% of the VLM's 665 axis-read values fall within 2% (mean
+absolute error 0.7%, worst 5.8%). The remaining 17 (AbbVie, Costco, Alphabet, Meta, Nike) print no
+table and stay unmeasured. The axis-read errors grow with how far a value sits below the top of the
+chart's scale, not with which series sets that scale: the reads are off by a near-constant share of
+the chart's highest value (mean 0.34%, at most 1.4%), so values under about half of it are within 2%
+83% of the time against 100% above about 70% of it, which is why NVDA_2025, where NVIDIA's return
+stretches the axis about nine-fold over the Nasdaq-100, holds the largest errors (up to 5.8%,
+NVIDIA's own early points included).
+Sources: `results/tables/chart_hallucination.md` (printed labels, `docrag chart-label`) and
+`results/tables/chart_axis_read.md` (axis-read values vs the filings' tables, `docrag
+chart-axis-score`; PROGRESS.md D49). No API calls.
 
 ## Environment profile used for the committed results
 
@@ -232,24 +387,64 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
 
 ## Limitations (honest list, updated as results come in)
 
-* CPU-only profile: Docling uses TableFormer FAST mode; pipeline B uses ColSmol-256M rather
-  than ColQwen2.x and may be restricted to a document subset (`vision.max_docs`).
-* 10-K filings are chart-light: of 512 detected figures only 184 are large enough to be read
-  by the chart VLM (the rest are logos and signatures), 0-12 per filing, and 9 filings have
-  none. The chart-reading category rests on at most those 184 figures.
+* Page retrievers.
+  - Pipelines B and C use ColSmol-256M as the page retriever.
+  - ColQwen2.5 was run only as one extra arm of pipeline B (vision_colqwen), not in pipeline C.
+  - Docling's TableFormer runs in fast mode (PROGRESS.md D9).
+* 10-K filings are chart-light. The layout parse finds 407 figures in the 60 filings
+  (`results/tables/corpus_stats.md`), many of them logos and signatures. The chart VLM read 123
+  charts (PROGRESS.md D49), and the chart-reading category rests on those.
 * Three companies contribute two fiscal years instead of three: WMT and META (EDGAR's `recent`
   submissions window is capped) and MCD, which filled the gap. The corpus has 60 filings from
   21 companies.
-* Free tiers: the model ids and rate limits are unverified until `docrag check-models` runs
-  with keys and the limits are checked in the provider consoles; free-tier prompts may be used
-  by the providers for training (only public SEC filing content is sent, see the datasheet).
-* Single reviewer: the goldset, the chart labels and the judge-validation labels are verified by the
-  author alone. A pre-screening tool suggested decisions with evidence (`data/eval/prescreen.jsonl`);
-  every final decision is the author's (PROGRESS.md D53).
-* 54 of the 60 filings were first printed to PDF with a wrong character encoding, so apostrophes, quotes
-  and dashes appeared garbled in their page images. The parsed text is repaired on load
-  (`ingest.repair_mojibake`); the images are fixed by the re-parse above (PROGRESS.md D24, D34). Until it
-  has run, pipeline B, question generation and review see the garbled images.
+* Paid API tiers. Both providers billed every call (PROGRESS.md D38, D40).
+  - The project's whole API spend so far is $5.13 of the $19 cap, from the merged spend ledger
+    (`docrag spend`, 2026-12-21). The citation re-measure and the demo screenshot (Session D)
+    cost $0.45 of it.
+  - The "$0.4619" in `citation_remeasure.md` is the re-measure's cap accounting, not metered
+    spend: it counts 11 answers replayed from the session's own cache at their original cost.
+  - By provider: Google $1.00 and Mistral $4.13. Google's share includes an estimated $0.34 of
+    Gemini thinking tokens the meter missed (D46, D47).
+  - Only public SEC filing content is sent to the providers (see the datasheet).
+* Single reviewer.
+  - The goldset, the chart labels and the judge-validation labels are verified by the author
+    alone.
+  - A pre-screening tool suggested decisions with evidence; every final decision is the author's
+    (PROGRESS.md D53).
+  - For the judge-validation labels, the author kept the pre-screen's suggestion on all 50 items
+    (`results/tables/judge_validation.md`).
+* Answerer noise. The Mistral answerer is not deterministic at temperature 0. The same run
+  differed by at most one question of 150 between two sessions
+  (`results/reproducibility_run2_vs_run3.md`).
+* Citation metrics of the sweep (PROGRESS.md D69). The sweep's citation precision and
+  ungrounded-citation rate undercount grounded citations for the Mistral Small text arms.
+  - The verifier compared each cited string with the shown element ids exactly. The model often
+    copied the whole context tag (`element_id=...`) instead of the bare id, so a citation of an
+    element it had been shown counted as ungrounded. The fix came after the sweep.
+  - In the 21 pipeline A runs answered by Mistral Small (base and its arms), 26% to 44% of
+    citations were flagged. In pipeline B's two runs (page images) 10 of 348 were, and in
+    generator_alt (Mistral Large) 1 of 185.
+  - The official values stay in every table. Citation precision is a lower bound and the
+    ungrounded rate an upper bound. `results/tables/citation_bug_bounds.md` shows the other
+    bound per run: citation precision 0.985 to 1.000 if every answer whose citations were all
+    flagged was grounded.
+  - Accuracy, the retrieval metrics, the significance tests and the judge do not use citations
+    and are unaffected. No claim rests on the sweep's citation values.
+  - Re-measured after D69, with new answers (Session D, commit `d110f2b`; reported apart in
+    [`citation_remeasure.md`](results/tables/citation_remeasure.md), not replacing the official
+    values). base, top_k_12 (the serving default), naive_baseline and pipeline_C answered the
+    150 questions again, with no judge.
+    - With the fixed check, citation precision is 0.975 to 1.000 and the ungrounded rate 0.000
+      to 0.033.
+    - On the same new answers, the sweep's exact check gives citation precision 0.591 to 0.857
+      and an ungrounded rate of 0.120 to 0.387. Nearly all of the gap is the check.
+    - The new answers are not the sweep's: 114 to 131 of 150 have the sweep's text. Pipeline B's
+      two runs and generator_alt are barely affected and were not re-measured.
+* Encoding. 54 of the 60 filings were first printed to PDF with a wrong character encoding, so
+  apostrophes, quotes and dashes appeared garbled in their page images.
+  - The parsed text is repaired on load (`ingest.repair_mojibake`).
+  - The filings were re-rendered with UTF-8 and re-parsed before the questions were generated
+    and the page indexes were embedded (PROGRESS.md D24, D34).
 * Cross-document reasoning is out of scope (future work).
 * The Docker image is built and smoke-tested in CI with the stub models and the offline
   sample. A container with real models, keys and the full index has not been run (no

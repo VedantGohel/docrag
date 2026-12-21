@@ -1,0 +1,7 @@
+{
+ "path": "/kaggle/working/results/demo/demo.png",
+ "question": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment as of June 30, 2025?",
+ "answer": "$50,567 million",
+ "meta": "4562.8 ms \u00b7 $0.0008 \u00b7 1 citation(s), 0 ungrounded \u00b7 run 69f1d41182b637c2",
+ "run_hash": "69f1d41182b637c2"
+}

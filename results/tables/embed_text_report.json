@@ -1,0 +1,50 @@
+{
+ "rounds": [
+  {
+   "round": 1,
+   "pending_semantic_filings": 60,
+   "jobs": {
+    "bge-m3": {
+     "hf_id": "BAAI/bge-m3",
+     "max_length": 1024,
+     "texts": 118766,
+     "distinct_texts_of_its_indexes": 118766,
+     "seconds": 9437.1
+    },
+    "bge-small": {
+     "hf_id": "BAAI/bge-small-en-v1.5",
+     "max_length": 1024,
+     "texts": 25086,
+     "distinct_texts_of_its_indexes": 25086,
+     "seconds": 229.4
+    },
+    "e5-base": {
+     "hf_id": "intfloat/e5-base-v2",
+     "max_length": 1024,
+     "texts": 25086,
+     "distinct_texts_of_its_indexes": 25086,
+     "seconds": 654.6
+    }
+   }
+  },
+  {
+   "round": 2,
+   "pending_semantic_filings": 0,
+   "jobs": {
+    "bge-m3": {
+     "hf_id": "BAAI/bge-m3",
+     "max_length": 1024,
+     "texts": 16755,
+     "distinct_texts_of_its_indexes": 71251,
+     "seconds": 1102.6
+    }
+   }
+  },
+  {
+   "round": 3,
+   "pending_semantic_filings": 0,
+   "jobs": {}
+  }
+ ],
+ "complete": true
+}

@@ -9,7 +9,9 @@ import pytest
 from docrag.config import DEFAULT_BASE_CONFIG, load_config
 from docrag.eval import results_db
 from docrag.eval.chart_labels import (
+    AXIS_READ,
     compare_tables,
+    hand_verified,
     run_labeling,
     sample_charts,
     score_labels,
@@ -56,6 +58,42 @@ def test_score_labels_by_type() -> None:
     assert line["hallucination_rate"] == pytest.approx(0.5) and line["n_charts"] == 1
     pie = next(r for r in rows if r["chart_type"] == "pie")
     assert pie["hallucination_rate"] == 0.0 and pie["missing_rate"] == pytest.approx(0.5)
+
+
+def test_compare_tables_repeated_labels_all_compared() -> None:
+    """A label repeated across panels (one '2024' row per stacked bar) is compared row by row,
+    in order; keying by label alone would keep only the last row."""
+    truth = [["year", "a", "b"], ["2024", "1", "2"], ["2023", "3", "4"], ["2024", "5", "6"]]
+    s = compare_tables(truth, truth)
+    assert s["n_values"] == 6 and s["n_within_tol"] == 6
+    wrong_second = [["year", "a", "b"], ["2024", "1", "2"], ["2023", "3", "4"], ["2024", "5", "9"]]
+    s2 = compare_tables(wrong_second, truth)
+    assert s2["n_values"] == 6 and s2["n_wrong"] == 1
+
+
+def test_axis_read_entries_left_out_of_every_metric(tmp_path: Path) -> None:
+    printed = {
+        "doc_id": "D",
+        "chart_type": "pie",
+        "vlm_table": [["seg", "pct"], ["a", "50"], ["b", "50"]],
+        "truth_table": [["seg", "pct"], ["a", "50"], ["b", "50"]],
+    }
+    axis = {
+        "doc_id": "D",
+        "chart_type": "line",
+        "vlm_table": [["y", "v"], ["2023", "~10"], ["2024", "~99"]],
+        "truth_table": [["y", "v"], ["2023", "10"], ["2024", "15"]],
+        "verification": AXIS_READ,
+    }
+    labels = {"D:p1:figure0": printed, "D:p2:figure0": axis}
+    per_chart, rows = score_labels(labels)
+    assert [c["element_id"] for c in per_chart] == ["D:p1:figure0"]
+    assert [r["chart_type"] for r in rows] == ["pie"]
+    assert hand_verified(printed) and not hand_verified(axis)
+    md = write_results(labels, db_path=tmp_path / "r.duckdb", out_dir=tmp_path)
+    assert "1 hand-labeled charts" in md.read_text(encoding="utf-8")
+    stored = results_db.fetch_chart_hallucination(tmp_path / "r.duckdb")
+    assert [c["element_id"] for c in stored] == ["D:p1:figure0"]
 
 
 def test_chart_labeling_scripted(parsed_doc: ParsedDocument, tmp_path: Path) -> None:

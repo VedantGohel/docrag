@@ -1,6 +1,6 @@
 # Findings
 
-> **Status: results draft (branch `results-draft`), not yet approved by the owner.** The three
+> **Status: official results, frozen at the `v1.0-results` tag.** The three
 > headline findings and the chart-hallucination section are written from the ablation results in
 > `results/runs.duckdb`: 26 runs on the human-verified goldset of 150 questions. Every number
 > below is copied from a committed table in `results/tables/` (rebuilt by `make report`) or from

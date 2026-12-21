@@ -19,8 +19,12 @@ by hand. Every number below links to the table it comes from.
   The author kept the pre-screen's suggested label on all 50
   ([how the labels were made](results/README.md#judge-validation-from-the-owners-labels)).
 
-*The demo screenshot (a single live answer from the serving default, with its cited region
-drawn on the page) is added here after Session D runs.*
+![DocRAG demo: the answer $50,567 million, its cited table outlined on page 78](results/demo/demo.png)
+
+*A single live answer from the serving default (the top_k_12 arm) to goldset question c0216,
+taken in Session D at commit `d110f2b`. The answer, $50,567 million, matches the goldset. Its one
+citation, `MSFT_2025:p78:table1` (a gold element), is grounded and drawn on page 78 of
+Microsoft's fiscal 2025 10-K.*
 
 DocRAG answers questions over SEC 10-K filings whose answers live in prose, tables, or charts,
 and ships with an ablation harness that measures which design choices actually matter.
@@ -75,7 +79,7 @@ transform, pipeline, page retriever, top-k, answer model).
 |---|---|---|---|
 | Every table and figure from the stored results | `uv sync`, then `uv run docrag report` (reads `results/runs.duckdb`) | any CPU, no key | $0 |
 | The API on a tiny offline sample | `uv run docrag sample`, then `DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml uv run docrag serve` | any CPU, no key | $0 |
-| The whole evaluation: parse, embed, index, 26 runs, judge | the Kaggle sessions in [docs/KAGGLE.md](docs/KAGGLE.md), each `uv run docrag kaggle push <session>` and started from the Kaggle editor | Kaggle T4 x2 | $4.68 of metered API spend for the whole project so far: Google $1.00, Mistral $3.68 (`docrag spend`, 2026-12-20; [Limitations](#limitations-honest-list-updated-as-results-come-in)) |
+| The whole evaluation: parse, embed, index, 26 runs, judge | the Kaggle sessions in [docs/KAGGLE.md](docs/KAGGLE.md), each `uv run docrag kaggle push <session>` and started from the Kaggle editor | Kaggle T4 x2 | $5.13 of metered API spend for the whole project so far: Google $1.00, Mistral $4.13 (`docrag spend`, 2026-12-21; [Limitations](#limitations-honest-list-updated-as-results-come-in)) |
 
 ## Engineering notes
 
@@ -92,6 +96,9 @@ transform, pipeline, page retriever, top-k, answer model).
   The fix lives in the one function that the API and the evaluation share, with tests on the
   real string. The sweep's citation metrics are disclosed as bounds
   ([`citation_bug_bounds.md`](results/tables/citation_bug_bounds.md)); see Limitations.
+  Re-measured with new answers for four systems, citation precision is 0.975 to 1.000 with the
+  fixed check and 0.591 to 0.857 with the old exact check on the same answers
+  ([`citation_remeasure.md`](results/tables/citation_remeasure.md)).
 - **Run-to-run reproducibility.** Nine runs were repeated in two sessions: retrieval was
   identical for all 1,350 questions, and the judge scored the 360 answers that were identical
   in both the same. The answerer is not deterministic at temperature 0: accuracy moved by at
@@ -391,9 +398,10 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
   submissions window is capped) and MCD, which filled the gap. The corpus has 60 filings from
   21 companies.
 * Paid API tiers. Both providers billed every call (PROGRESS.md D38, D40).
-  - The project's whole API spend so far is $4.68 of the $19 cap, from the merged spend ledger
-    (`docrag spend`, 2026-12-20).
-  - By provider: Google $1.00 and Mistral $3.68. Google's share includes an estimated $0.34 of
+  - The project's whole API spend so far is $5.13 of the $19 cap, from the merged spend ledger
+    (`docrag spend`, 2026-12-21). The citation re-measure and the demo screenshot (Session D)
+    cost $0.45 of it.
+  - By provider: Google $1.00 and Mistral $4.13. Google's share includes an estimated $0.34 of
     Gemini thinking tokens the meter missed (D46, D47).
   - Only public SEC filing content is sent to the providers (see the datasheet).
 * Single reviewer.
@@ -419,11 +427,17 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
     bound per run: citation precision 0.985 to 1.000 if every answer whose citations were all
     flagged was grounded.
   - Accuracy, the retrieval metrics, the significance tests and the judge do not use citations
-    and are unaffected. No claim rests on citation precision until it is re-measured.
-  - Session D re-measures base, top_k_12 (the serving default), naive_baseline and pipeline_C
-    with new answers and the fixed check. They are reported apart, in
-    `results/tables/citation_remeasure.md` once it has run. Pipeline B's two runs and
-    generator_alt are barely affected and are not re-measured.
+    and are unaffected. No claim rests on the sweep's citation values.
+  - Re-measured after D69, with new answers (Session D, commit `d110f2b`; reported apart in
+    [`citation_remeasure.md`](results/tables/citation_remeasure.md), not replacing the official
+    values). base, top_k_12 (the serving default), naive_baseline and pipeline_C answered the
+    150 questions again, with no judge.
+    - With the fixed check, citation precision is 0.975 to 1.000 and the ungrounded rate 0.000
+      to 0.033.
+    - On the same new answers, the sweep's exact check gives citation precision 0.591 to 0.857
+      and an ungrounded rate of 0.120 to 0.387. Nearly all of the gap is the check.
+    - The new answers are not the sweep's: 114 to 131 of 150 have the sweep's text. Pipeline B's
+      two runs and generator_alt are barely affected and were not re-measured.
 * Encoding. 54 of the 60 filings were first printed to PDF with a wrong character encoding, so
   apostrophes, quotes and dashes appeared garbled in their page images.
   - The parsed text is repaired on load (`ingest.repair_mojibake`).

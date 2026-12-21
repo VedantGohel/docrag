@@ -1205,6 +1205,47 @@ Profile name: `cpu_api` (see `results/env.json`).
     to tick all three configured secrets. Session D needs only MISTRAL_API_KEY, so it now says
     so and names the other two as not needed.
 
+- **D74 (Session D's results: the demo screenshot and the citation re-measure; 2026-12-21)**
+  - **The run.** The owner started Session D from the editor (ADV-023).
+    - It ran from about 14:23 to 16:11 UTC on Kaggle T4 x2 at `d110f2b` (1.77 h), with only
+      MISTRAL_API_KEY attached.
+    - All 9 steps were ok. Mistral rate-limited some requests (HTTP 429); each succeeded on
+      retry.
+  - **The screenshot.** One live answer from the serving default (top_k_12) to goldset question
+    c0216.
+    - The answer, $50,567 million, matches the goldset's 50567.
+    - Its one citation, `MSFT_2025:p78:table1`, is a gold element; it is grounded and drawn on
+      the page.
+    - It took 4.6 s and cost $0.0008. The README shows it with the caption "a single live answer
+      from the serving default".
+  - **The re-measure.** base, top_k_12, naive_baseline and pipeline_C each answered the 150
+    questions again, with no judge. All four arms completed, with no stop.
+    - Fixed check: citation precision 0.986, 0.975, 1.000 and 0.982; ungrounded rate 0.027,
+      0.033, 0.000 and 0.027.
+    - The sweep's exact check on the same answers: 0.604, 0.591, 0.857 and 0.819; 0.380, 0.387,
+      0.120 and 0.173.
+    - Copied `element_id=` tags: 70 of 229 citations, 80 of 210, 19 of 171 and 28 of 206.
+    - 13 citations stay ungrounded under the fixed check. 11 are not element ids: 10 end in
+      `:table_summary`, an id form the model made up (the context shows a table's summary under
+      the table's own element id), and 1 names a page. The other 2, both top_k_12's, name real
+      elements that were not in the shown context.
+    - 114 to 131 of each arm's 150 answers have the sweep's text, so the values stand apart from
+      the official ones.
+  - **Spend.** The ledger's $0.4521 for the session is what was billed. The total is now
+    $5.1320 of $19: Google $1.0014, Mistral $4.1306.
+    - The re-measure's own total, $0.4619, counts 11 answers that the session replayed from its
+      content cache at their original cost: 10 prompts that were identical in two arms, and
+      c0216, which the demo had asked earlier.
+    - The ledger plus those 11 equals the re-measure plus the demo, to the micro-dollar. So no
+      answer came from the sweep's cache, and the cap counted the replays, which kept it on the
+      safe side.
+  - **Reported apart, on results-draft.**
+    - The README, FINDINGS and results/README give the re-measured values next to the
+      disclosure. The official values stay in every table.
+    - `results/demo/` and `results/tables/citation_remeasure*` are committed, the cited strings
+      included.
+    - The merge to main waits for the owner's approval.
+
 ## Phase log
 
 ### Phase 0 — Scaffold and environment

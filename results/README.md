@@ -70,11 +70,9 @@ Run-4-vs-base comparisons therefore carry cross-session answerer noise of about 
   - The database and run files keep only counts per answer, not the cited strings, so the
     official values cannot be recomputed without new answers.
   - Accuracy, the retrieval metrics, the significance tests and the judge do not use citations
-    and are unaffected. No claim rests on citation precision until it is re-measured.
-  - Session D re-measures base, top_k_12 (the serving default), naive_baseline and pipeline_C
-    with new answers and the fixed check. They are reported apart, in
-    `tables/citation_remeasure.md` once it has run. Pipeline B's two runs and
-    generator_alt are barely affected and are not re-measured.
+    and are unaffected. No claim rests on the sweep's citation values.
+  - Re-measured after D69, with new answers: see "Citation re-measure (Session D)" below.
+    Pipeline B's two runs and generator_alt are barely affected and were not re-measured.
 - **Significance.**
   - Each run is compared with base, paired on the same questions: exact McNemar test and a
     bootstrap 95% CI for accuracy, a sign-flip permutation test for the retrieval metrics.
@@ -108,8 +106,38 @@ Run-4-vs-base comparisons therefore carry cross-session answerer noise of about 
   results database, with figure code identical to `0ead624`'s. Rebuilding the tables the same
   way gives the same content (only the line endings differ on Windows). Since `b9d57cb` (D66) the
   report draws with Agg whatever `MPLBACKEND` says.
-- **Not in this draft.** Run 4's demo screenshot (step 5 was not run). Session D takes it
-  separately (D66). Its output stays apart from these results.
+- **The demo screenshot.** Run 4 did not take it (step 5 was not run). Session D took it
+  separately (D66), at commit `d110f2b`: `demo/demo.png`, with its question, answer and run in
+  `demo/demo.json`. It is one live answer, not a result.
+
+## Citation re-measure (Session D)
+
+`tables/citation_remeasure.md` and `.json` hold new answers to the 150 questions, made after the
+citation fix (PROGRESS.md D69, D71 to D74), with no judge. Session D ran at commit `d110f2b` on
+Kaggle T4 x2 (1.77 h, 2026-12-21). These are not the sweep's answers, so the values stand apart
+from the official ones and replace none of them.
+
+| arm | CitPrec fixed | CitPrec exact | Ungrnd fixed | Ungrnd exact | copied tags / citations |
+|---|---|---|---|---|---|
+| base | 0.986 | 0.604 | 0.027 | 0.380 | 70 / 229 |
+| top_k_12 (serving default) | 0.975 | 0.591 | 0.033 | 0.387 | 80 / 210 |
+| naive_baseline | 1.000 | 0.857 | 0.000 | 0.120 | 19 / 171 |
+| pipeline_C | 0.982 | 0.819 | 0.027 | 0.173 | 28 / 206 |
+
+- **Both checks on the same answers.** "exact" is the sweep's string comparison and "fixed" the
+  check since D69. The tags the model copied (`element_id=...`) explain nearly all of the gap.
+- **What stays ungrounded.** 13 citations under the fixed check (4, 5, 0 and 4).
+  - 11 are not element ids: 10 end in `:table_summary`, an id form the model made up (the
+    context shows a table's summary under the table's own element id), and 1 names a page
+    (`KO_2025:page:136`). These are the table's "no id" column.
+  - 2, both top_k_12's, name real elements that were not in the context it was shown.
+- **The cited strings are kept.** `tables/citation_remeasure_<arm>_answers.jsonl` has each
+  answer with its citations as the model wrote them, the form of each, and both checks.
+- **Not the sweep's text.** 118, 131, 114 and 122 of 150 answers have the sweep's text.
+- **Cost.** The table's $0.4619 counts 11 answers that the session replayed from its own content
+  cache at their original cost: 10 identical prompts in two arms, and c0216, which the demo had
+  asked earlier in the session. The spend ledger's $0.4521 for the whole session, the demo
+  included, is what was billed. None of the answers came from the sweep's cache.
 
 ## Judge validation (from the owner's labels)
 

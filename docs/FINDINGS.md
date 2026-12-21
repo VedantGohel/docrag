@@ -42,13 +42,18 @@ dump, fixed 512-token chunks, dense-only top-5, no reranking) anchors every comp
     ungrounded rate an upper bound. If every answer whose citations were all flagged was
     grounded, citation precision would be 0.985 to 1.000 in every run.
   - Accuracy, the retrieval metrics, the significance tests and the judge do not use citations
-    and are unaffected. No finding below rests on citation precision; none will until it is
-    re-measured.
-  - Session D re-measures base, top_k_12 (the serving default), naive_baseline and pipeline_C
-    with new answers and the fixed check. They are reported apart, in Session D's
-    `citation_remeasure.md` (written by `docrag cite-remeasure`, not by the report) once it
-    has run. Pipeline B's two runs and generator_alt are barely affected and are not
-    re-measured.
+    and are unaffected. No finding below rests on the sweep's citation values.
+  - Re-measured after D69, with new answers (Session D, commit `d110f2b`; reported apart in
+    `citation_remeasure.md`, written by `docrag cite-remeasure`, not by the report).
+    base, top_k_12 (the serving default), naive_baseline and pipeline_C answered the 150
+    questions again, with no judge.
+    - With the fixed check, citation precision is 0.975 to 1.000 and the ungrounded rate 0.000
+      to 0.033.
+    - On the same new answers, the sweep's exact check gives citation precision 0.591 to 0.857
+      and an ungrounded rate of 0.120 to 0.387. Nearly all of the gap is the check.
+    - The new answers are not the sweep's (114 to 131 of 150 have the sweep's text), so these
+      values stand apart from the official ones. Pipeline B's two runs and generator_alt are
+      barely affected and were not re-measured.
 
 ## How the comparisons are tested
 

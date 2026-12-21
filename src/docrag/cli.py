@@ -6,6 +6,7 @@ optional runtime dependencies (models, API keys) are configured.
 
 from __future__ import annotations
 
+import functools
 import json
 import sys
 from datetime import datetime
@@ -895,13 +896,16 @@ def preview_latency_cmd(
     from docrag.demo_shot import wait_ready
     from docrag.eval.runner import load_goldset
     from docrag.offload.common import write_json
-    from docrag.preview_latency import SAMPLE_QUESTIONS, markdown, measure
+    from docrag.preview_latency import SAMPLE_QUESTIONS, get_json, markdown, measure
 
     health = wait_ready(url, ready_timeout, poll_s=1.0)
     qs = SAMPLE_QUESTIONS
     if goldset is not None:
         qs = [g.question for g in load_goldset(goldset)][:questions]
-    res = measure(url, qs, n=n, warmup=warmup)
+    # the untimed first previews may load the embedder: they get the ready timeout (D78)
+    res = measure(
+        url, qs, n=n, warmup=warmup, warm_get=functools.partial(get_json, timeout=ready_timeout)
+    )
     text = markdown(res, label, health.get("run_hash"))
     if out is not None:
         write_json(

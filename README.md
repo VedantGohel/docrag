@@ -279,6 +279,10 @@ but it was chosen on the same 150 questions it was measured on (there is no held
 model side cannot serve gets a status and the reason: 503 (a missing key, named; a quota,
 billing or spend stop), 502 (a failed call) or 504 (no answer within
 `DOCRAG_ANSWER_TIMEOUT_S`, default 120 s); the demo page shows it.
+With `DOCRAG_WARM_UP=1` the service runs one retrieval before it reports ready, so the first
+question does not wait for the embedder and reranker to load. The warm-up calls no paid model
+(it is skipped when a query transform would call one), and `/health` reports how long it took
+(`warm_up_s`). It is off by default; the README animation's recording turns it on (D78).
 
 ### The demo page
 

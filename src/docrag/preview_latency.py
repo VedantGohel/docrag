@@ -52,23 +52,27 @@ def measure(
     warmup: int = 3,
     get: Callable[[str], dict[str, Any]] = get_json,
     clock: Callable[[], float] = time.perf_counter,
+    warm_get: Callable[[str], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Time ``n`` previews (the typed queries, repeated as needed) after ``warmup`` untimed
-    ones. Raises if an answer is not a search-only preview or the server counted fewer."""
+    ones. Raises if an answer is not a search-only preview or the server counted fewer.
+
+    The untimed ones go through ``warm_get`` (default ``get``): give it a long timeout, since
+    on a server started without its warm-up the first preview loads the embedder (D78)."""
     queries = typing_queries(questions)
     if not queries or n < 1:
         raise ValueError("nothing to time: no question with three or more words, or n < 1")
 
-    def one(q: str) -> float:
+    def one(q: str, fetch: Callable[[str], dict[str, Any]] = get) -> float:
         t0 = clock()
-        d = get(f"{url}/retrieve?" + urllib.parse.urlencode({"q": q}))
+        d = fetch(f"{url}/retrieve?" + urllib.parse.urlencode({"q": q}))
         dt = (clock() - t0) * 1000
         if not d.get("search_only") or "pages" not in d:
             raise RuntimeError(f"unexpected /retrieve answer for {q!r}: {d}")
         return dt
 
     for q in queries[:warmup]:
-        one(q)
+        one(q, warm_get or get)
     before = get(f"{url}/metrics")
     client = [one(queries[i % len(queries)]) for i in range(n)]
     after = get(f"{url}/metrics")

@@ -46,6 +46,7 @@ def client(corpus: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch):  # type:
 def test_health_and_config(client: TestClient) -> None:
     h = client.get("/health").json()
     assert h["status"] == "ok" and h["ready"] is True and h["qdrant"] is True
+    assert h["warm_up_s"] is None  # only with DOCRAG_WARM_UP (D78)
     c = client.get("/config").json()
     assert c["run_hash"] == h["run_hash"] and c["config"]["pipeline"] == "A"
     assert "x-request-id" in client.get("/health").headers

@@ -315,6 +315,7 @@ async def health() -> dict[str, Any]:
         "run_hash": state.cfg.run_hash() if state.cfg else None,
         "uptime_s": round(time.time() - state.started_at, 1),
         "stub": state.stub,
+        "warm_up_s": state.warm_up_s,
     }
 
 

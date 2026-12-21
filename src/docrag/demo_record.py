@@ -17,6 +17,7 @@ One answer is generated, so it costs one generator call; the previews cost nothi
 
 from __future__ import annotations
 
+import functools
 import shutil
 import subprocess
 import sys
@@ -234,15 +235,22 @@ def record(
     ``demo.gif``, ``demo_record.json`` and ``preview_latency.{json,md}`` to ``out_dir``."""
     from docrag.demo_shot import served
     from docrag.offload.common import write_json
-    from docrag.preview_latency import markdown, measure
+    from docrag.preview_latency import get_json, markdown, measure
 
     out_dir.mkdir(parents=True, exist_ok=True)
     info: dict[str, Any] = {"question": "".join(typed), "phrases": [p.strip() for p in typed]}
-    with served(port, arm, ready_timeout_s) as (url, health):
+    # The server retrieves once before it reports ready (no model call), so neither the timed
+    # previews nor the recorded answer wait for the embedder or reranker to load (D78).
+    with served(port, arm, ready_timeout_s, warm_up=True) as (url, health):
         run_hash = health.get("run_hash")
         info["run_hash"] = run_hash
+        info["warm_up_s"] = health.get("warm_up_s")
         if latency_n > 0 and latency_questions:
-            lat = {**measure(url, latency_questions, n=latency_n), "label": latency_label}
+            warm_get = functools.partial(get_json, timeout=ready_timeout_s)
+            lat = {
+                **measure(url, latency_questions, n=latency_n, warm_get=warm_get),
+                "label": latency_label,
+            }
             write_json(out_dir / "preview_latency.json", {**lat, "run_hash": run_hash})
             (out_dir / "preview_latency.md").write_text(
                 markdown(lat, latency_label, run_hash), encoding="utf-8"

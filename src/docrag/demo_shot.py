@@ -9,6 +9,7 @@ server is stopped afterwards. One real answer is generated, so it costs one gene
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -55,14 +56,16 @@ def wait_ready(url: str, timeout_s: float, poll_s: float = 3.0) -> dict[str, Any
 
 @contextmanager
 def served(
-    port: int, arm: str | None = None, ready_timeout_s: float = 900
+    port: int, arm: str | None = None, ready_timeout_s: float = 900, warm_up: bool = False
 ) -> Iterator[tuple[str, dict[str, Any]]]:
-    """``docrag serve`` on a local port until the block ends: (its URL, its ready /health)."""
+    """``docrag serve`` on a local port until the block ends: (its URL, its ready /health).
+    With ``warm_up`` it retrieves once before it reports ready (``DOCRAG_WARM_UP``, D78)."""
     url = f"http://127.0.0.1:{port}"
     cmd = [sys.executable, "-m", "docrag", "serve", "--host", "127.0.0.1", "--port", str(port)]
     if arm:
         cmd += ["--arm", arm]
-    server = subprocess.Popen(cmd)
+    env = {**os.environ, "DOCRAG_WARM_UP": "1"} if warm_up else None
+    server = subprocess.Popen(cmd, env=env)
     try:
         yield url, wait_ready(url, ready_timeout_s)
     finally:

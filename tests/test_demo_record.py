@@ -112,11 +112,17 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     @contextmanager
-    def served(port: int, arm: str | None, ready_timeout_s: float) -> Iterator[Any]:
-        yield "http://127.0.0.1:1", {"ready": True, "run_hash": "abc123"}
+    def served(
+        port: int, arm: str | None, ready_timeout_s: float, warm_up: bool = False
+    ) -> Iterator[Any]:
+        # D78: the server warms up before it is ready, so nothing recorded waits for a load
+        assert warm_up is True
+        yield "http://127.0.0.1:1", {"ready": True, "run_hash": "abc123", "warm_up_s": 41.5}
 
-    def measure(url: str, questions: list[str], n: int) -> dict[str, Any]:
+    def measure(url: str, questions: list[str], n: int, warm_get: Any = None) -> dict[str, Any]:
         assert (questions, n) == (["a b c d"], 7)
+        # the untimed previews may load a model: they wait as long as the server's start
+        assert warm_get.keywords == {"timeout": 900}
         return {
             "requests": 7,
             "distinct_queries": 2,
@@ -148,6 +154,7 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     assert saved == info
     assert saved["question"] == "a b c d" and saved["phrases"] == ["a b c", "d"]
     assert saved["run_hash"] == "abc123" and saved["video"]["typed"] == ["a b c", " d"]
+    assert saved["warm_up_s"] == 41.5
     assert saved["preview_latency"] == {
         "requests": 7,
         "client_p50_ms": 40.0,

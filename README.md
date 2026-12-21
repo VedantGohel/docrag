@@ -307,7 +307,7 @@ billing or spend stop), 502 (a failed call) or 504 (no answer within
 
 ## Headline results
 
-*Results draft, not yet approved by the owner.* These are 26 runs on the human-verified goldset of
+*Official results, frozen at the `v1.0-results` tag.* These are 26 runs on the human-verified goldset of
 150 questions, from two Kaggle sessions (`results/README.md`). The full write-up is in
 `docs/FINDINGS.md`. Every number here is copied from a table in `results/tables/` (built by
 `make report`); those tables are broken out by question category (text_lookup, table_lookup,

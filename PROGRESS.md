@@ -1242,6 +1242,18 @@ Profile name: `cpu_api` (see `results/env.json`).
       included.
     - The merge to main waits for the owner's approval.
 
+- **D75 (the official results are merged and frozen at the `v1.0-results` tag; 2026-12-21)**
+  - **The merge.** The owner approved it. PR #8 merged `results-draft` into main with a merge
+    commit (`0d615e4`), so the branch's history stays as it was.
+  - **The wording.** The README's headline results and FINDINGS' status line said "results
+    draft, not yet approved". They now say "official results, frozen at the `v1.0-results`
+    tag".
+  - **The tag.** `v1.0-results` marks main after that wording change. Its GitHub release lists
+    the headline results, their tables and the metered spend. Work after the tag (the live
+    search preview, the README animation) does not change any table, run or evaluation path.
+  - **No hosted demo.** A public live demo would cost money to host, so there is none. The
+    README says how to run the demo locally or in Docker on the offline sample.
+
 ## Phase log
 
 ### Phase 0 — Scaffold and environment

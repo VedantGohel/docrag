@@ -51,7 +51,7 @@ RUNS_FAILED_CODE = 5
 PREFLIGHT_FAIL_CODE = 6
 # Steps that must not spend: run without any API key in their environment (D63), so a call
 # they should not make fails instead of being paid for
-KEYLESS_COMMANDS = frozenset({"index", "preflight"})
+KEYLESS_COMMANDS = frozenset({"index", "preflight", "thumbs"})
 # Where the page-index build reads the declared page sources (index/vision_index.py)
 PAGE_SOURCES_ENV = "DOCRAG_PAGE_SOURCES"
 RESUME_RUNS_ENV = "DOCRAG_RESUME_RUNS"  # eval/preflight.py checks the restored runs again

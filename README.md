@@ -334,6 +334,7 @@ The page at `/` previews the search while you type and answers only when you pre
 | `docrag serve` | FastAPI service + demo (serves `configs/serve.yaml` by default) |
 | `docrag thumbs [--width 300] [--workers 4] [--limit N]` | 300-px WebP page thumbnails for the demo's search preview (made once; existing ones are kept) |
 | `docrag preview-latency [--url U] [--n 200] [--goldset G]` | time the search preview (`/retrieve`) on a running server as the page asks it while someone types; p50/p95/max, no model call |
+| `docrag demo-record [--phrase P ...] [--latency-n N] [--install]` | serve the demo, time its search preview, then record it typing a question phrase by phrase and answering it: `results/demo/demo.gif` of at most 8 MB (one answer call; ffmpeg) |
 | `docrag sample` | Offline sample: three synthetic filings, stub models, no key |
 
 ## Headline results

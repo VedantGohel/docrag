@@ -86,6 +86,8 @@
   .box-label { position: absolute; transform: translateY(calc(-100% - 5px)); padding: 3px 8px; border-radius: 6px; font: 600 11.5px var(--sans); white-space: nowrap; pointer-events: none; }
   .box-label.preview { background: var(--surface); color: var(--hl-stroke); border: 1.5px dashed var(--hl-stroke); }
   .box-label.cited { background: var(--hl-active-stroke); color: #fff; }
+  /* a box at the very top of the page: its label goes inside it, where it cannot be clipped */
+  .box-label.inside { transform: translate(5px, 5px); }
   .pages { display: flex; gap: 6px; align-items: center; margin-left: auto; }
   .pages button { padding: 4px 9px; font-size: 12px; background: transparent; color: var(--ink-2); border: 1px solid var(--line); }
   .pages button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
@@ -416,7 +418,7 @@
       r.setAttribute('class', bx.cls + (bx.draw && !REDUCED ? ' draw' : ''));
       r.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(r);
       if (bx.label) {
-        const l = document.createElement('div'); l.className = `box-label ${bx.cls.split(' ')[0]}`; l.textContent = bx.label;
+        const l = document.createElement('div'); l.className = `box-label ${bx.cls.split(' ')[0]}${b.t < 0.05 ? ' inside' : ''}`; l.textContent = bx.label;
         l.style.left = `${b.l * 100}%`; l.style.top = `${b.t * 100}%`; v.appendChild(l);
       }
     }
@@ -424,7 +426,8 @@
 
   function scrollToBox(wrap, img, boxes) {
     if (!boxes.length || !img || !img.clientHeight) return;
-    const y = boxes[0].bbox.t * img.clientHeight;
+    const target = boxes.find((bx) => bx.cls.includes('active')) || boxes[0];   // the cited one
+    const y = target.bbox.t * img.clientHeight;
     wrap.scrollTo({ top: Math.max(0, y - 90), behavior: REDUCED ? 'auto' : 'smooth' });
   }
 

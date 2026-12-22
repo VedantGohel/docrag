@@ -213,12 +213,12 @@ D87). The official results keep both.
   61). It is the one question in the goldset that the pre-screen had suggested rejecting. 23 of the
   26 runs answered with a number within 0.2% of the filing's and were counted wrong; the 3 that
   refused (pipeline_B, reranker_off, retrieval_sparse) were counted right.
-- *The numeric check misses some right answers*, because it reads only the last number and does
-  not convert units. Eight of generator_alt's longer answers state the right value and then another
-  number, and were counted wrong. Its accuracy, 63.3%, is therefore too low: with those eight it
-  would be 68.7%. On c0141, whose gold answer is 2.0 percentage points, 23 other runs answered "200
-  basis points", as the filing's text puts it, and were counted wrong. The opposite did not
-  happen: in every numeric answer counted right, the first number is right too.
+- *The numeric check misses some right answers*, because it reads only the last number and converts
+  no unit beyond the four factors above. Eight of generator_alt's longer answers state the right
+  value and then another number, and were counted wrong. Its accuracy, 63.3%, is therefore too low:
+  with those eight it would be 68.7%. On c0141, whose gold answer is 2.0 percentage points, 23 other
+  runs answered "200 basis points", as the filing's text puts it, and were counted wrong. The
+  opposite did not happen: in every numeric answer counted right, the first number is right too.
 - *Effect.* With all of this corrected, generator_alt gains 9 of the 150 questions and every other
   run gains between 0 and 2. No accuracy comparison becomes significant or stops being significant.
   The closest is top_k_12 against base, with Holm p 0.064 before and after. With a tolerance of

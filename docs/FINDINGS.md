@@ -24,7 +24,7 @@ dump, fixed 512-token chunks, dense-only top-5, no reranking) anchors every comp
     questions.
 - **Cross-session noise** (`results/reproducibility_run2_vs_run3.md`).
   - The same 9 runs repeated in two sessions had identical retrieval.
-  - The judge gave the same score to all 360 answers that were identical in both sessions.
+  - The judge gave the same score to all 360 identical answers that it scored in both sessions.
   - The Mistral answerer is not deterministic at temperature 0, so accuracy per run moved by at
     most one question of 150 (-0.007 to +0.007).
   - The run-4 arms are compared with base, which comes from run 3, so they carry this noise.
@@ -165,8 +165,8 @@ The two pipelines are strong on different categories (descriptive, not tested):
 | vision_colqwen higher on | chart_reading (0.868 vs 0.737), numeric_computation (0.800 vs 0.600) | numeric_computation (0.933 vs 0.533), multi_hop (0.727 vs 0.409) |
 | vision_colqwen lower on | text_lookup (0.467 vs 0.733) | text_lookup (0.733 vs 0.933) |
 
-Passing pages as images roughly doubles the prompt. Input tokens per query are 6,396 for
-vision_colqwen and 6,831 for pipeline_B, against 3,425 for base (`systems.md`).
+Passing whole pages, as images with their PDF text, roughly doubles the prompt. Input tokens per
+query are 6,396 for vision_colqwen and 6,831 for pipeline_B, against 3,425 for base (`systems.md`).
 
 page recall@5:
 
@@ -280,8 +280,8 @@ representation and text embedder is within 0.027 of base.
 generator_alt (Mistral Large 4 as the answerer) includes its 2 no-answers, scored incorrect
 (`results/README.md`). Its difference is also too low, because the numeric check counted eight of
 its right answers as wrong. With the known scoring errors corrected it is +0.013 (11 / 9, raw p
-0.824). So the sweep does not show that the larger model answers worse than Mistral Small.
-Source: `results/tables/significance.md`.
+0.824; PROGRESS.md D87). So the sweep does not show that the larger model answers worse than Mistral
+Small. Source of the table: `results/tables/significance.md`.
 
 ## VLM chart-reading hallucination (headline study)
 
@@ -324,7 +324,8 @@ below the top of the chart's scale, not with which series sets that scale: the r
 near-constant share of the chart's highest value (mean 0.34%, at most 1.4%), so values under about
 half of it are within 2% 83% of the time against 100% above about 70% of it, which is why NVDA_2025,
 where NVIDIA's return stretches the axis about nine-fold over the Nasdaq-100, holds the largest
-errors (up to 5.8%, NVIDIA's own early points included).
+single error (5.8%). Johnson & Johnson's ten-year graph (JNJ_2023) holds 26 of the 44 errors above
+2%.
 Sources: `results/tables/chart_hallucination.md` (printed labels, `docrag chart-label`) and
 the table `docrag chart-axis-score` writes (`chart_axis_read.md`: axis-read values vs the filings'
 tables; PROGRESS.md D49). No API calls.

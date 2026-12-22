@@ -7,8 +7,8 @@
 compares three ways of finding the right page: reading the parsed text (A), looking at page
 images (B), and both together (C). All three are tested on the same 150 questions, drafted by an
 LLM, pre-screened by another, and each verified by the author
-([how](docs/METHODOLOGY.md#3-evaluation-set-construction)). Every number below links to the table
-it comes from.
+([how](docs/METHODOLOGY.md#3-evaluation-set-construction)). Each evaluation result below links to
+its table.
 
 - **Pipeline C answers 76.0% of the questions correctly, against 54.7% for a naive baseline**
   (Holm-corrected p < 0.001 over the three pipeline comparisons;
@@ -18,7 +18,8 @@ it comes from.
   5 passages is not significant after correction (Holm p 0.535), and neither is A's own gain from 5
   to 12 (Holm p 0.064; [`significance.md`](results/tables/significance.md)).
 - **Changing pipeline B's page retriever from ColSmol-256M to ColQwen2.5 lifts it from 58.0% to
-  76.0%** (p < 0.001; [`significance.md`](results/tables/significance.md)).
+  76.0%** (p < 0.001; [`significance.md`](results/tables/significance.md),
+  [`runs_overview.md`](results/tables/runs_overview.md)).
 
 ![DocRAG demo: a question about Microsoft's 10-K is typed, the closest filing pages follow the typing, then the answer $50,567 million appears with its source table outlined in red on page 78](results/demo/demo.gif)
 
@@ -43,10 +44,10 @@ Two retrieval pipelines are built and compared head to head, plus their fusion:
 | Pipeline | What it does |
 |---|---|
 | **A. Parse-and-index** | Docling layout parsing → typed elements; tables as Markdown + HTML + LLM summary; charts read by a VLM into structured data tables; text chunking (4 strategies); BGE-M3 dense + BM25 hybrid with RRF; cross-encoder reranking; query transforms |
-| **B. Vision-native** | Page images embedded with a late-interaction retriever (ColSmol-256M; ColQwen2.5 in the vision_colqwen arm), stored as float32 page files and searched with exact MaxSim (PROGRESS.md D63); pages passed as images to the answerer |
+| **B. Vision-native** | Page images embedded with a late-interaction retriever (ColSmol-256M; ColQwen2.5 in the vision_colqwen arm), stored as float32 page files and searched with exact MaxSim (PROGRESS.md D63); pages passed to the answerer as images with their PDF text |
 | **C. Fusion** | A's and B's candidate lists fused with RRF before reranking |
 
-Every answer cites element ids that are programmatically verified against the retrieved set;
+Answers cite element ids, which are programmatically verified against the retrieved set;
 ungrounded citations are reported as a metric, never dropped.
 
 ## How it works
@@ -78,18 +79,18 @@ flowchart LR
   out --> score
 ```
 
-Pipeline A reranks its own candidates; pipeline B passes its pages straight to the answerer as
-images; pipeline C fuses both lists, then reranks. The 26 runs of the sweep change one design
-choice at a time (chunking, tables, charts, embedder, retrieval mode, reranker, query
-transform, pipeline, page retriever, top-k, answer model).
+Pipeline A reranks its own candidates; pipeline B passes its pages straight to the answerer, as
+images with their PDF text; pipeline C fuses both lists, then reranks. Apart from the naive
+baseline, the runs of the sweep change one design choice at a time (chunking, tables, charts,
+embedder, retrieval mode, reranker, query transform, pipeline, page retriever, top-k, answer model).
 
 ## Reproduce
 
 | What | How | Hardware | Cost |
 |---|---|---|---|
-| Every table and figure from the stored results | `uv sync`, then `uv run docrag report` (reads `results/runs.duckdb`) | any CPU, no key | $0 |
+| The result tables and figures from the stored runs | `uv sync`, then `uv run docrag report` (reads `results/runs.duckdb`) | any CPU, no key | $0 |
 | The API on a tiny offline sample | `uv run docrag sample`, then `DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml uv run docrag serve` | any CPU, no key | $0 |
-| The whole evaluation: parse, embed, index, 26 runs, judge | the Kaggle sessions in [docs/KAGGLE.md](docs/KAGGLE.md), each `uv run docrag kaggle push <session>` and started from the Kaggle editor | Kaggle T4 x2 | $5.136 of API spend for the whole project so far, $0.34 of it an estimate: Google $1.001, Mistral $4.135 (`docrag spend`, 2026-12-22; [Limitations](#limitations-honest-list-updated-as-results-come-in)) |
+| The whole evaluation: parse, embed, index, 26 runs, judge | the Kaggle sessions in [docs/KAGGLE.md](docs/KAGGLE.md), each with `uv run docrag kaggle push <session>`: with `--run` if it needs no API key, otherwise started from the Kaggle editor | Kaggle T4 x2 | $5.136 of API spend for the whole project so far, $0.34 of it an estimate: Google $1.001, Mistral $4.135 (`docrag spend`, 2026-12-22; [Limitations](#limitations-honest-list)) |
 
 ## Engineering notes
 
@@ -97,9 +98,10 @@ transform, pipeline, page retriever, top-k, answer model).
   a page-index collection as Python lists, then float64 arrays: about 47 GB for ColSmol's
   8.53 GB collection on a ~30 GB machine, so the OS killed the sweep ([PROGRESS.md](PROGRESS.md)
   D58, D62). The page vectors now sit in float32 page files, searched with exact MaxSim over
-  memory-mapped windows (D63). Before the rerun, the page files gave the same top 10 as Qdrant on 20 of 20
-  questions with both page retrievers ([`results/README.md`](results/README.md)). In the sweep the
-  largest run peaked at 8,553 MB ([`run_processes.md`](results/tables/run_processes.md)).
+  memory-mapped windows (D63). Before the rerun, the page files of two filings gave the same top 10
+  as Qdrant on 20 of 20 questions with both page retrievers
+  ([`results/README.md`](results/README.md)). In the rerun the largest run peaked at 8,553 MB
+  ([`run_processes.md`](results/tables/run_processes.md)).
 - **A citation bug, found by the live demo.** The demo screenshot showed a correct answer whose
   citation was struck out as ungrounded: the model had copied the whole context tag
   (`element_id=...`) and the verifier compared strings exactly ([PROGRESS.md](PROGRESS.md) D69).
@@ -110,9 +112,9 @@ transform, pipeline, page retriever, top-k, answer model).
   fixed check and 0.591 to 0.857 with the old exact check on the same answers
   ([`citation_remeasure.md`](results/tables/citation_remeasure.md)).
 - **Run-to-run reproducibility.** Nine runs were repeated in two sessions: retrieval was
-  identical for all 1,350 questions, and the judge scored the 360 answers that were identical
-  in both the same. The answerer is not deterministic at temperature 0: accuracy moved by at
-  most one question of 150 per run
+  identical for all 1,350 questions, and the judge gave the same score to all 360 identical
+  answers that it scored in both. The answerer is not deterministic at temperature 0: up to six
+  verdicts per run changed, and accuracy moved by at most one question of 150
   ([`reproducibility_run2_vs_run3.md`](results/reproducibility_run2_vs_run3.md)).
 
 ## Status
@@ -145,9 +147,9 @@ auto recharge off (D40); its free mode "doesn't include API access" ([usage and
 limits](https://docs.mistral.ai/admin/billing-usage/usage-limits)). Its roles carry its list
 prices. One spend ledger meters every call, per model family, and is merged across the development
 laptop and the Kaggle sessions, so `DOCRAG_SPEND_CEILING_USD` (total) and
-`DOCRAG_SPEND_CEILING_BY_FAMILY_USD` (`{"google": 11, "mistral": 8}`: each provider's credit,
-minus room for tax) are global. A provider's "payment required" (HTTP 402: an empty prepaid
-balance, used-up credits or a spending limit) stops the run cleanly; it is never retried.
+`DOCRAG_SPEND_CEILING_BY_FAMILY_USD` (`{"google": 11, "mistral": 8}`: Gemini's prepaid credit, and
+Mistral's minus room for tax) are global. A provider's "payment required" (HTTP 402: an empty
+prepaid balance, used-up credits or a spending limit) stops the run cleanly; it is never retried.
 `results/tables/quota_plan.md` projects the cost per provider against these ceilings. Spend the
 meter missed is added by hand as a labelled estimate (`docrag spend-estimate`): the ceilings count
 it, and every spend total (`docrag status`, `docrag spend`, the quota plan, the gate, the session
@@ -184,7 +186,8 @@ checked on 2026-12-11 and are marked `confirmed: true` in the config; see
 `results/tables/quota_plan.md`.
 
 An earlier set of paid models (Claude Haiku/Sonnet + `gpt-5-mini`) is kept in
-`configs/base_paid.yaml` (`--base configs/base_paid.yaml`). No official run used it. The spend
+`configs/base_paid.yaml` (`--base configs/base_paid.yaml`). No official run used it, and the
+evaluation commands refuse it, because its judge and its answerer are both Claude models. The spend
 ceiling applies to both.
 
 ## Quickstart
@@ -197,7 +200,7 @@ Copy-Item .env.example .env           # fill in DOCRAG_EDGAR_USER_AGENT (your co
 .\make.ps1 ingest  -Limit 3 -Stub     # key-free layout pass (CPU only, no API calls)
 .\make.ps1 ingest  -Limit 3           # enrichment (API): reuses the cached layout
 .\make.ps1 index   -Limit 3           # chunk + embed + store
-.\make.ps1 serve                      # http://localhost:8000  (demo UI at /)
+.\make.ps1 serve                      # http://localhost:8000  (demo UI at /); needs all 60 filings indexed, without -Limit
 .\make.ps1 next                       # on the full corpus: what to do next, by whom, how long
 ```
 
@@ -211,11 +214,11 @@ synthetic filings with the stub models; then serve them with
 http://localhost:8000. In Docker, the same sample is
 `docker run --rm -v docrag-data:/app/data <image> docrag sample`, then
 `docker run -p 8000:8000 -v docrag-data:/app/data -e DOCRAG_STUB=1 -e DOCRAG_CONFIG=configs/sample.yaml <image>`.
-CI does the same inside the Docker image on every push (`scripts/docker_smoke.sh`): the
-container starts, `/ready` turns ready, Docker's healthcheck (on `/ready`) passes, the search
-preview returns pages, a page thumbnail renders, and a query returns an answer with a
-grounded, drawn citation. With no data or no key the API answers with the reason (503)
-instead of hanging; `/health` is liveness and always answers. There is no hosted demo.
+CI does the same inside the Docker image for every pull request and every push to `main`
+(`scripts/docker_smoke.sh`): the container starts, `/ready` turns ready, Docker's healthcheck (on
+`/ready`) passes, the search preview returns pages, a page thumbnail renders, and a query returns
+an answer with a grounded, drawn citation. With no data or no key the API answers with the reason
+(503) instead of hanging; `/health` is liveness and always answers. There is no hosted demo.
 
 ### The key-free layout pass
 
@@ -244,7 +247,7 @@ were parsed on a Kaggle GPU on 2026-12-10 (**Session 0**, [docs/KAGGLE.md](docs/
 then found no element to repair, against 39,783 before, so `ingest.repair_mojibake` is off in both
 base configs. Every official run uses the new PDFs.
 
-Every `docrag` command also writes a plain-text UTF-8 log to
+Every `docrag` command except `status` also writes a plain-text UTF-8 log to
 `results/logs/<command>_<YYYYmmdd-HHMMSS>.log` (same content as the console, without colour
 codes), so there is no need to pipe output through `Tee-Object`.
 
@@ -253,10 +256,10 @@ runs a 3-document synthetic corpus through pipelines A, B and C with stub models
 
 ## Configuration
 
-`configs/base.yaml` defines the full pipeline. Every model name, chunk size and top-k lives
-there; nothing is hardcoded in `src/`. Each `configs/ablations/*.yaml` overrides exactly one
-factor and the harness refuses arms that vary more than one. A run is identified by the hash
-of its resolved config (`docrag config show --arm chunking_fixed`).
+`configs/base.yaml` defines the full pipeline, with its model names, chunk sizes and top-k values.
+Each `configs/ablations/*.yaml` except the naive baseline's overrides exactly one factor, and the
+harness refuses any other arm that varies more than one. A run is identified by the hash of its
+resolved config (`docrag config show --arm chunking_fixed`).
 
 Runtime settings (keys, spend ceiling, paths) come from `.env`; every key is listed in
 `.env.example`. `MISTRAL_API_KEY` and `GEMINI_API_KEY` are required for the default config;
@@ -269,7 +272,7 @@ per query are reported next to cost per query (`results/tables/systems.md`).
 
 `DOCRAG_INDEX_DIR` moves the indexes and the embedded Qdrant store. On the development laptop,
 `data/` is on a hard disk where embedded Qdrant needed 377 ms per point against 4.5 ms on the SSD;
-for the sweep's 13 text indexes (349,822 points) that is ~37 h of writes against ~26 min.
+for the sweep's 13 text indexes (about 350,000 points) that is ~37 h of writes against ~26 min.
 Point it at an SSD folder with ~8 GB free (`.env.example`; PROGRESS.md D26, D35).
 
 On a laptop, indexing is CPU-bound. BGE-M3 embedded ~55 tokens/s on the development laptop's 4
@@ -428,7 +431,7 @@ recorder on the same machine, the 16 previews took 0.34 to 0.91 s on the server.
 | `docrag judge-validate` | the author's labels vs the LLM judge → Cohen's kappa |
 | `docrag chart-label` | chart ground truth → VLM hallucination rate by chart type |
 | `docrag chart-axis-score` | axis-read chart values vs the filing's own table (no API calls) |
-| `docrag report` | regenerate `results/tables` and `results/figures` deterministically |
+| `docrag report` | regenerate the result tables and figures from `results/runs.duckdb`, deterministically |
 | `docrag serve` | FastAPI service + demo (serves `configs/serve.yaml` by default) |
 | `docrag thumbs [--width 300] [--workers 4] [--limit N]` | 300-px WebP page thumbnails for the demo's search preview (made once; existing ones are kept) |
 | `docrag preview-latency [--url U] [--n 200] [--goldset G]` | time the search preview (`/retrieve`) on a running server as the page asks it while someone types; p50/p95/max, no model call |
@@ -439,11 +442,11 @@ recorder on the same machine, the 16 previews took 0.34 to 0.91 s on the server.
 
 *Official results, frozen at the `v1.0-results` tag.* These are 26 runs on the human-verified goldset of
 150 questions, from two Kaggle sessions (`results/README.md`). The full write-up is in
-`docs/FINDINGS.md`. Every number here is copied from a table in `results/tables/`, most of them
-built by `docrag report`. The `per_category_*.md` tables there break accuracy, citation precision
-and recall@5 out by question category (text_lookup, table_lookup, chart_reading, multi_hop,
-numeric_computation, unanswerable). Pipelines are compared on page recall@5. "Significant" means
-Holm p < 0.05 within the comparison's own family.
+`docs/FINDINGS.md`. Unless a line names another source, the numbers here come from the files in
+`results/tables/`, most of them built by `docrag report`. The `per_category_*.md` tables there break
+accuracy, citation precision and recall@5 out by question category (text_lookup, table_lookup,
+chart_reading, multi_hop, numeric_computation, unanswerable). Pipelines are compared on page
+recall@5. "Significant" means Holm p < 0.05 within the comparison's own family.
 
 | run | what it is | page recall@5 | accuracy |
 |---|---|---|---|
@@ -465,13 +468,13 @@ Holm p < 0.05 within the comparison's own family.
   p < 0.001.
 - **Single factors vs base** (`significance.md`; Holm over the 25 arms).
   - No arm's accuracy differs significantly from base's.
-  - The largest differences, as raw p / Holm p:
+  - The largest differences within pipeline A, as raw p / Holm p:
     - top_k_12: +0.093 (0.003 / 0.064);
     - top_k_8: +0.073 (0.007 / 0.177);
     - the VLM's chart tables plus its summary: +0.053, 8 wins / 0 losses (0.008 / 0.180);
     - HyDE: -0.073 (0.043 / 0.866).
-  - Dense-only retrieval is the only single factor with a significant page recall@5 change:
-    -0.092 (Holm p 0.041).
+  - Dense-only retrieval is the only single factor of pipeline A with a significant page recall@5
+    change: -0.092 (Holm p 0.041).
   - 19 arms are within the noise; `docs/FINDINGS.md` lists them.
 - **What the LLM judge scored** (`scoring_scope.md`).
   - The judge scored 1,212 of the 3,900 answers (31%): the string answers that were neither a
@@ -487,12 +490,12 @@ Holm p < 0.05 within the comparison's own family.
   - 11 runs come from `e61a6a7` (Session B run 3) and 15 from `0ead624` (run 4). Only the page
     indexes changed between the two commits.
   - Checked before run 4:
-    - the new page files returned embedded Qdrant's top 10 for 20 of 20 questions, with both
-      page retrievers (check 3b);
+    - on two filings, the new page files returned embedded Qdrant's top 10 for 20 of 20 questions,
+      with both page retrievers (check 3b);
     - base's retrieval was identical for 150 of 150 questions (check 3c).
-  - The answerer is not deterministic at temperature 0. The same run in two sessions moved by
-    at most one question of 150, so comparisons between run-4 arms and base carry about one
-    question of noise.
+  - The answerer is not deterministic at temperature 0. The same run's accuracy in two sessions
+    moved by at most one question of 150, so comparisons between run-4 arms and base carry about
+    one question of noise.
 
 Chart reading: on 34 hand-checked charts with printed data labels (6 types), 0 of 372 values were
 wrong (95% upper bound ≈ 0.8%, rule of three). That covers charts that print their values: 70 of the
@@ -504,8 +507,8 @@ table and stay unmeasured. The axis-read errors grow with how far a value sits b
 chart's scale, not with which series sets that scale: the reads are off by a near-constant share of
 the chart's highest value (mean 0.34%, at most 1.4%), so values under about half of it are within 2%
 83% of the time against 100% above about 70% of it, which is why NVDA_2025, where NVIDIA's return
-stretches the axis about nine-fold over the Nasdaq-100, holds the largest errors (up to 5.8%,
-NVIDIA's own early points included).
+stretches the axis about nine-fold over the Nasdaq-100, holds the largest single error (5.8%).
+Johnson & Johnson's ten-year graph (JNJ_2023) holds 26 of the 44 errors above 2%.
 Sources: `results/tables/chart_hallucination.md` (printed labels, `docrag chart-label`) and
 `results/tables/chart_axis_read.md` (axis-read values vs the filings' tables, `docrag
 chart-axis-score`; PROGRESS.md D49). No API calls.
@@ -528,7 +531,7 @@ torch CPU wheels), no Docker. Code, narrow tests, the review and the labels were
 the laptop's profile, which the harness copies from the committed `results/env.json`. It is not
 the machine the runs used.
 
-## Limitations (honest list, updated as results come in)
+## Limitations (honest list)
 
 * Page retrievers.
   - Pipelines B and C use ColSmol-256M as the page retriever.
@@ -536,7 +539,8 @@ the machine the runs used.
   - Docling's TableFormer runs in fast mode (PROGRESS.md D9).
 * 10-K filings are chart-light. The layout parse finds 407 figures in the 60 filings
   (`results/tables/corpus_stats.md`), many of them logos and signatures. The chart VLM read 123
-  charts (PROGRESS.md D49), and the chart-reading category rests on those.
+  charts (PROGRESS.md D49), and the 38 chart-reading questions rest on those. For 15 of the 38, the
+  same page also prints the values in a table.
 * The questions.
   - The same model, Gemini Flash-Lite, drafted the questions and judges the string answers.
   - Every question names its company and fiscal year, in a fixed prefix (PROGRESS.md D50). That
@@ -571,15 +575,16 @@ the machine the runs used.
     end of fiscal 2023 and is labelled unanswerable, but the filing gives the number (1,766 million,
     page 61). 23 of the 26 runs gave about that number and were counted wrong; the 3 that refused
     were counted right.
-  - The check for numeric answers reads only the last number and does not convert units. It counted
-    eight right answers of generator_alt (Mistral Large) as wrong, so that run's 63.3% is too low;
-    with them it would be 68.7%. On c0141 it counted "200 basis points" as wrong in 23 other runs,
-    because the gold answer is 2.0 percentage points.
+  - The check for numeric answers reads only the last number. It accepts a missing "million" or the
+    like, but converts no other unit. It counted eight right answers of generator_alt (Mistral
+    Large) as wrong, so that run's 63.3% is too low; with them it would be 68.7%. On c0141 it
+    counted "200 basis points" as wrong in 23 other runs, because the gold answer is 2.0 percentage
+    points.
   - With all of this corrected, every other run gains between 0 and 2 of the 150 questions, and no
     accuracy comparison becomes significant or stops being significant. The closest, pipeline A
     with 12 passages against 5, stays at Holm p 0.064.
-* Answerer noise. The Mistral answerer is not deterministic at temperature 0. The same run
-  differed by at most one question of 150 between two sessions
+* Answerer noise. The Mistral answerer is not deterministic at temperature 0. The same run's
+  accuracy differed by at most one question of 150 between two sessions
   (`results/reproducibility_run2_vs_run3.md`).
 * Citation metrics of the sweep (PROGRESS.md D69). The sweep's citation precision and
   ungrounded-citation rate undercount grounded citations for the Mistral Small text arms.
@@ -619,12 +624,14 @@ the machine the runs used.
 ## Layout
 
 ```
-configs/            base.yaml (Gemini paid tier + Mistral), base_paid.yaml, ablations/ (one factor each), corpus.yaml
+configs/            base.yaml (Gemini paid tier + Mistral), base_paid.yaml, serve.yaml, sample.yaml,
+                    corpus.yaml, kaggle.yaml, ablations/ (one factor each, except the naive baseline)
 src/docrag/         config, schemas, status, ingest/, index/, retrieve/, generate/, eval/, api/, utils/
 frontend/           the demo page: index.html, assets/ (style, script, fonts with their licences)
 scripts/            bootstrap.ps1, run_ablations.py, smoke_pipeline_a.py
 tests/              unit + integration (stub models, synthetic corpus)
 docs/               METHODOLOGY.md, FINDINGS.md, DATASHEET.md, KAGGLE.md
-results/            env.json, runs.duckdb, tables/, figures/, logs/
+results/            README.md, env.json, runs.duckdb, runs/, tables/, figures/, parity/, demo/
+                    (logs/ is written locally)
 data/eval/          goldset.jsonl (the 150 verified questions; the candidates are not committed)
 ```

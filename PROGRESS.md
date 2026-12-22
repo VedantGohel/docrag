@@ -1731,7 +1731,7 @@ Profile name: `cpu_api` (see `results/env.json`).
     answer, and the only units it converts are thousands, millions, billions and trillions.
     - Eight of generator_alt's longer answers state the right value and then another number, for
       example "1,791 restaurants (from 40,031 in 2021 to 41,822 in 2023)". All eight were counted
-      wrong. No other run has such an answer.
+      wrong. With them its accuracy would be 103 of 150 (68.7%). No other run has such an answer.
     - c0141's gold answer is 2.0 percentage points, as the chart prints it. The filing's text says
       "200 basis points", and so did 23 other runs. They were counted wrong.
     - The opposite did not happen: in all 1,518 numeric answers counted right, the first number is
@@ -1760,6 +1760,29 @@ Profile name: `cpu_api` (see `results/env.json`).
     every table stay as they are. The README, METHODOLOGY (section 5), the datasheet, FINDINGS and
     results/README say what is wrong and what it would change. The scores could be corrected from
     the stored answers without a model call, but that would be a new version of the results.
+- **D88 (the README checked statement by statement against code and data; 2026-12-22)**
+  - **Why.** Before the merge, each statement in the README was checked once more against the code,
+    the configs and the stored answers. Only wording changes: no run, result, table, label or run
+    id.
+  - **Pipeline B's answerer reads text too.** Each retrieved page goes to it as an image together
+    with the page's PDF text (`Retriever.text_of`, `Answerer.build_context`). The README and
+    FINDINGS had said "as images".
+  - **Corrected.**
+    - The numeric check accepts a factor of a thousand to a trillion (a missing "million") and
+      converts no other unit. Three texts had said that it converts none.
+    - Two results hold for pipeline A's arms only: the list of the largest accuracy differences, and
+      dense-only retrieval as the one factor with a significant page recall@5 change.
+    - The runs repeated in two sessions: 1,115 of the 1,350 answers were identical, and the judge
+      had scored 360 of those in both. The texts gave 360 as the number of identical answers. Up to
+      six verdicts per run changed; it is the accuracy that moved by at most one question.
+    - The page files were compared with Qdrant on two filings, and the peak memory is known for run
+      4's 15 runs only.
+    - NVDA_2025 holds the largest single axis-read error, not "the largest errors": 26 of the 44
+      above 2% are in Johnson & Johnson's ten-year graph (JNJ_2023).
+    - For 15 of the 38 chart-reading questions the same page also prints the values in a table.
+    - Commands and settings: what `docrag report` rebuilds, which sessions start with `--run`, that
+      `docrag serve` needs all 60 filings indexed, that the evaluation refuses `base_paid.yaml`, how
+      the two spend caps were set, and the three API settings that `.env.example` left out.
 
 ## Phase log
 

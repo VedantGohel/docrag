@@ -62,9 +62,9 @@ Run-4-vs-base comparisons therefore carry cross-session answerer noise of about 
   D87). The tables, the database and the goldset keep them.
   - The gold label of c0255 is wrong: the question is labelled unanswerable, but the filing gives
     the answer. 23 runs that gave it were counted wrong, and 3 that refused were counted right.
-  - The numeric check reads only the last number of an answer and does not convert units. It counted
-    eight right answers of generator_alt as wrong, and "200 basis points" for 2.0 percentage points
-    (c0141) in 23 other runs.
+  - The numeric check reads only the last number of an answer. It accepts a missing "million" or the
+    like, but converts no other unit. It counted eight right answers of generator_alt as wrong, and
+    "200 basis points" for 2.0 percentage points (c0141) in 23 other runs.
   - With all of this corrected, generator_alt gains 9 of the 150 questions (0.693) and every other
     run between 0 and 2. No accuracy comparison becomes significant or stops being significant.
 - **naive_baseline.** Its element-level metrics (element recall, nDCG, MRR) are not comparable:

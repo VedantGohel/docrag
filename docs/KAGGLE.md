@@ -4,7 +4,7 @@ The development laptop (4 cores, 7.8 GB RAM, a 5400 rpm hard disk) cannot run th
 the layout pass paged itself to a standstill there (PROGRESS.md D37). It is now a thin client.
 It edits code, runs narrow tests, commits, and drives Kaggle with `docrag kaggle ...`. Every
 heavy step runs in a private Kaggle session; GitHub Actions runs the full test suite and mypy
-on every push.
+for every pull request and every push to `main`.
 
 `uv run docrag next` always prints the single next step.
 

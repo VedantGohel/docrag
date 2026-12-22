@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import threading
 import time
 from pathlib import Path
 
@@ -13,6 +15,9 @@ from fastapi.testclient import TestClient
 from docrag.eval.runner import ensure_indexes
 from docrag.ingest.pipeline import ingest_corpus
 from tests.test_integration import _cfg, corpus  # noqa: F401  (fixture re-export)
+
+FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
+PAGE_JS = FRONTEND / "assets" / "app.js"
 
 pytestmark = pytest.mark.integration
 
@@ -143,11 +148,9 @@ def test_the_demo_page_parses_every_streamed_event(client: TestClient) -> None:
     answer = next(d for ev, d in events if ev == "answer")
     assert answer["answer"] and "latency_ms" in answer and "cited_elements" in answer
     # the page also repairs CRLF itself, and says so when a stream ends without an answer
-    html = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(
-        encoding="utf-8"
-    )
-    assert ".replace(/\\r\\n/g, '\\n')" in html
-    assert "the answer stream ended without an answer" in html
+    script = PAGE_JS.read_text(encoding="utf-8")
+    assert ".replace(/\\r\\n/g, '\\n')" in script
+    assert "the answer stream ended without an answer" in script
 
 
 def test_the_reported_time_includes_the_retrieval(
@@ -245,10 +248,8 @@ def test_a_missing_key_is_a_clear_error_not_a_hang(client: TestClient) -> None:
     assert names[-2:] == ["error", "done"] and "answer" not in names
     err = events[-2][1]
     assert err["status"] == 503 and key in str(err["error"])
-    html = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(
-        encoding="utf-8"
-    )
-    assert "ev === 'error'" in html and "JSON.parse(t).detail" in html
+    script = PAGE_JS.read_text(encoding="utf-8")
+    assert "ev === 'error'" in script and "JSON.parse(t).detail" in script
 
 
 @pytest.mark.parametrize(
@@ -475,7 +476,7 @@ def test_metrics_and_index_page(client: TestClient) -> None:
     assert m["requests"] >= 1 and m["latency_p50_ms"] is not None
     assert "spend_ceiling_usd" in m and m["cache"]["hits"] >= 0
     html = client.get("/").text
-    assert "<title>DocRAG Demo</title>" in html and "/query" in html
+    assert "<title>DocRAG Demo</title>" in html and 'src="/assets/app.js"' in html
     docs = client.get("/documents").json()
     assert {d["doc_id"] for d in docs} == {"ACME_2024", "BOLT_2024", "CORE_2024"}
     assert os.environ.get("DOCRAG_STUB") == "1"
@@ -511,6 +512,7 @@ def test_retrieve_previews_pages_without_any_model_call(
     for p in pages:
         el = p["element"]
         assert el is not None and el["element_id"].startswith(f"{p['doc_id']}:p{p['page']}:")
+        assert el["bbox"] == client.get(f"/elements/{el['element_id']}").json()["bbox"]
         b = el["bbox"]
         assert 0.0 <= b["l"] < b["r"] <= 1.0 and 0.0 <= b["t"] < b["b"] <= 1.0
 
@@ -521,12 +523,16 @@ def test_retrieve_follows_the_served_first_stage(client: TestClient) -> None:
 
     cands = routes.state.retriever._text_candidates([PREVIEW_Q])
     seen: list[tuple[str, int]] = []
+    elements: list[str] = []
     for it in cands:
         for pg in it.pages:
             if (it.doc_id, pg) not in seen:
                 seen.append((it.doc_id, pg))
+                elements.append(next(e for e in it.element_ids if f":p{pg}:" in e))
     got = client.get("/retrieve", params={"q": PREVIEW_Q, "n": 3}).json()["pages"]
     assert [(p["doc_id"], p["page"]) for p in got] == seen[:3]
+    # the element to outline is that candidate's first one on the page
+    assert [p["element"]["element_id"] for p in got] == elements[:3]
 
 
 def test_retrieve_validates_its_input(client: TestClient) -> None:
@@ -575,16 +581,62 @@ def test_page_thumbnails(client: TestClient) -> None:
     assert client.get("/docs/BOLT_2024/thumb/99.webp").status_code == 404
 
 
+def test_opening_the_page_starts_the_load_if_nothing_has(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page only watches /health until the service is ready. With DOCRAG_EAGER_LOAD=false, or
+    after a failed start, no other request comes that would begin a load (D81)."""
+    import docrag.api.main as main
+
+    state = main.state
+    loads = threading.Event()
+    monkeypatch.setattr(state, "load", loads.set)
+    client.get("/")
+    assert not loads.wait(0.2)  # it is loaded
+    state.ready = False
+    client.get("/health")
+    assert not loads.wait(0.2)  # a health check does not ask for it
+    with state._lock:
+        client.get("/")
+        assert not loads.wait(0.2)  # it is under way
+    client.get("/")
+    assert loads.wait(5)
+
+
+def test_the_page_brings_its_own_fonts_and_calls_no_one_else(client: TestClient) -> None:
+    """No CDN: the page, its style and its script name no other host, and the two fonts are
+    served from here together with their licences (D81)."""
+    page = client.get("/").text
+    css, js = client.get("/assets/app.css"), client.get("/assets/app.js")
+    assert css.headers["content-type"].startswith("text/css")
+    assert css.headers["cache-control"] == js.headers["cache-control"] == "no-cache"
+    for text in (page, css.text, js.text):
+        assert "https://" not in text
+        assert set(re.findall(r"http://[^/'\"]+", text)) <= {
+            "http://www.w3.org"
+        }  # the SVG namespace
+    fonts = re.findall(r'url\("(/assets/fonts/[^"]+)"\)', css.text)
+    assert len(fonts) == 2 and all(f'href="{f}"' in page for f in fonts)
+    for f in fonts:
+        r = client.get(f)
+        assert r.status_code == 200 and r.content[:4] == b"wOF2", f
+        assert "max-age=31536000" in r.headers["cache-control"]
+    for name in ("Newsreader-OFL.txt", "PublicSans-OFL.txt"):
+        licence = client.get(f"/assets/fonts/{name}").text
+        assert "licensed under the SIL Open Font License, Version 1.1" in licence, name
+
+
 def test_the_demo_page_previews_and_never_answers_on_a_pause(client: TestClient) -> None:
     """The page calls /retrieve while typing (at least 3 words, about one request per 250 ms;
     tests/test_demo_page.py runs that in a browser) and /query only on submit; it labels the
     dashed preview box and the solid cited box."""
-    html = client.get("/").text
-    assert "/retrieve?q=" in html and "/thumb/" in html
-    assert "best match so far (search only)" in html and "cited by the answer" in html
-    assert "prefers-reduced-motion" in html and "AbortController" not in html
-    assert "MIN_WORDS = 3, EVERY_MS = 250" in html and "MOVE_MS = 200" in html
-    # /query is posted from ask() only, which runs on submit or an example click
-    assert html.count("fetch('/query'") == 1
-    typing = html.split("$('q').addEventListener('input'", 1)[1].split("function showPreview", 1)[0]
+    script = client.get("/assets/app.js").text
+    assert "/retrieve?q=" in script and "/thumb/" in script
+    assert "best match so far (search only)" in script and "cited by the answer" in script
+    assert "prefers-reduced-motion" in script and "AbortController" not in script
+    assert "MIN_WORDS = 3, EVERY_MS = 250" in script and "MOVE_MS = 200" in script
+    # /query is posted from ask() only, which runs on submit, "Ask again" or an example click
+    assert script.count("fetch('/query'") == 1
+    typing = script.split("$('q').addEventListener('input'", 1)[1]
+    typing = typing.split("function showPreview", 1)[0]
     assert "pump()" in typing and "ask(" not in typing

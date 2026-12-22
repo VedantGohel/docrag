@@ -21,7 +21,7 @@ from sse_starlette.sse import EventSourceResponse
 from docrag.api.main import FRONTEND, serving_overrides, state
 from docrag.api.preview import DEFAULT_PAGES, MAX_PAGES, PreviewUnavailable, preview_pages
 from docrag.api.search import Found
-from docrag.config import REPO_ROOT, get_settings
+from docrag.config import REPO_ROOT
 from docrag.eval.metrics import percentile
 from docrag.generate.answerer import AnswerText
 from docrag.generate.citations import verify_citations
@@ -503,8 +503,7 @@ async def page_png(doc_id: str, page: int) -> FileResponse:
     dpi = state.cfg.ingest.dpi
     path = page_image_path(doc_id, page, dpi)
     if not path.exists():
-        settings = get_settings()
-        docs = {d.doc_id: d for d in load_documents(settings.raw_dir / "manifest.json")}
+        docs = _served_documents(state.cfg.corpus.manifest)
         if doc_id not in docs or page < 1 or page > docs[doc_id].n_pages:
             raise HTTPException(status_code=404, detail="unknown document/page")
         await run_in_threadpool(render_document, docs[doc_id], dpi, page)
@@ -543,12 +542,15 @@ async def page_thumb(doc_id: str, page: int) -> FileResponse:
 
 @router.get("/documents")
 async def documents() -> list[dict[str, Any]]:
-    settings = get_settings()
-    return [d.model_dump() for d in load_documents(settings.raw_dir / "manifest.json")]
+    """The filings the served index covers, from the served configuration's manifest."""
+    _require_ready()
+    assert state.cfg is not None
+    return [d.model_dump() for d in _served_documents(state.cfg.corpus.manifest).values()]
 
 
 @router.get("/", response_class=HTMLResponse)
 async def index() -> HTMLResponse:
+    state.start_loading()
     p = Path(FRONTEND)
     if not p.exists():
         p = REPO_ROOT / "frontend" / "index.html"

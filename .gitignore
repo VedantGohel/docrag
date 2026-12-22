@@ -16,6 +16,9 @@ models/
 results/runs.duckdb-wal
 results/*.duckdb.wal
 results/tmp/
+# demo-record's raw material: large, and the GIF is made from it
+results/demo/demo.mov
+results/demo/frames-*/
 
 # Secrets
 .env

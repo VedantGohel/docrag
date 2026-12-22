@@ -372,7 +372,7 @@ filing page takes most of the window; the question, the answer and its sources s
 | `docrag serve` | FastAPI service + demo (serves `configs/serve.yaml` by default) |
 | `docrag thumbs [--width 300] [--workers 4] [--limit N]` | 300-px WebP page thumbnails for the demo's search preview (made once; existing ones are kept) |
 | `docrag preview-latency [--url U] [--n 200] [--goldset G]` | time the search preview (`/retrieve`) on a running server as the page asks it while someone types; p50/p95/max, no model call |
-| `docrag demo-record [--question Q] [--latency-n N] [--unprepared] [--install]` | serve the demo, time its search preview, then record it while a question is typed and answered: `results/demo/demo.gif` of at most 8 MB, and when each step happened in `demo_record.json` (one answer call; a second with `--unprepared`, which times the same question without a prepared search; ffmpeg) |
+| `docrag demo-record [--question Q] [--latency-n N] [--unprepared] [--install]` | serve the demo, time its search preview, then record it while a question is typed and answered: `results/demo/demo.gif` of at most 8 MB, made of the browser's exact frames at 1440 px, a still of the answer (`demo_answered.png`), and when each step happened in `demo_record.json` (one answer call; a second with `--unprepared`, which times the same question without a prepared search; ffmpeg) |
 | `docrag sample` | Offline sample: three synthetic filings, stub models, no key |
 
 ## Headline results

@@ -1516,6 +1516,31 @@ Profile name: `cpu_api` (see `results/env.json`).
     disappears, what a screen reader hears, zoom, and an empty browser console after every test.
   - **Unchanged.** Retrieval, prompts, models, `serve.yaml`, run ids, the official results and the
     evaluation code.
+- **D82 (the recorder keeps the browser's exact frames; 2026-12-22)**
+  - **Why.** The new page (D81) shows its full layout at 1440 px, and GitHub shows a README image
+    at about 880 px. Recorded as before, that GIF was 10.5 MB at 960 px and the filing's small
+    text was blurred: Playwright's video has a low bit rate, and its noise is what fills a GIF.
+  - **What.** `demo-record` now takes the frames the browser paints, as PNG with their times
+    (DevTools `Page.startScreencast`), and joins them into a lossless `demo.mov` that shows at
+    each sixtieth of a second what was on screen then. Its encoder (`qtrle`) is part of ffmpeg
+    itself, so Kaggle's build need not have x264. The GIF comes from that video, without
+    dithering: 1440 px at 20 frames per second if it is at most 8 MB, else fewer frames, then a
+    smaller width.
+  - **Nothing paid for is lost.** The answer costs money, so a small trial of both conversions runs
+    before anything is served. The frames and their times stay on disk until the video exists, and
+    the record is written before the conversion, so a failed conversion needs no new run.
+  - **Measured on the laptop** with real filing pages and staged replies, about 21 s each. At
+    1200 px and 12 frames per second: 15.5 MB as recorded before, with dithering; 4.3 MB from the
+    exact frames without it. With 64 colours and no dithering for both: 11.5 against 3.7 MB. At
+    1440 px and 20 frames per second: 6.5 to 7.3 MB in four recordings. Typing the question took
+    as long as before (9.8 to 10.1 s against 9.8 s). The first run against the real index and
+    models is still to come.
+  - **Also.** A still of the answered page, `demo_answered.png`, from the same recording. Session
+    D's `demo.png` stays as it is.
+  - **Checked in CI** on the offline sample: the GIF's width and length, and that the accent colour
+    appears in it only once the page says the answer is shown.
+  - **Unchanged.** The steady typing, Enter one second after the last key, the times taken from
+    the page, no cut and no speed-up (D79), the second, unprepared answer (D80), and the cost.
 
 ## Phase log
 

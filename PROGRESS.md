@@ -1541,7 +1541,6 @@ Profile name: `cpu_api` (see `results/env.json`).
     appears in it only once the page says the answer is shown.
   - **Unchanged.** The steady typing, Enter one second after the last key, the times taken from
     the page, no cut and no speed-up (D79), the second, unprepared answer (D80), and the cost.
-
 - **D83 (the README animation, from Session R's third run; 2026-12-22)**
   - **The run.** Started from the editor at `a67f225`, queued for a GPU from 10:20 UTC, then
     0.98 h on 2 x Tesla T4: index 5.5 min, thumbnails 5.5 min, `demo-record` 4.9 min. It spent
@@ -1593,6 +1592,39 @@ Profile name: `cpu_api` (see `results/env.json`).
   - **Committed** unchanged from the session's output: `demo.gif`, `demo_answered.png`,
     `demo_record.json` and `preview_latency.{json,md}`. They are live answers, not results. The run
     hash, `69f1d41182b637c2`, is the top_k_12 run's.
+
+- **D84 (the warm-up also loads the answer model's client; 2026-12-22)**
+  - **Why.** In the third run of Session R (D83, whose record comes with the README animation) the
+    recorded answer took 10.4 s, and the same question asked again 4.0 s. The wait for the model's
+    first token was 7.1 s longer (7.7 against 0.6 s). That is more than the whole difference,
+    because the recorded answer waited 0.7 s less for its search. The 7.7 s hold what the app does
+    at its first model call after a start, importing the `openai` package and creating its client,
+    and the provider's own time. The run did not tell them apart.
+  - **What.** With `DOCRAG_WARM_UP=1` the service now loads that client after the warm-up retrieval
+    and before it reports ready, with everything a streamed answer imports. Nothing is sent to the
+    provider. If the load fails, a missing key included, the service starts anyway; the first
+    answer tries again and reports what is wrong, as before. This covers OpenAI-compatible
+    endpoints. An Anthropic model's client is still created by its first answer.
+  - **No connection is opened ahead.** The SDK does not reuse a connection that was idle for 5 s,
+    and in that run the question came about 130 s after the service was ready. Keeping one open for
+    200 s was tried and taken out again, because it could save little: opening one to Mistral's
+    endpoint took 70 and 28 ms from the laptop, and on Kaggle the second answer had its first token
+    after 0.57 s with a new connection included. The risk was larger. If a gateway drops an idle
+    connection without telling, the first answer waits on it until it times out after 120 s.
+  - **Times apart.** A streamed answer now reports `client_ms` (loading the client), `connect_ms`
+    (opening a connection) and `provider_ms` (the rest), which add up to `first_token_ms`. They are
+    in the answer event, in `demo_record.json` and, when the first two together reach 100 ms, in
+    the page's Details. `/health` and the record have `client_load_s`, the load in the warm-up.
+  - **Measured on the laptop**, three times each in a fresh process against a fake provider that
+    answers at once: the first text came after 2.8 to 3.1 s without the warm-up and after 0.05 to
+    0.07 s with it. About 0.045 s of that is the SDK's own work on its first request, which
+    `provider_ms` includes. How long the load takes on Kaggle is not known yet. The next recording
+    will say, but the 7.7 s of the last one cannot be divided afterwards.
+  - **Tests** need no key. They use the real SDK over real connections to a fake provider (plain
+    HTTP; for TLS and a proxy, the real HTTP library over a pretended network).
+  - **Unchanged.** The evaluation's client has the same settings as before, and the prompts,
+    models, `serve.yaml`, run ids and results are the same. So is the recorder's pause of one
+    second.
 
 ## Phase log
 

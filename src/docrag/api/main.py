@@ -13,8 +13,9 @@
 * ``GET  /``                          - the single-page demo; its files are under ``/assets``
 
 Structured JSON logging with request ids; graceful shutdown closes the vector store. With
-``DOCRAG_WARM_UP=1`` the service runs one retrieval before it reports ready, so the first
-request does not load the embedder and reranker (PROGRESS.md D78).
+``DOCRAG_WARM_UP=1`` the service runs one retrieval and loads the answer model's API client before
+it reports ready, so the first request loads neither the embedder and reranker nor the client
+(PROGRESS.md D78, D84).
 """
 
 from __future__ import annotations
@@ -84,6 +85,7 @@ class AppState:
         self.ready = False
         self.error: str | None = None
         self.warm_up_s: float | None = None  # how long the warm-up retrieval took, if run
+        self.client_load_s: float | None = None  # and loading the answer model's client (D84)
         self.latencies: deque[float] = deque(maxlen=1000)
         self.n_requests = 0
         self.n_errors = 0
@@ -131,8 +133,10 @@ class AppState:
 
                 self.retriever = build_retriever(self.cfg, stub=self.stub)
                 self.answerer = Answerer(self.cfg, self.retriever, stub=self.stub)
+                self.answerer.llm.time_connections = True
                 if warm_up_wanted():
                     self.warm_up_s = self.warm_up()
+                    self.client_load_s = self.load_client()
                 self.ready = True
                 self.error = None
                 log.info(
@@ -166,6 +170,26 @@ class AppState:
         took = round(time.perf_counter() - t0, 1)
         log.info("warm-up retrieval took %.1f s (no model call)", took)
         return took
+
+    def load_client(self) -> float | None:
+        """Load the answer model's API client, so that the first answer does not wait for it (D84).
+        Nothing is sent to the provider. A failure, a missing key included, is logged and never
+        stops the server: the first answer then tries again and reports what is wrong, as it does
+        without a warm-up. Returns the seconds it took; None after a failure, or when there was
+        nothing to load."""
+        from docrag.generate.llm import LLMError
+
+        try:
+            took = self.answerer.llm.warm_up()
+        except Exception as e:
+            # our own errors say what is missing; the text of others stays out of the log
+            why = str(e) if isinstance(e, LLMError) else type(e).__name__
+            log.warning("the answer model's client was not loaded ahead: %s", why)
+            return None
+        if took is None:
+            return None
+        log.info("warm-up loaded the answer model's client in %.1f s (nothing sent)", took)
+        return round(took, 1)
 
     def record(self, latency_ms: float, error: bool = False) -> None:
         with self._lock:

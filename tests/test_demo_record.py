@@ -226,7 +226,15 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     ) -> Iterator[Any]:
         # D78: the server warms up before it is ready, so nothing recorded waits for a load
         assert warm_up is True
-        yield "http://127.0.0.1:1", {"ready": True, "run_hash": "abc123", "warm_up_s": 41.5}
+        yield (
+            "http://127.0.0.1:1",
+            {
+                "ready": True,
+                "run_hash": "abc123",
+                "warm_up_s": 41.5,
+                "client_load_s": 4.0,
+            },
+        )
 
     def measure(url: str, questions: list[str], n: int, warm_get: Any = None) -> dict[str, Any]:
         assert (questions, n) == (["a b c d"], 7)
@@ -264,7 +272,7 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     assert saved == info
     assert saved["question"] == "a b c d" and saved["video"]["typed"] == "a b c d"
     assert saved["run_hash"] == "abc123"
-    assert saved["warm_up_s"] == 41.5
+    assert saved["warm_up_s"] == 41.5 and saved["client_load_s"] == 4.0
     assert saved["preview_latency"] == {
         "requests": 7,
         "client_p50_ms": 40.0,

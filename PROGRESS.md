@@ -1541,7 +1541,7 @@ Profile name: `cpu_api` (see `results/env.json`).
     appears in it only once the page says the answer is shown.
   - **Unchanged.** The steady typing, Enter one second after the last key, the times taken from
     the page, no cut and no speed-up (D79), the second, unprepared answer (D80), and the cost.
-- **D83 (the README animation, from Session R's third run; 2026-12-22)**
+- **D83 (Session R's third run: the redesigned page, with a slow first answer; 2026-12-22)**
   - **The run.** Started from the editor at `a67f225`, queued for a GPU from 10:20 UTC, then
     0.98 h on 2 x Tesla T4: index 5.5 min, thumbnails 5.5 min, `demo-record` 4.9 min. It spent
     $0.0017 for two answers. The spend is now $5.1345 of $19 (Google $1.0014, Mistral $4.1330).
@@ -1574,7 +1574,7 @@ Profile name: `cpu_api` (see `results/env.json`).
       apart. On the laptop, importing the package and creating the client take about 3 s.
     - Every first answer after a server start was slow on the model's side: 4.6 s in Session D,
       4.7 s in the second run, 8.2 s here. The one answer that was not the first took 1.0 s.
-    - Open: the client could be loaded during the warm-up, which needs no API call.
+    - The client could be loaded during the warm-up, which needs no API call. D84 does that.
   - **The GIF.** 20 frames per second at 1440 px came to 8.78 MB, over the 8 MB limit. 15 frames
     per second came to 7.50 MB, and that one is kept.
   - **Preview latency on the real index**: client p50 365 ms, p95 471 ms, max 522 ms over 300
@@ -1586,12 +1586,8 @@ Profile name: `cpu_api` (see `results/env.json`).
     run, as many tokens read as in this one.
   - **The second run's recording** (`8d8a6e7`, 2026-12-22, $0.0008) showed the page before its
     redesign and never reached main.
-  - **In the README.** The animation is at the top, with what it shows and how long it took. "The
-    demo page" has the still of its last view and both answers' times. Session D's screenshot of
-    the old page stays in `results/demo/`.
-  - **Committed** unchanged from the session's output: `demo.gif`, `demo_answered.png`,
-    `demo_record.json` and `preview_latency.{json,md}`. They are live answers, not results. The run
-    hash, `69f1d41182b637c2`, is the top_k_12 run's.
+  - **Replaced** by the fourth run's recording (D85) before it reached main. Its record is kept,
+    unchanged from the session's output, as `results/demo/demo_record_run3.json`.
 
 - **D84 (the warm-up also loads the answer model's client; 2026-12-22)**
   - **Why.** In the third run of Session R (D83, whose record comes with the README animation) the
@@ -1625,6 +1621,56 @@ Profile name: `cpu_api` (see `results/env.json`).
   - **Unchanged.** The evaluation's client has the same settings as before, and the prompts,
     models, `serve.yaml`, run ids and results are the same. So is the recorder's pause of one
     second.
+
+- **D85 (the README animation, from Session R's fourth run; 2026-12-22)**
+  - **The run.** Started from the editor at `a9e5340`, queued for a GPU from 13:30 UTC, then
+    0.88 h on 2 x Tesla T4: index 5.9 min, thumbnails 5.8 min, `demo-record` 5.0 min. It spent
+    $0.0016 for two answers. The spend is now $5.1361 of $19 (Google $1.0014, Mistral $4.1347).
+  - **The recording** (18.8 s) typed goldset c0216 without a stop, in 11.0 s, and pressed Enter one
+    second later. It shows 16 previews. For the whole question the best match was again MSFT_2023
+    page 87, the same table two years earlier.
+  - **The answer** is "$50,567 million", which matches the goldset, with one citation,
+    `MSFT_2025:p78:table1`, a gold element, and none ungrounded. The cited box was drawn.
+  - **The times.** From the page, Enter to the first text was 2.75 s and to the answer 3.15 s. From
+    the app, next to the third run's recording (D83):
+
+    | | recorded | asked again, no prepared search | recorded in the third run |
+    |---|---|---|---|
+    | request to answer | 3,134 ms | 3,791 ms | 10,438 ms |
+    | waited for the search | 2,002 ms (of 2,510; begun while typing) | 2,974 ms | 2,277 ms (of 2,554; begun while typing) |
+    | model | 1,132 ms | 817 ms | 8,161 ms |
+    | of that, to its first token | 714 ms | 417 ms | 7,673 ms |
+    | ... loading the client | 0 ms | 0 ms | included, not told apart |
+    | ... opening the connection | 98 ms | 56 ms | included, not told apart |
+    | ... the provider | 616 ms | 361 ms | included, not told apart |
+    | tokens read / written | 5,189 / 76 | 5,190 / 76 | 5,189 / 81 |
+
+    - The client took 3.3 s to load, in the warm-up. That is the number D84 left open.
+    - The recorded answer was again the server's first model call, and its model part took 1.1 s.
+      The three first answers before it, on servers that had not loaded the client, took 4.6, 4.7
+      and 8.2 s there (D83).
+    - The recorded answer took 7.3 s less than the third run's, 7.0 s of it before the first token.
+      If the client took as long to load then, that explains 3.3 s. The other 3.7 s are probably
+      mostly the provider's, whose reply time varies and is not in this project's control. Another
+      recording could be slower.
+    - The wait for the search was 0.97 s shorter than for the second answer: 0.51 s of the search
+      ran before the request, and the search itself took 0.46 s less, probably for the reason in
+      D83. Both searches gave the same 12 chunks in the same order with the same scores, and so did
+      the third run's.
+  - **The choice.** This recording is in the README, not the third run's. The answer, the citation
+    and the passages are the same in both. This one shows the app as it is on main and answers
+    sooner. It also fits the 8 MB limit at 20 frames per second (7.09 MB at 1440 px), where the
+    third run's needed 15. The README names the slower time too.
+  - **Preview latency on the real index**: client p50 374 ms, p95 472 ms, max 911 ms over 300
+    previews, one at a time (the same texts as in D83); server p50 367 ms, p95 466 ms. In the
+    recording, while the browser and the recorder shared the machine, the 16 previews took 0.34 to
+    0.91 s on the server.
+  - **In the README.** The animation is at the top, with what it shows and how long it took. "The
+    demo page" has the still of its last view and both answers' times. Session D's screenshot of
+    the old page stays in `results/demo/`.
+  - **Committed** unchanged from the session's output: `demo.gif`, `demo_answered.png`,
+    `demo_record.json` and `preview_latency.{json,md}`. They are live answers, not results. The run
+    hash, `69f1d41182b637c2`, is the top_k_12 run's.
 
 ## Phase log
 

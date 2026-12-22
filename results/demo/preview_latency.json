@@ -2,12 +2,12 @@
  "requests": 300,
  "distinct_queries": 397,
  "questions": 20,
- "client_p50_ms": 365.2,
- "client_p95_ms": 471.0,
- "client_max_ms": 521.7,
+ "client_p50_ms": 373.6,
+ "client_p95_ms": 471.5,
+ "client_max_ms": 911.1,
  "server_previews": 303,
- "server_p50_ms": 359.5,
- "server_p95_ms": 465.3,
+ "server_p50_ms": 367.2,
+ "server_p95_ms": 466.4,
  "label": "the served corpus and models",
  "run_hash": "69f1d41182b637c2"
 }

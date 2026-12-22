@@ -110,11 +110,13 @@ Run-4-vs-base comparisons therefore carry cross-session answerer noise of about 
   separately (D66), at commit `d110f2b`: `demo/demo.png`, with its question, answer and run in
   `demo/demo.json`. It is one live answer, not a result.
   It shows the demo page before its redesign (D81).
-- **The demo animation.** Session R recorded it (D83), at commit `a67f225`: `demo/demo.gif`, with
+- **The demo animation.** Session R recorded it (D85), at commit `a9e5340`: `demo/demo.gif`, with
   its last view in `demo/demo_answered.png`, its previews, times, answer and run in
   `demo/demo_record.json`, and the search preview's latency on the real index in
   `demo/preview_latency.md` (300 previews). The record also has the times of a second, unrecorded
-  answer to the same question. Like the screenshot, these are live answers, not results.
+  answer to the same question. `demo/demo_record_run3.json` is the record of the earlier, slower
+  recording it replaced (D83, commit `a67f225`). Like the screenshot, these are live answers, not
+  results.
 
 ## Citation re-measure (Session D)
 

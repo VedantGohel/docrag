@@ -22,16 +22,16 @@ by hand. Every number below links to the table it comes from.
 ![DocRAG demo: a question about Microsoft's 10-K is typed, the closest filing pages follow the typing, then the answer $50,567 million appears with its source table outlined in red on page 78](results/demo/demo.gif)
 
 *The demo page answering c0216, one of the 150 hand-checked questions, recorded live on Kaggle
-(2 x T4) at commit `a67f225`. Nothing between the first key and the answer is cut or sped up.*
+(2 x T4) at commit `a9e5340`. Nothing between the first key and the answer is cut or sped up.*
 
 * *While the question is typed, the page shows the closest pages so far, by search only. The
   dashed box is the best match. For the whole question, that is the same table in the fiscal 2023
   filing.*
 * *On Enter, the full pipeline answers $50,567 million, which matches the checked answer. The red
   box is the table it cites, on page 78 of Microsoft's fiscal 2025 10-K.*
-* *The answer took 10.5 s from Enter: 2.3 s for the rest of the search, then 8.2 s for the answer
-  model. It was the server's first model call, so that includes loading the API client. Asked once
-  more, off camera, the question took 4.0 s, with 1.0 s for the model. One call each, not a
+* *The answer took 3.15 s from Enter: 2.00 s for the rest of the search, then 1.13 s for the answer
+  model. The server was warmed up first, the model's API client included. Asked once more, off
+  camera and without the search's head start, the question took 3.79 s. Single calls, not a
   benchmark ([the times](#the-demo-page)).*
 
 DocRAG answers questions over SEC 10-K filings whose answers live in prose, tables, or charts,
@@ -87,7 +87,7 @@ transform, pipeline, page retriever, top-k, answer model).
 |---|---|---|---|
 | Every table and figure from the stored results | `uv sync`, then `uv run docrag report` (reads `results/runs.duckdb`) | any CPU, no key | $0 |
 | The API on a tiny offline sample | `uv run docrag sample`, then `DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml uv run docrag serve` | any CPU, no key | $0 |
-| The whole evaluation: parse, embed, index, 26 runs, judge | the Kaggle sessions in [docs/KAGGLE.md](docs/KAGGLE.md), each `uv run docrag kaggle push <session>` and started from the Kaggle editor | Kaggle T4 x2 | $5.13 of metered API spend for the whole project so far: Google $1.00, Mistral $4.13 (`docrag spend`, 2026-12-21; [Limitations](#limitations-honest-list-updated-as-results-come-in)) |
+| The whole evaluation: parse, embed, index, 26 runs, judge | the Kaggle sessions in [docs/KAGGLE.md](docs/KAGGLE.md), each `uv run docrag kaggle push <session>` and started from the Kaggle editor | Kaggle T4 x2 | $5.136 of metered API spend for the whole project so far: Google $1.001, Mistral $4.135 (`docrag spend`, 2026-12-22; [Limitations](#limitations-honest-list-updated-as-results-come-in)) |
 
 ## Engineering notes
 
@@ -362,35 +362,38 @@ filing page takes most of the window; the question, the answer and its sources s
 matches the checked answer. Its one citation, `MSFT_2025:p78:table1`, is grounded and one of the
 question's gold elements.*
 
-**The recording** at the top is Session R's (`docrag demo-record`, D83). The server ran one
-warm-up retrieval first, so the embedder and the reranker were loaded. The recorder typed the
-question without a stop, in 10.8 s, and pressed Enter one second later. Then it asked the same
-question once more, off camera and without the search's head start (with one extra space in it, so
-that nothing came from a cache). The record of both is `results/demo/demo_record.json`.
+**The recording** at the top is Session R's (`docrag demo-record`, D85). The server had warmed up
+first (`DOCRAG_WARM_UP=1`): it ran one retrieval, which loads the embedder and the reranker, and it
+loaded the answer model's API client, which took 3.3 s. The recorder typed the question without a
+stop, in 11.0 s, and pressed Enter one second later. Then it asked the same question once more, off
+camera and without the search's head start (with one extra space in it, so that nothing came from a
+cache). The record of both is `results/demo/demo_record.json`.
 
 | | Recorded: search begun while typing | Asked again: no head start |
 |---|---|---|
-| Request to answer | 10.4 s | 4.0 s |
-| Waited for the search | 2.3 s of its 2.6 s | 3.0 s |
-| Answer model | 8.2 s | 1.0 s |
-| ... before its first token | 7.7 s | 0.6 s |
+| Enter to the answer on the page | 3.15 s | - |
+| Request to answer | 3.13 s | 3.79 s |
+| Waited for the search | 2.00 s of its 2.51 s | 2.97 s |
+| Answer model | 1.13 s | 0.82 s |
+| ... before its first token | 0.71 s | 0.42 s |
+| ... of that, opening the connection | 0.10 s | 0.06 s |
 
-* **The wait for the search** was 0.7 s shorter in the recording. 0.3 s of the search ran before
+* **The wait for the search** was 1.0 s shorter in the recording. 0.5 s of the search ran before
   Enter, and the search itself took 0.5 s less, probably because the preview had already done its
   first stage. Both searches gave the model the same passages in the same order with the same
   scores.
-* **The first answer after a server start was slow each time.** The recorded one was the server's
-  first model call. Its 7.7 s before the first token include the app's own one-time work, which is
-  loading the API client and opening the connection, as well as the provider's time. The two were
-  not measured apart. Loading the client alone takes about 3 s on a laptop. In two earlier sessions
-  the first answer took 4.6 and 4.7 s for the model.
+* **An earlier recording took 10.5 s** from Enter to the answer (D83,
+  `results/demo/demo_record_run3.json`). 7.7 s of that were the wait for the model's first token,
+  which then included loading the API client. In the newer run that load took 3.3 s, so it probably
+  explains only part of the difference. The rest is probably mostly the provider's reply time,
+  which varies and which this project does not control.
 * These are single calls, not a benchmark.
 
-**Preview latency on the real index** (`results/demo/preview_latency.md`): p50 365 ms, p95 471 ms,
-max 522 ms over 300 previews, one at a time. They are the first of the 397 texts typed on the way to
+**Preview latency on the real index** (`results/demo/preview_latency.md`): p50 374 ms, p95 472 ms,
+max 911 ms over 300 previews, one at a time. They are the first of the 397 texts typed on the way to
 20 goldset questions and reach the 16th question. It was timed over HTTP on the Kaggle machine that
 served the demo, so there is no network time in it. In the recording, with the browser and the
-recorder on the same machine, the 16 previews took 543 to 789 ms on the server.
+recorder on the same machine, the 16 previews took 0.34 to 0.91 s on the server.
 
 ## Commands
 
@@ -517,12 +520,12 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
   submissions window is capped) and MCD, which filled the gap. The corpus has 60 filings from
   21 companies.
 * Paid API tiers. Both providers billed every call (PROGRESS.md D38, D40).
-  - The project's whole API spend so far is $5.13 of the $19 cap, from the merged spend ledger
+  - The project's whole API spend so far is $5.136 of the $19 cap, from the merged spend ledger
     (`docrag spend`, 2026-12-22). The citation re-measure and the demo screenshot (Session D)
-    cost $0.45 of it, and the animation (three answers in two runs of Session R) $0.0025.
+    cost $0.45 of it, and the animation (five answers in three runs of Session R) $0.0041.
   - The "$0.4619" in `citation_remeasure.md` is the re-measure's cap accounting, not metered
     spend: it counts 11 answers replayed from the session's own cache at their original cost.
-  - By provider: Google $1.00 and Mistral $4.13. Google's share includes an estimated $0.34 of
+  - By provider: Google $1.001 and Mistral $4.135. Google's share includes an estimated $0.34 of
     Gemini thinking tokens the meter missed (D46, D47).
   - Only public SEC filing content is sent to the providers (see the datasheet).
 * Single reviewer.

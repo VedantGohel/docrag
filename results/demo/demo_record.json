@@ -1,156 +1,160 @@
 {
  "question": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment as of June 30, 2025?",
  "run_hash": "69f1d41182b637c2",
- "warm_up_s": 78.5,
+ "warm_up_s": 85.5,
+ "client_load_s": 3.3,
  "preview_latency": {
   "requests": 300,
-  "client_p50_ms": 365.2,
-  "client_p95_ms": 471.0,
-  "server_p50_ms": 359.5,
-  "server_p95_ms": 465.3
+  "client_p50_ms": 373.6,
+  "client_p95_ms": 471.5,
+  "server_p50_ms": 367.2,
+  "server_p95_ms": 466.4
  },
  "video": {
-  "start_s": 1.27,
-  "typed_s": 12.11,
+  "start_s": 1.26,
+  "typed_s": 12.27,
   "pause_before_enter_s": 1.0,
-  "end_s": 26.85,
-  "frames": 773,
+  "end_s": 19.64,
+  "frames": 436,
   "previews": [
    {
     "q": "In Microsoft's f",
     "best": "MSFT_2023 p21",
-    "latency_ms": 542.7,
+    "latency_ms": 344.5,
     "cached": false,
-    "at_s": 2.8
+    "at_s": 2.58
    },
    {
-    "q": "In Microsoft's fiscal 2",
-    "best": "MSFT_2025 p39",
-    "latency_ms": 694.1,
+    "q": "In Microsoft's fiscal",
+    "best": "MSFT_2025 p87",
+    "latency_ms": 392.5,
     "cached": false,
-    "at_s": 3.52
+    "at_s": 3.03
    },
    {
-    "q": "In Microsoft's fiscal 2025 Form",
-    "best": "MSFT_2025 p39",
-    "latency_ms": 646.7,
+    "q": "In Microsoft's fiscal 2025",
+    "best": "MSFT_2025 p87",
+    "latency_ms": 585.2,
     "cached": false,
-    "at_s": 4.25
+    "at_s": 3.71
    },
    {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: W",
-    "best": "MSFT_2023 p108",
-    "latency_ms": 598.2,
+    "q": "In Microsoft's fiscal 2025 Form 10-",
+    "best": "MSFT_2024 p121",
+    "latency_ms": 499.7,
     "cached": false,
-    "at_s": 4.87
+    "at_s": 4.22
    },
    {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: What is",
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What",
+    "best": "MSFT_2024 p121",
+    "latency_ms": 604.3,
+    "cached": false,
+    "at_s": 4.89
+   },
+   {
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the",
     "best": "MSFT_2024 p113",
-    "latency_ms": 562.2,
+    "latency_ms": 442.2,
     "cached": false,
-    "at_s": 5.45
+    "at_s": 5.35
    },
    {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the tot",
-    "best": "MSFT_2023 p108",
-    "latency_ms": 682.1,
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total u",
+    "best": "MSFT_2024 p121",
+    "latency_ms": 663.2,
     "cached": false,
-    "at_s": 6.14
+    "at_s": 6.03
    },
    {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearne",
-    "best": "MSFT_2023 p108",
-    "latency_ms": 566.1,
-    "cached": false,
-    "at_s": 6.72
-   },
-   {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned reven",
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned r",
     "best": "MSFT_2025 p78",
-    "latency_ms": 655.8,
+    "latency_ms": 696.5,
     "cached": false,
-    "at_s": 7.39
+    "at_s": 6.74
    },
    {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for th",
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue f",
     "best": "MSFT_2025 p78",
-    "latency_ms": 678.6,
+    "latency_ms": 713.1,
     "cached": false,
-    "at_s": 8.09
+    "at_s": 7.47
    },
    {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Product",
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Pr",
     "best": "MSFT_2025 p78",
-    "latency_ms": 679.9,
+    "latency_ms": 631.5,
     "cached": false,
-    "at_s": 8.78
+    "at_s": 8.12
    },
    {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and",
-    "best": "MSFT_2023 p87",
-    "latency_ms": 649.7,
-    "cached": false,
-    "at_s": 9.44
-   },
-   {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business",
-    "best": "MSFT_2023 p87",
-    "latency_ms": 707.7,
-    "cached": false,
-    "at_s": 10.16
-   },
-   {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes",
-    "best": "MSFT_2023 p87",
-    "latency_ms": 610.8,
-    "cached": false,
-    "at_s": 10.78
-   },
-   {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment a",
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivi",
     "best": "MSFT_2025 p78",
-    "latency_ms": 636.4,
+    "latency_ms": 732.1,
     "cached": false,
-    "at_s": 11.43
+    "at_s": 8.86
    },
    {
-    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment as of June",
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Bu",
     "best": "MSFT_2023 p87",
-    "latency_ms": 789.3,
+    "latency_ms": 792.4,
     "cached": false,
-    "at_s": 12.23
+    "at_s": 9.67
+   },
+   {
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Proc",
+    "best": "MSFT_2023 p87",
+    "latency_ms": 910.5,
+    "cached": false,
+    "at_s": 10.59
+   },
+   {
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segme",
+    "best": "MSFT_2023 p87",
+    "latency_ms": 739,
+    "cached": false,
+    "at_s": 11.34
+   },
+   {
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment as of J",
+    "best": "MSFT_2023 p87",
+    "latency_ms": 865.3,
+    "cached": false,
+    "at_s": 12.22
    },
    {
     "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment as of June 30, 2025?",
     "best": "MSFT_2023 p87",
-    "latency_ms": 661.2,
+    "latency_ms": 538.9,
     "cached": false,
-    "at_s": 12.9
+    "at_s": 12.77
    }
   ],
   "timeline_s": {
-   "enter": 13.15,
-   "request_received": 13.19,
-   "retrieval_done": 15.45,
-   "first_text": 23.17,
-   "answer_shown": 23.61,
-   "box_drawn": 24.82
+   "enter": 13.27,
+   "request_received": 13.31,
+   "retrieval_done": 15.29,
+   "first_text": 16.02,
+   "answer_shown": 16.42,
+   "box_drawn": 17.62
   },
-  "enter_to_first_text_s": 10.02,
-  "enter_to_answer_s": 10.46,
+  "enter_to_first_text_s": 2.75,
+  "enter_to_answer_s": 3.15,
   "app_reported": {
-   "latency_ms": 10438.1,
-   "retrieve_ms": 2276.8,
+   "latency_ms": 3134.3,
+   "retrieve_ms": 2001.9,
    "search": "joined",
-   "search_ms": 2554.2,
-   "generate_ms": 8161.2,
+   "search_ms": 2510.2,
+   "generate_ms": 1132.3,
    "model": {
     "input_tokens": 5189,
-    "output_tokens": 81,
+    "output_tokens": 76,
     "cached": false,
     "requests": 1,
-    "first_token_ms": 7673
+    "first_token_ms": 714.1,
+    "client_ms": 0,
+    "connect_ms": 97.8,
+    "provider_ms": 616.3
    }
   },
   "context": [
@@ -205,26 +209,29 @@
   ],
   "cited_box_drawn": true,
   "answer": "$50,567 million",
-  "meta": "Time 10.4 s from the request to the answer Search 2.3 s waited of 2.6 s, begun while typing Preview 661 ms, search only Model 8.2 s, first words after 7.7 s, 81 tokens written Cost $0.0008 Sources 1 cited: MSFT_2025:p78:table1; 0 ungrounded Run 69f1d41182b637c2",
+  "meta": "Time 3.1 s from the request to the answer Search 2.0 s waited of 2.5 s, begun while typing Preview 539 ms, search only Model 1.1 s, first words after 714 ms, 76 tokens written Cost $0.0008 Sources 1 cited: MSFT_2025:p78:table1; 0 ungrounded Run 69f1d41182b637c2",
   "error": "",
   "note": "The search preview\u2019s best match was a different page: Microsoft, fiscal 2023 10-K, page 87. The full search reranks the candidates before the answer is written.",
   "page": "Microsoft, fiscal 2025 10-K, page 78 of 103 cited page"
  },
  "unprepared": {
-  "request_to_first_text_s": 3.6,
-  "request_to_answer_s": 4.0,
+  "request_to_first_text_s": 3.41,
+  "request_to_answer_s": 3.79,
   "app_reported": {
-   "latency_ms": 3999.3,
-   "retrieve_ms": 3011.0,
+   "latency_ms": 3791.0,
+   "retrieve_ms": 2973.9,
    "search": "fresh",
-   "search_ms": 3007.2,
-   "generate_ms": 988.2,
+   "search_ms": 2969.7,
+   "generate_ms": 817.1,
    "model": {
     "input_tokens": 5190,
     "output_tokens": 76,
     "cached": false,
     "requests": 1,
-    "first_token_ms": 567.7
+    "first_token_ms": 417.0,
+    "client_ms": 0.0,
+    "connect_ms": 55.6,
+    "provider_ms": 361.4
    }
   },
   "answer": "$50,567 million",
@@ -236,22 +243,17 @@
   "largest_score_difference": 0.0
  },
  "gif": {
-  "fps": 15,
+  "fps": 20,
   "width": 1440,
-  "bytes": 7498112,
+  "bytes": 7086838,
   "tried": [
    {
     "fps": 20,
     "width": 1440,
-    "bytes": 8777096
-   },
-   {
-    "fps": 15,
-    "width": 1440,
-    "bytes": 7498112
+    "bytes": 7086838
    }
   ],
   "path": "/kaggle/working/results/demo/demo.gif",
-  "duration_s": 25.98
+  "duration_s": 18.78
  }
 }

@@ -1708,8 +1708,58 @@ Profile name: `cpu_api` (see `results/env.json`).
     - "Free tier", where both providers billed every call, and the datasheet's corpus numbers, which
       were those of the first parse (now `29c5c8b1ecc18fe4`).
     - D83 and D85 counted three timed first answers. There were four: 4.5, 4.6, 4.7 and 8.2 s.
+    - Descriptions in METHODOLOGY and the datasheet that did not fit the code or the data: how the
+      numeric check works, which pages and figures are left out, what the run hash ignores, which
+      tables are split by category, what each seed drives, and the commands to reproduce.
+    - `.env.example` suggested trying Mistral's free mode first. It has no API access.
   - **Left as they are.** The labels and their recorded times (D67), and the generated plans
     `quota_plan.md` and `index_plan.md`, which keep the wording of the day they were made.
+- **D87 (two known scoring errors are disclosed; the official results keep them; 2026-12-22)**
+  - **How they were found.** While the documents were corrected (D86), the stored answers were
+    compared with the goldset: the 8 unanswerable questions, and the 33 other questions where at
+    least 10 runs share an answer that was counted wrong. For those 33 the gold value was looked up
+    again on its page or chart, and all 33 labels are right. The other 109 labels were not looked up
+    again.
+  - **The gold label of c0255 is wrong.** The question asks for AbbVie's common shares outstanding
+    at the end of fiscal 2023 and is labelled unanswerable. The filing gives them: 1,766 million in
+    the statement of equity (page 61), and 1,823,046,087 issued less 57,105,354 in treasury on the
+    balance sheet (page 60). It is the one goldset question that the pre-screen had suggested
+    rejecting, with this evidence; the author accepted it. 23 of the 26 runs answered with a number
+    within 0.2% of the filing's and were counted wrong. The 3 that refused (pipeline_B,
+    reranker_off, retrieval_sparse) were counted right.
+  - **The numeric check misses some right answers.** `numeric_match` compares the last number in an
+    answer, and the only units it converts are thousands, millions, billions and trillions.
+    - Eight of generator_alt's longer answers state the right value and then another number, for
+      example "1,791 restaurants (from 40,031 in 2021 to 41,822 in 2023)". All eight were counted
+      wrong. No other run has such an answer.
+    - c0141's gold answer is 2.0 percentage points, as the chart prints it. The filing's text says
+      "200 basis points", and so did 23 other runs. They were counted wrong.
+    - The opposite did not happen: in all 1,518 numeric answers counted right, the first number is
+      right too.
+  - **What correcting them would change**, computed from the stored answers, with no file changed
+    and no model called (c0255 as 1,766 million at the default tolerance of 1%):
+
+    | run | official | corrected |
+    |---|---|---|
+    | naive_baseline | 82 of 150 (54.7%) | 84 (56.0%) |
+    | base (pipeline A) | 100 (66.7%) | 102 (68.0%) |
+    | pipeline_B | 87 (58.0%) | 87 (58.0%) |
+    | vision_colqwen | 114 (76.0%) | 116 (77.3%) |
+    | pipeline_C | 114 (76.0%) | 116 (77.3%) |
+    | top_k_12 | 114 (76.0%) | 116 (77.3%) |
+    | generator_alt | 95 (63.3%) | 104 (69.3%) |
+
+    - Every other run gains 0, 1 or 2 questions. generator_alt's difference from base goes from
+      -0.033 (10 / 15, raw p 0.424) to +0.013 (11 / 9, raw p 0.824).
+    - No accuracy comparison becomes significant or stops being significant. Pipeline C against the
+      naive baseline stays at Holm p < 0.001, A against it at 0.055, C against A goes from 0.535 to
+      0.510, top_k_12 against A stays at 0.064, and ColQwen2.5 against ColSmol stays at p < 0.001.
+    - top_k_12 is close to the threshold, and one question can tip it. If c0255's answers had to
+      match the filing within 0.05% instead of 1%, its Holm p would be 0.037.
+  - **Decision.** The results are frozen at `v1.0-results` (D75), so the goldset, the database and
+    every table stay as they are. The README, METHODOLOGY (section 5), the datasheet, FINDINGS and
+    results/README say what is wrong and what it would change. The scores could be corrected from
+    the stored answers without a model call, but that would be a new version of the results.
 
 ## Phase log
 

@@ -30,10 +30,11 @@ compared, how the LLM judge was validated, and how to reproduce every number in
   at 200 DPI page renders. Elements are typed (text, heading, list_item, caption, footnote,
   page_header, page_footer, table, figure, other) with page-normalised bounding boxes and a
   section path built from the 10-K heading hierarchy (PART > Item N. > subsection).
-* Enrichment (cached by SHA-256 of crop bytes + prompt version + model): each figure crop is
-  read by a VLM into `{chart_type, title, axis_labels, units, legend, data_table, caption,
-  summary, confidence}`; each table with >= 2 rows and >= 2 columns receives a 2-3 sentence
-  LLM summary that is indexed as a separate vector pointing at the same element.
+* Enrichment (cached by SHA-256 of crop bytes + prompt version + model): each figure crop of at
+  least 40,000 px (177 of the 407 figures) is read by a VLM into `{chart_type, title,
+  axis_labels, units, legend, data_table, caption, summary, confidence}`; each table with >= 2
+  rows and >= 2 columns receives a 2-3 sentence LLM summary that is indexed as a separate vector
+  pointing at the same element.
 * Element ids are deterministic: `<doc_id>:p<page>:<type><n>`.
 
 ## 3. Evaluation set construction
@@ -43,7 +44,8 @@ pre-screened them and suggested a decision on each, and the author made every de
 
 ### 3.1 Stratified page sampling
 
-Every parsed page is assigned to exactly one stratum:
+Every parsed page is assigned to at most one stratum (462 of the 6,447 pages fit none and were
+never sampled):
 
 | stratum | rule |
 |---|---|
@@ -65,7 +67,8 @@ different model family from the answerer** (Gemini Flash-Lite, `gemini-3.5-flash
 and of every evaluation run, so a circular eval cannot happen silently. The generator is not
 independent of the judge: the same model later grades the string answers (section 6).
 The generator sees the page image plus a menu of the page's element ids and must cite the
-element ids it used; ids not on that page are dropped. Near-duplicate questions are removed.
+element ids it used; ids not on that page are dropped. A question that repeats an earlier one
+word for word is dropped; near-duplicates were left to the pre-screen (section 3.3).
 
 Target mix for 260 candidates: text_lookup 20%, table_lookup 25%, chart_reading 25%,
 multi_hop 15%, numeric_computation 10%, unanswerable 5%. Target after review: 150 survivors.
@@ -77,18 +80,18 @@ most round-1 multi_hop candidates were single lookups, and 9 of the 13 unanswera
 answered in the filing. A second round added 30 multi_hop and 15 unanswerable candidates, 304 in
 all, with the same generator, prompts and seeded page sampling (seed 43; pages round 1 used were
 left out), plus one rule per category checked in code before a candidate is kept. A multi_hop
-question must
-combine two facts from the same filing in two different elements of the page; one citing fewer
-than two is dropped. An unanswerable question must be plausible for that filing, and the
-generator names its key term and at least two synonyms; every term is searched in the whole
+question must combine two facts from the same filing in two different elements of the page; one
+citing fewer than two is dropped. An unanswerable question must be plausible for that filing, and
+the generator names its key term and at least two synonyms; every term is searched in the whole
 filing's PDF text (any case; hyphens, spaces and line breaks alike; plurals and longer word forms
 count), and a question is dropped if any term occurs. Dropped proposals are kept with their reason.
+The pre-screen's wider search still found 5 of these 15 questions answerable.
 
 ### 3.3 Verification by the author
 
 `docrag eval-review` shows each candidate with the source page (gold elements outlined) in the
-system image viewer. Decisions: accept, edit (answer, type, tolerance, category, difficulty,
-pages, elements, notes), reject, skip, quit. Progress is saved after every decision;
+system image viewer. Decisions: accept, edit (question, answer, type, tolerance, category,
+difficulty, pages, elements, notes), reject, skip, quit. Progress is saved after every decision;
 `data/eval/goldset.jsonl` is regenerated from accepted + edited candidates with `verified_by`.
 `docrag eval-review --target 150` fills per-category quotas (the target split by the planned
 mix: 30 text lookup, 37 table lookup, 38 chart reading, 22 multi-hop, 15 numeric computation,
@@ -103,10 +106,11 @@ to another category is drawn for that category, so it is not offered while that 
 its quota. The sweep is costed for the verified
 count, so verifying far more than planned would not fit the budget (PROGRESS.md D48).
 
-Retrieval searches all 60 filings, and most generated questions do not name the company or the
-year (48 of the 259 candidates name the company). Every goldset question is therefore scoped to
-its filing with one fixed prefix, "In Alphabet's fiscal 2024 Form 10-K: ...", added when the
-goldset is written and shown as such in the review, the same for every question and pipeline
+Retrieval searches all 60 filings, and most generated questions do not name the company: of round
+1's 259 candidates, 48 name it, and 88 name neither the company nor the year. Every goldset
+question is therefore scoped to its filing with one fixed prefix, "In Alphabet's fiscal 2024 Form
+10-K: ...", added when the goldset is written and shown as such in the review, the same for every
+question and pipeline
 (PROGRESS.md D50). The prefix makes retrieval easier than for open questions, and accuracy without
 it was not measured. For unanswerable candidates the review also shows the filing's PDF path and
 the elements with the most keyword hits, so the reviewer can confirm the answer is absent.
@@ -132,7 +136,8 @@ What the author decided: 182 of the 304 candidates were reviewed until the quota
 accepted, 71 edited and 32 rejected. The first two decisions were made without the pre-screen on
 screen. Of the other 180, 178 match its suggestion: 76 accepted, 70 edited exactly as proposed and
 32 rejected. The author changed one proposed edit and accepted one candidate it had suggested
-rejecting. So 70 of the 150 questions carry an edit that the pre-screen proposed.
+rejecting, c0255, whose label turned out to be wrong (section 5, "Known scoring errors"). So 70 of
+the 150 questions carry an edit that the pre-screen proposed.
 
 Final goldset composition (150 questions; more in `docs/DATASHEET.md`):
 
@@ -146,10 +151,12 @@ There is no held-out set: every arm was compared on these 150 questions.
 ## 4. Runs, hashing, and the one-factor rule
 
 * A run is fully identified by `run_hash` = SHA-256 (first 16 hex chars) of the canonical
-  JSON of the resolved config, excluding `run.name`, `run.notes`, `run.arm_kind`. It is the
-  primary key of `results/runs.duckdb::runs`.
-* `configs/base.yaml` is the base pipeline; each `configs/ablations/*.yaml` overrides exactly
-  one factor. `ablation_factor()` computes the set of changed dotted keys and rejects an arm
+  JSON of the resolved config. It leaves out what cannot change a result: `run.name`, `run.notes`,
+  `run.arm_kind`, `run.reference`, the models' rate `limits`, the `workers` counts, `planning` and
+  `offload`. It is the primary key of `results/runs.duckdb::runs`.
+* `configs/base.yaml` is the base pipeline; each `configs/ablations/*.yaml` except the naive
+  baseline's overrides exactly one factor, of base or, for vision_colqwen, of pipeline_B (its
+  `run.reference`). `ablation_factor()` computes the set of changed dotted keys and rejects an arm
   that touches keys outside a single factor group; the test suite runs this check for every
   arm file, and `docrag ablate` runs it again before spending anything.
 * Factor groups, with their number of settings (base's included): chunking(4) table_repr(4)
@@ -169,7 +176,7 @@ For pipeline B a retrieved page carries every element on that page, so element r
 is a page-level quantity by construction; compare pipelines on page recall.
 The naive baseline parses one element per page (PyMuPDF text, ids `<doc>:p<N>:text0`), so its
 element ids cannot match the layout parse's gold ids (6 of 185 have that form): its element
-recall, nDCG@10 and MRR are not comparable and are reported as n/a; it is compared on page
+recall, nDCG@10 and MRR are not comparable, although the tables print them; it is compared on page
 recall (PROGRESS.md D62).
 
 Page search (pipelines B and C, the vision arm): a page is a set of patch vectors, and its score
@@ -180,12 +187,14 @@ embedded Qdrant, with the same arithmetic as Qdrant's cosine MaxSim (tested: sam
 scores within 1e-5; checked on the real vectors before run 4). Equal scores are ranked by page
 order.
 
-Generation: numeric exact match with the question's relative tolerance (default 1%),
-tolerant of 1e3/1e6/1e9 scale differences; boolean match; LLM judge for string answers;
-refusal accuracy on unanswerables; false-refusal rate on answerables; citation precision
-(cited element ids that were actually shown); ungrounded-citation rate. `accuracy` counts a
-question correct when its type-appropriate check passes; unanswerables count as correct only
-when the system refused. A refusal to an answerable question is incorrect without a judge call,
+Generation: a numeric check, which compares the last number in the answer with the gold number
+within the question's relative tolerance (default 1%), accepts factors of 1e3, 1e6, 1e9 and 1e12,
+and converts no other unit; boolean match; LLM judge for string answers; refusal accuracy on
+unanswerables; false-refusal rate on answerables; citation precision (cited element ids that were
+actually shown) and ungrounded-citation rate, whose values in the sweep are bounds (PROGRESS.md
+D69). `accuracy` counts a question correct when its type-appropriate check passes; unanswerables
+count as correct only when the system refused, which its structured reply states in a field of its
+own. A refusal to an answerable question is incorrect without a judge call,
 so the judge sees only string answers that are neither a refusal nor a no-answer;
 `results/tables/scoring_scope.md` counts, per run, how every answer was scored, and judge
 validation (section 6) covers the judged answers only.
@@ -196,10 +205,34 @@ unanswerable included: it is not a refusal), is never sent to the judge, keeps i
 counted per run (`NoAns` in the report). Retrieval metrics for that question are scored as
 usual, since retrieval happened. A run with no-answers is still a complete run (PROGRESS.md D60).
 
-Systems: p50/p95 end-to-end latency, cost per query (from token usage at configured prices),
-index size, ingestion wall-clock.
+**Known scoring errors.** Two were found on 2026-12-22, after the results were frozen (PROGRESS.md
+D87). The official results keep both.
 
-Every run row stores per-category breakdowns; report tables never show aggregates alone.
+- *One gold label is wrong.* c0255 asks for AbbVie's common shares outstanding at the end of
+  fiscal 2023 and is labelled unanswerable, but the filing gives the number: 1,766 million (page
+  61). It is the one question in the goldset that the pre-screen had suggested rejecting. 23 of the
+  26 runs answered with a number within 0.2% of the filing's and were counted wrong; the 3 that
+  refused (pipeline_B, reranker_off, retrieval_sparse) were counted right.
+- *The numeric check misses some right answers*, because it reads only the last number and does
+  not convert units. Eight of generator_alt's longer answers state the right value and then another
+  number, and were counted wrong. Its accuracy, 63.3%, is therefore too low: with those eight it
+  would be 68.7%. On c0141, whose gold answer is 2.0 percentage points, 23 other runs answered "200
+  basis points", as the filing's text puts it, and were counted wrong. The opposite did not
+  happen: in every numeric answer counted right, the first number is right too.
+- *Effect.* With all of this corrected, generator_alt gains 9 of the 150 questions and every other
+  run gains between 0 and 2. No accuracy comparison becomes significant or stops being significant.
+  The closest is top_k_12 against base, with Holm p 0.064 before and after. With a tolerance of
+  0.05% instead of 1% on c0255 it would be 0.037.
+- *What was checked.* The 8 unanswerable questions, and the 33 others where at least 10 runs share
+  an answer that was counted wrong, were looked up again in the filings. Those 33 labels are
+  right. The other 109 were not looked up again.
+
+Systems: p50/p95 end-to-end latency, cost per query (from token usage at configured prices),
+index size, and the time to build the run's index ("ingest wall-clock" in the tables: chunking and
+storing, with the embeddings read from the cache; parsing, enrichment and embedding are not in it).
+
+Every run row stores per-category breakdowns. Accuracy, citation precision, element recall@5 and
+page recall@5 also have tables by category (`results/tables/per_category_*.md`).
 
 Significance (`results/tables/significance.md`): every run is compared with base on the same
 verified questions (paired). Accuracy uses the exact McNemar test on the discordant questions
@@ -278,7 +311,9 @@ error, and hallucination rate = (wrong + fabricated) / (compared + fabricated).
 The author labeled all 40. Six of them are line charts whose values have to be read off the axis.
 Their labels hold the VLM's own estimates, so every chart-label metric leaves them out (PROGRESS.md
 D49). That leaves 34 hand-checked charts with 372 printed values
-(`results/tables/chart_hallucination.md`).
+(`results/tables/chart_hallucination.md`). Values read off an axis are scored against the filing's
+own table instead, where it prints one (`docrag chart-axis-score`,
+`results/tables/chart_axis_read.md`).
 
 ## 8. Reproduction
 
@@ -286,20 +321,27 @@ The official results were made in the Kaggle sessions of `docs/KAGGLE.md`, with 
 embeddings, the indexes and the 26 runs. These are the same steps on one machine:
 
 ```powershell
-.\scripts\bootstrap.ps1                 # uv, python, deps, chromium, env.json, tests
-Copy-Item .env.example .env             # fill MISTRAL_API_KEY and GEMINI_API_KEY
-uv run docrag acquire                   # 60 filings (~10 min)
-uv run docrag ingest --stub             # layout parse only (~10 h CPU, no API calls, resumable)
-uv run docrag check-models              # verify model ids, probe text + image (<= 10 calls)
-uv run docrag ingest                    # enrichment on the cached layout (content-cached API calls)
-uv run docrag eval-candidates           # ~260 candidates -> data/eval/candidates.jsonl
-uv run docrag eval-review               # human verification -> data/eval/goldset.jsonl
-uv run docrag ablate --dry-run          # validates arms (one factor, model families)
-uv run python scripts/run_ablations.py  # all arms -> results/runs.duckdb, tables, figures
-uv run docrag judge-validate --draw     # freeze the sample; then --assist (label), --score (kappa)
-uv run docrag chart-label               # chart ground truth -> hallucination table
-uv run docrag report                    # regenerate results/tables and results/figures
+.\scripts\bootstrap.ps1                    # uv, python, deps, chromium, env.json, tests
+Copy-Item .env.example .env                # DOCRAG_EDGAR_USER_AGENT, MISTRAL_API_KEY, GEMINI_API_KEY
+uv run docrag acquire                      # 60 filings (~10 min)
+uv run docrag ingest --stub                # layout parse only: ~10 h on 4 CPU cores, 56 min on a T4
+uv run docrag check-models                 # verify model ids, probe text + image (<= 10 calls)
+uv run docrag ingest                       # enrichment on the cached layout (content-cached API calls)
+uv run docrag ingest --arm naive_baseline  # the naive baseline's own text dump (no API calls)
+uv run docrag eval-candidates              # 259 candidates -> data/eval/candidates.jsonl
+uv run docrag eval-candidates --round 2    # 45 more, then appended to candidates.jsonl
+uv run docrag eval-review --target 150     # the author's review -> data/eval/goldset.jsonl
+uv run docrag ablate --dry-run             # validates arms (one factor, model families)
+uv run python scripts/run_ablations.py     # all arms -> results/runs.duckdb, tables, figures
+uv run docrag judge-validate --score       # kappa from the stored labels
+uv run docrag chart-label                  # chart ground truth -> hallucination table
+uv run docrag report                       # the report's tables and figures from the database
 ```
+
+In a clone, the sweep skips the 26 runs already stored in `results/runs.duckdb`; `--force` repeats
+them and overwrites their rows. A new judge validation starts with `--draw`, then `--assist`. The
+other tables in `results/tables/` come from their own commands, among them `docrag corpus-stats`,
+`docrag chart-axis-score` and `docrag cite-remeasure`.
 
 Any API step can stop with "<model> daily quota used; resets at <time>; rerun the same
 command to continue" (a provider's daily limit), or with an HTTP 402 billing stop (used-up credit,
@@ -307,12 +349,14 @@ a budget or a spending limit). Rerunning the same command after the reset contin
 stopped: finished calls come from the content cache and a half-finished evaluation run is
 never recorded. `results/tables/quota_plan.md` lays out the expected number of quota days.
 
-Seeds: `run.seed` (42) drives page sampling, chart sampling and judge-validation sampling.
+Seeds: `run.seed` (42) drives round 1's page sampling, the review order and the chart sampling.
+Round 2's page sampling used seed 43, and the judge-validation draw has its own fixed seed, also 42.
 Model calls use temperature 0 where the provider allows it (Gemini 3.x is left at its default
-temperature, as Google advises) and are content-cached, so a re-run reproduces the committed
-results without new API calls as long as `data/cache` is present; with a cold cache, provider
-nondeterminism can move individual answers. The cache is not in the repository. Without it,
-`docrag report` still rebuilds the report's tables and figures from `results/runs.duckdb`.
+temperature, as Google advises) and are content-cached, so a re-run with the same `data/cache` makes
+no new API calls. The sweep's cache was not kept (it was on Kaggle's scratch disks, and `data/cache`
+is not in the repository). Repeating the sweep therefore makes new calls, and individual answers can
+move: 9 runs made in two sessions gave the same text for 1,115 of 1,350 answers (PROGRESS.md D62).
+`docrag report` rebuilds the report's tables and figures from `results/runs.duckdb` without a call.
 
 ## 9. Models
 

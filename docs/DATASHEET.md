@@ -17,7 +17,8 @@ Following the "Datasheets for Datasets" structure (Gebru et al.). File:
 
 * **Instances.** Question/answer pairs, each tied to one filing (`gold_doc_id`), the page(s)
   the answer comes from (`gold_pages`) and the specific layout element(s) (`gold_elements`,
-  ids of the form `<doc_id>:p<page>:<type><n>` from the DocRAG parser).
+  ids of the form `<doc_id>:p<page>:<type><n>` from the DocRAG parser). For the 8 unanswerable
+  questions both lists are empty.
 * **Count.** 150 verified questions, from 304 machine-proposed candidates (259 in round 1, 45 in
   round 2). The author reviewed 182 of them: 79 accepted, 71 edited, 32 rejected. Reviewing
   stopped when the category quotas were full.
@@ -42,8 +43,11 @@ Following the "Datasheets for Datasets" structure (Gebru et al.). File:
 * **Errors / noise.** Answers were verified by the author (one reviewer) against the page image and
   the evidence an AI model's pre-screen pointed to; the author typed every decision (PROGRESS.md
   D53, D86). 180 decisions were made with the pre-screen's suggestion on screen, and 178 of them
-  match it. 70 of the 150 questions carry an edit it proposed. Numeric answers carry a tolerance;
-  rounding conventions of the filing (millions vs thousands) are noted in `notes` where relevant.
+  match it. 70 of the 150 questions carry an edit it proposed.
+  * One label is known to be wrong. c0255 is labelled unanswerable, but AbbVie's fiscal 2023 filing
+    gives the answer (1,766 million common shares, page 61; PROGRESS.md D87).
+  * Numeric answers carry a tolerance. Their scale (millions or thousands) is often given neither in
+    the answer nor in `notes`: c0216's `50567` is in millions.
 * **Confidential data.** None; 10-K filings are public disclosures. They, and text derived from
   them, are also the only content sent to the model providers (see "Collection process").
 
@@ -94,8 +98,8 @@ with PyMuPDF instead. Regenerate both files after any re-parse.
 
 ## Collection process
 
-* Pages were sampled with a fixed seed from strata (figure / table / text pages) balanced
-  across documents.
+* Pages were sampled with fixed seeds (42 in round 1, 43 in round 2) from strata (figure / table /
+  text pages) balanced across documents.
 * A VLM, Gemini Flash-Lite (`gemini-3.5-flash-lite`), drafted two questions per page using the page
   image and a menu of element ids.
 * An AI model, Claude Opus 5.5, pre-screened every candidate and recommended accept, edit or reject

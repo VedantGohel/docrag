@@ -439,10 +439,11 @@ recorder on the same machine, the 16 previews took 0.34 to 0.91 s on the server.
 
 *Official results, frozen at the `v1.0-results` tag.* These are 26 runs on the human-verified goldset of
 150 questions, from two Kaggle sessions (`results/README.md`). The full write-up is in
-`docs/FINDINGS.md`. Every number here is copied from a table in `results/tables/` (built by
-`make report`); those tables are broken out by question category (text_lookup, table_lookup,
-chart_reading, multi_hop, numeric_computation, unanswerable). Pipelines are compared on page
-recall@5. "Significant" means Holm p < 0.05 within the comparison's own family.
+`docs/FINDINGS.md`. Every number here is copied from a table in `results/tables/`, most of them
+built by `docrag report`. The `per_category_*.md` tables there break accuracy, citation precision
+and recall@5 out by question category (text_lookup, table_lookup, chart_reading, multi_hop,
+numeric_computation, unanswerable). Pipelines are compared on page recall@5. "Significant" means
+Holm p < 0.05 within the comparison's own family.
 
 | run | what it is | page recall@5 | accuracy |
 |---|---|---|---|
@@ -564,6 +565,19 @@ the machine the runs used.
     of these decisions were made with a suggestion on screen, and 178 of them match it.
   - For the judge-validation labels, the author kept the pre-screen's suggestion on all 50 items
     (`results/tables/judge_validation.md`).
+* Known scoring errors, found after the results were frozen (PROGRESS.md D87). The official results
+  keep them.
+  - One of the 150 gold labels is wrong. c0255 asks for AbbVie's common shares outstanding at the
+    end of fiscal 2023 and is labelled unanswerable, but the filing gives the number (1,766 million,
+    page 61). 23 of the 26 runs gave about that number and were counted wrong; the 3 that refused
+    were counted right.
+  - The check for numeric answers reads only the last number and does not convert units. It counted
+    eight right answers of generator_alt (Mistral Large) as wrong, so that run's 63.3% is too low;
+    with them it would be 68.7%. On c0141 it counted "200 basis points" as wrong in 23 other runs,
+    because the gold answer is 2.0 percentage points.
+  - With all of this corrected, every other run gains between 0 and 2 of the 150 questions, and no
+    accuracy comparison becomes significant or stops being significant. The closest, pipeline A
+    with 12 passages against 5, stays at Holm p 0.064.
 * Answerer noise. The Mistral answerer is not deterministic at temperature 0. The same run
   differed by at most one question of 150 between two sessions
   (`results/reproducibility_run2_vs_run3.md`).

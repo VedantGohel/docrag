@@ -4,10 +4,10 @@
 > headline findings and the chart-hallucination section are written from the ablation results in
 > `results/runs.duckdb`: 26 runs on the goldset of 150 questions, drafted by an LLM, pre-screened
 > by another and each verified by the author (METHODOLOGY section 3). Every number
-> below is copied from a committed table in `results/tables/` (rebuilt by `make report`) or from
-> the file named next to it. Nothing is computed by hand.
+> below is copied from a committed table in `results/tables/` (most are rebuilt by `make report`) or
+> from the file named next to it. Nothing is computed by hand.
 
-All tables are broken out by question category. Categories: text_lookup, table_lookup,
+Page recall@5 and accuracy are also shown by question category: text_lookup, table_lookup,
 chart_reading, multi_hop, numeric_computation, unanswerable. The naive baseline (PyMuPDF text
 dump, fixed 512-token chunks, dense-only top-5, no reranking) anchors every comparison.
 
@@ -79,6 +79,11 @@ dump, fixed 512-token chunks, dense-only top-5, no reranking) anchors every comp
   - The naive baseline's element metrics are not comparable: only 6 of 185 gold element ids can
     match its chunks (`results/README.md`).
 - **No-answers.** A no-answer counts as incorrect (D60). generator_alt has 2.
+- **Known scoring errors** (found after the results were frozen, which keep them; METHODOLOGY
+  section 5, PROGRESS.md D87). The gold label of c0255, one of the 8 unanswerable questions, is
+  wrong, and the numeric check counted some right answers as wrong. With both corrected,
+  generator_alt gains 9 of the 150 questions and every other run between 0 and 2, and no accuracy
+  comparison becomes significant or stops being significant.
 
 ## Finding 1 — Pipelines A and C find the right page far more often than the naive baseline; pipeline B with ColSmol does not
 
@@ -273,7 +278,10 @@ representation and text embedder is within 0.027 of base.
 | generator_alt | generator | -0.033 | [-0.100, +0.033] | 10/15 | 0.424 | 1.000 |
 
 generator_alt (Mistral Large 4 as the answerer) includes its 2 no-answers, scored incorrect
-(`results/README.md`). Source: `results/tables/significance.md`.
+(`results/README.md`). Its difference is also too low, because the numeric check counted eight of
+its right answers as wrong. With the known scoring errors corrected it is +0.013 (11 / 9, raw p
+0.824). So the sweep does not show that the larger model answers worse than Mistral Small.
+Source: `results/tables/significance.md`.
 
 ## VLM chart-reading hallucination (headline study)
 

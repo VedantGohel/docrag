@@ -1,8 +1,16 @@
 # Results: provenance
 
 These are the official results of the ablation sweep: 26 runs on the 150 verified goldset
-questions (layout v3, `29c5c8b1ecc18fe4`), produced in two Kaggle sessions. The two-session
-setup and the page-index change between them are described in PROGRESS.md D62 and D63.
+questions (layout v3, `29c5c8b1ecc18fe4`), produced in two Kaggle sessions on 2 x Tesla T4. The
+two-session setup and the page-index change between them are described in PROGRESS.md D62 and D63.
+
+The questions were drafted by an LLM (Gemini Flash-Lite) and pre-screened by an AI model (Claude
+Opus 5.5), which suggested each decision with evidence; the author made every final decision
+([METHODOLOGY section 3](../docs/METHODOLOGY.md#3-evaluation-set-construction)).
+
+`runs.duckdb` and the run files give `env_profile: cpu_api` for every run. That is the development
+laptop's profile, which the harness copies from the committed `env.json`. It is not the machine
+the runs used.
 
 ## Where each run comes from
 
@@ -14,10 +22,11 @@ setup and the page-index change between them are described in PROGRESS.md D62 an
 Each run's commit is recorded in `runs.git_commit` and in its run file (`runs/<run id>_<name>.json`).
 The run IDs did not change between the two commits; `tests/test_run_ids.py` pins all 26.
 
-Between `e61a6a7` and `0ead624`, only the page indexes changed. The two page-index arms store
-their page vectors as float32 page files, and search them with exact in-process MaxSim instead
-of embedded Qdrant. They also run each page-index arm in its own process. The text indexes,
-retrieval, generation, judging and scoring code are the same.
+Between `e61a6a7` and `0ead624`, only the page indexes changed. There are two, ColSmol-256M's
+(pipeline_B and pipeline_C) and ColQwen2.5's (vision_colqwen). They are now stored as float32 page
+files and searched with exact in-process MaxSim instead of embedded Qdrant, and each of these three
+runs has its own process. The text indexes, retrieval, generation, judging and scoring code are the
+same.
 
 ## Checks before run 4's first API call (`parity/`)
 
@@ -143,7 +152,7 @@ from the official ones and replace none of them.
   answer with its citations as the model wrote them, the form of each, and both checks.
 - **Not the sweep's text.** 118, 131, 114 and 122 of 150 answers have the sweep's text.
 - **Cost.** The spend ledger (`docrag spend`) billed $0.4521 for the whole session, the demo
-  included, which brings the project to $5.1320 (Google $1.0014, Mistral $4.1306).
+  included, which brought the project to $5.1320 at that point (Google $1.0014, Mistral $4.1306).
   - The "$" column and "Spent $0.4619" in `citation_remeasure.md` are the re-measure's cap
     accounting, not metered spend. They count 11 answers that the session replayed from its own
     content cache at their original cost: 10 identical prompts in two arms, and c0216, which the
@@ -151,13 +160,15 @@ from the official ones and replace none of them.
   - The ledger plus those 11 equals the cap accounting plus the demo, to the micro-dollar, so
     none of the answers came from the sweep's cache.
 
-## Judge validation (from the owner's labels)
+## Judge validation (from the author's labels)
 
 `tables/judge_validation.md` and `.json` compare the author's labels with the LLM judge's
 verdicts. They use 50 judged string answers sampled from every official run (METHODOLOGY
 section 6, PROGRESS.md D64).
 
 - Raw agreement: 98.0% (49/50; Wilson 95% CI 89.5% to 99.6%). Cohen's kappa: 0.959.
+- The pre-screen was an AI model (Claude Opus 5.5). It suggested a label for each item, with
+  evidence; the author typed every label.
 - Pre-screen suggestions: the author kept 50 and changed 0 of 50 (0.0% changed).
 - Scope: the judge scored 1,212 of the 3,900 answers (31%, `tables/scoring_scope.md`). The
   agreement applies to those answers only.
@@ -171,8 +182,9 @@ The files in `data/judge_validation/`:
 - `sample.jsonl`: the frozen sample. It was drawn once, at 2026-12-20 12:52:59 UTC, with seed
   42, from the 26 runs, and it is read-only. `sample.manifest.json` records its SHA-256
   (`cb3826c7…`) and the results database it was drawn from.
-- `prescreen.jsonl`: one suggested label per item. It was made from the frozen sample only
-  (each record names the sample's SHA-256), never from the judge's verdict.
+- `prescreen.jsonl`: Claude's suggested label for each item, with reasons and evidence. It was made
+  from the frozen sample only (each record names the sample's SHA-256), never from the judge's
+  verdict.
 - `labels.json`: the author's 50 labels. They were typed in `docrag judge-validate --assist`,
   which shows no verdict and no run name.
 
@@ -185,9 +197,9 @@ Line endings: `sample.jsonl` and `prescreen.jsonl` are stored byte for byte, so 
 SHA-256 still matches. `labels.json` and `sample.manifest.json` were written with CRLF on
 Windows; git stores them with LF.
 
-## Chart-reading tables (from the owner's chart labels)
+## Chart-reading tables (from the author's chart labels)
 
-The chart-reading tables come from the owner's hand labels, made on the laptop on 2026-12-11.
+The chart-reading tables come from the author's hand labels, made on the laptop on 2026-12-11.
 - `docrag chart-label` wrote `tables/chart_hallucination.md`, `.csv` and `.json`, and
   `figures/chart_hallucination_by_type.png` and `.svg`. They cover 34 hand-labelled charts read
   from printed labels, at 2% relative tolerance.

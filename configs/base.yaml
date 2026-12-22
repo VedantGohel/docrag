@@ -1,9 +1,9 @@
-# DocRAG base pipeline configuration: Gemini on its free tier; Mistral, which per its own docs
-# needs billing activation for API access, priced at list prices (README "Models and API cost").
+# DocRAG base pipeline configuration: Mistral and Gemini, both on paid tiers at list prices
+# (README "Models and API cost").
 # Every ablation arm in configs/ablations/ overrides EXACTLY ONE factor of this file.
 # The run hash (sha256 of the resolved functional config) is the primary key in results/runs.duckdb.
 #
-# The original paid stack (Claude + gpt-5-mini) is kept unchanged in configs/base_paid.yaml and is
+# An earlier set of paid models (Claude + gpt-5-mini) is kept in configs/base_paid.yaml and is
 # selected with `--base configs/base_paid.yaml`. Only the `models:` LLM entries differ.
 
 run:
@@ -25,7 +25,7 @@ ingest:
   table_summarizer: table_llm    # key into models.*
   prompt_version: v1
   min_figure_area_px: 40000      # ignore tiny decorative images (at 200 DPI)
-  docling_table_mode: fast       # fast | accurate (TableFormer); fast = ~3 s/page on this CPU, accurate ~2x slower
+  docling_table_mode: fast       # fast | accurate (TableFormer); fast = ~3 s/page on the laptop's CPU, accurate ~2x slower
   layout_version: v3             # v3 = PDFs re-rendered with UTF-8 declared (D34); v2 parse a1c9e0bb00324b78 kept as fallback
   min_table_rows_for_summary: 2
   repair_mojibake: false         # off since the v3 re-parse: Session 0 found 0 elements to repair (39,783 before the encoding fix)
@@ -135,9 +135,9 @@ offload:
 # The question generator AND the judge are a different family from the answerer; both rules
 # are asserted at the start of eval-candidates, run, ablate and judge-validate.
 #
-# !! MODEL IDS BELOW ARE UNVERIFIED PLACEHOLDERS !!  They were taken from the providers' public
-# docs on 2026-11-11 because no API keys were available to call the model-list endpoints.
-# After putting MISTRAL_API_KEY and GEMINI_API_KEY in .env, run
+# The model IDs below were checked against the providers' model lists, with a text and an image
+# call each, on 2026-12-10 (PROGRESS.md D40). The official results used exactly these IDs. After
+# changing one, run
 #     uv run docrag check-models          # lists models, checks every ID below, probes text+image
 # and replace any ID it reports as missing. Changing chart_vlm / table_llm IDs changes the
 # parse signature (enrichment is redone for the new model; the layout parse is not).
@@ -147,7 +147,7 @@ models:
   answerer: &mistral_small
     provider: openai_compatible
     model: mistral-small-2603          # Mistral Small 4 (v26.03), the API name in Mistral's reasoning docs;
-                                       # text + image input. Verify with check-models.
+                                       # text + image input (check-models 2026-12-10, D40)
     family: mistral
     api_key_env: MISTRAL_API_KEY
     base_url: https://api.mistral.ai/v1
@@ -225,14 +225,14 @@ models:
       rpm: 1000
       tpm: 15000000
 
-  # ---- Gemini Flash-Lite: chart VLM, question generator, judge ----
+  # ---- Gemini: 3.8 Flash as the chart VLM, 3.5 Flash-Lite as question generator and judge ----
   # Gemini, PAID tier (prepaid credit; PROGRESS.md D38). Prices from the official pricing page
   # (ai.google.dev/gemini-api/docs/pricing, read 2026-12-10), Standard tier, USD per 1M tokens;
   # output prices include thinking tokens. A prepaid balance of $0 returns HTTP 402 Payment
   # Required: billing_stop_status_codes turns that into a clean stop (never retried).
   chart_vlm: &gemini_flash
     provider: openai_compatible
-    model: gemini-3.8-flash            # strongest stable Flash ("our most intelligent Flash model"); CONFIRM with check-models
+    model: gemini-3.8-flash            # strongest stable Flash ("our most intelligent Flash model"); check-models 2026-12-10, D40
     family: google
     api_key_env: GEMINI_API_KEY
     base_url: https://generativelanguage.googleapis.com/v1beta/openai/
@@ -282,7 +282,7 @@ models:
       image_tokens_estimate: 1100      # a 1024 px page image (258 tokens per 768 px tile)
   question_generator: &gemini_flash_lite
     <<: *gemini_flash
-    model: gemini-3.5-flash-lite       # stable; CONFIRM with check-models
+    model: gemini-3.5-flash-lite       # stable (check-models 2026-12-10, D40)
     input_price_per_m: 0.30            # text / image / video / audio; no dated change published
     output_price_per_m: 2.50
     price_changes: []
@@ -336,6 +336,7 @@ models:
       arch: qwen2_5
       dim: 128
       # ~3.8B parameters: float32 needs ~15 GB, more than one T4 holds. On a GPU the dtype and
-      # placement are the ones `docrag vision-bench` selected (index/vision_runtime.py): float32
-      # spread over both T4s failed in Session A, float16 on one T4 worked (PROGRESS.md D51)
+      # placement are the ones `docrag vision-bench` selected (index/vision_runtime.py). The
+      # official run used float32 spread over both T4s, with the placement fix (PROGRESS.md D57,
+      # D59); the float16 vectors failed their check and are in no result (D56)
       device_map: auto

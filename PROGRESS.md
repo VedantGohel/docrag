@@ -569,6 +569,7 @@ Profile name: `cpu_api` (see `results/env.json`).
   "unanswerable" candidates whose answer is in the filing (no reclassification into another
   category); and **accepts** only after checking the answer against the evidence shown.
 - **D53 (pre-screen; every final decision is the author's; 2026-12-13)** A pre-screening tool
+  (an AI model, named in D86)
   checked every candidate with the protocol of D52 (answer against the evidence digit by digit with
   units and the year column; one clear answer; right category; page-number and unspecific questions
   flagged; "the page/table/chart" reworded; unanswerable candidates searched in the PDF for the key
@@ -1572,9 +1573,9 @@ Profile name: `cpu_api` (see `results/env.json`).
       connection, which it does at the first model call; the warm-up (D78) does not. So the 7.7 s
       are the app's own start and the provider's time together, and the run does not tell them
       apart. On the laptop, importing the package and creating the client take about 3 s.
-    - Every first answer that was timed after a server start was slow on the model's side: 4.6 s in
-      Session D's third run, 4.7 s in this session's second run, 8.2 s here. The one answer that was
-      not the first took 1.0 s.
+    - Every first answer that was timed after a server start was slow on the model's side: 4.5 and
+      4.6 s in Session D's second and third runs, 4.7 s in this session's second run, 8.2 s here.
+      The one answer that was not the first took 1.0 s.
     - The client could be loaded during the warm-up, which needs no API call. D84 does that.
   - **The GIF.** 20 frames per second at 1440 px came to 8.78 MB, over the 8 MB limit. 15 frames
     per second came to 7.50 MB, and the recorder used that one.
@@ -1649,8 +1650,8 @@ Profile name: `cpu_api` (see `results/env.json`).
 
     - The client's 3.3 s in the warm-up are the number D84 left open.
     - The recorded answer was again the server's first model call, and its model part took 1.1 s.
-      The three timed first answers before it, on servers that had not loaded the client, took
-      4.6, 4.7 and 8.2 s there (D83).
+      The four timed first answers before it, on servers that had not loaded the client, took
+      4.5, 4.6, 4.7 and 8.2 s there (D83).
     - The recorded answer took 7.3 s less than the third run's, 7.0 s of it in the wait for the
       model's first token. If the client took as long to load then, that explains 3.3 s. The other
       3.7 s are probably mostly the provider's, whose reply time varies and is not in this project's
@@ -1673,6 +1674,42 @@ Profile name: `cpu_api` (see `results/env.json`).
   - **Committed** unchanged from the session's output: `demo.gif`, `demo_answered.png`,
     `demo_record.json` and `preview_latency.{json,md}`. They are live answers, not results. The run
     hash, `69f1d41182b637c2`, is the top_k_12 run's.
+
+- **D86 (accuracy corrections in the README and docs, wording only; 2026-12-22)**
+  - **Why.** Before the animation is merged, the README was read once more the way a sceptical
+    reader would. Some statements said too little, and others were no longer true. No run, result,
+    table, run id or label changes, the `v1.0-results` tag stays where it is, and nothing was spent.
+  - **What the pre-screen was.** The texts called it "a pre-screen" or "a tool" (D53). It was an AI
+    model, Claude Opus 5.5, both for the goldset's candidates and for the judge-validation sample.
+    It suggested each decision with evidence; the author made every final decision. The questions
+    were drafted by Gemini Flash-Lite, which also judges the string answers. The README,
+    METHODOLOGY, the datasheet, results/README and FINDINGS now name them.
+  - **What the author decided on the goldset**, counted from `review_progress.json` and
+    `prescreen.jsonl`: 182 of the 304 candidates reviewed, 79 accepted, 71 edited, 32 rejected. The
+    suggestion was on screen for 180 of these decisions, and 178 of them match it. 70 of the 150
+    questions carry an edit that the pre-screen proposed. METHODOLOGY had said that the goldset
+    "carries nothing from the pre-screen", which was wrong.
+  - **The README's summary** no longer counts the judge's agreement among its headline results. It
+    is in the section "Headline results", with its kept-50-of-50 line. Next to pipeline C's 76.0%,
+    the summary now says that pipeline A with 12 passages scores the same 76.0% and is what the app
+    serves, and that C's gain over A with 5 passages is not significant after correction (Holm p
+    0.535).
+  - **Limitations added.** The same model drafted the questions and judges the string answers. Every
+    question names its company and fiscal year, which makes retrieval easier than for open
+    questions, and accuracy without that prefix was not measured. There is no held-out set.
+  - **Corrected.**
+    - The hardware. The official runs used 2 x Tesla T4 on Kaggle, not the laptop's CPU. Every run
+      record says `env_profile: cpu_api`, because the harness copies that label from the committed
+      `results/env.json`. The records stay as they are; the README and results/README explain it.
+    - The models. ColQwen2.5 is in the model table, and the model ids are no longer called
+      unverified: `docrag check-models` passed for all four on 2026-12-10 (D40).
+    - Finished work that was described as planned: the re-parse, the session times in
+      docs/KAGGLE.md, and the open [TBD] entries in METHODOLOGY and the datasheet.
+    - "Free tier", where both providers billed every call, and the datasheet's corpus numbers, which
+      were those of the first parse (now `29c5c8b1ecc18fe4`).
+    - D83 and D85 counted three timed first answers. There were four: 4.5, 4.6, 4.7 and 8.2 s.
+  - **Left as they are.** The labels and their recorded times (D67), and the generated plans
+    `quota_plan.md` and `index_plan.md`, which keep the wording of the day they were made.
 
 ## Phase log
 

@@ -5,23 +5,24 @@
 **In short.** DocRAG answers questions about company annual reports (60 SEC 10-K filings from
 21 companies, 6,447 pages) and shows the table, chart or paragraph each answer comes from. It
 compares three ways of finding the right page: reading the parsed text (A), looking at page
-images (B), and both together (C). All three are tested on the same 150 questions, each checked
-by hand. Every number below links to the table it comes from.
+images (B), and both together (C). All three are tested on the same 150 questions, drafted by an
+LLM, pre-screened by another, and each verified by the author
+([how](docs/METHODOLOGY.md#3-evaluation-set-construction)). Every number below links to the table
+it comes from.
 
 - **Pipeline C answers 76.0% of the questions correctly, against 54.7% for a naive baseline**
   (Holm-corrected p < 0.001 over the three pipeline comparisons;
   [`significance_vs_naive.md`](results/tables/significance_vs_naive.md),
-  [`runs_overview.md`](results/tables/runs_overview.md)).
+  [`runs_overview.md`](results/tables/runs_overview.md)). Pipeline A scores 66.7% with 5 passages
+  per question, and the same 76.0% as C with 12, which is what the app serves. C's gain over A with
+  5 passages is not significant after correction (Holm p 0.535), and neither is A's own gain from 5
+  to 12 (Holm p 0.064; [`significance.md`](results/tables/significance.md)).
 - **Changing pipeline B's page retriever from ColSmol-256M to ColQwen2.5 lifts it from 58.0% to
   76.0%** (p < 0.001; [`significance.md`](results/tables/significance.md)).
-- **The LLM judge, which grades the free-text answers, agrees with the author on 98% of 50
-  sampled answers** (Cohen's kappa 0.959; [`judge_validation.md`](results/tables/judge_validation.md)).
-  The author kept the pre-screen's suggested label on all 50
-  ([how the labels were made](results/README.md#judge-validation-from-the-owners-labels)).
 
 ![DocRAG demo: a question about Microsoft's 10-K is typed, the closest filing pages follow the typing, then the answer $50,567 million appears with its source table outlined in red on page 78](results/demo/demo.gif)
 
-*The demo page answering c0216, one of the 150 hand-checked questions, recorded live on Kaggle
+*The demo page answering c0216, one of the 150 verified questions, recorded live on Kaggle
 (2 x T4) at commit `a9e5340`. The question was picked because the evaluation had already
 answered it correctly. Nothing between the first key and the answer is cut or sped up.*
 
@@ -52,7 +53,7 @@ ungrounded citations are reported as a metric, never dropped.
 
 ```mermaid
 flowchart LR
-  subgraph offline["Built once, on a Kaggle GPU"]
+  subgraph offline["Built once, on Kaggle"]
     pdf["60 filings (PDF)"] --> parse["Docling layout parse:<br/>text, tables, charts"]
     parse --> enrich["tables as Markdown/HTML + summary;<br/>charts read by a VLM"]
     enrich --> tidx["text index:<br/>BGE-M3 dense + BM25"]
@@ -71,7 +72,7 @@ flowchart LR
   ans --> chk["citation check:<br/>cited ids vs shown ids"]
   chk --> out["answer + cited regions"]
   subgraph harness["Evaluation harness"]
-    gold["150 hand-checked questions"] --> score["numbers and yes/no by match;<br/>unanswerables by the refusal check;<br/>free text by the LLM judge"]
+    gold["150 verified questions"] --> score["numbers and yes/no by match;<br/>unanswerables by the refusal check;<br/>free text by the LLM judge"]
     score --> tests["paired tests vs base and vs the naive baseline,<br/>Holm-corrected"]
   end
   out --> score
@@ -121,18 +122,18 @@ transform, pipeline, page retriever, top-k, answer model).
 | 0 Scaffold + environment | done |
 | 1 Corpus | done: 60 filings, 21 companies, 6,447 pages in the UTF-8 re-render that every official run used (the first render had 6,521; PROGRESS.md D24, D34); manifest committed |
 | 2 Naive baseline + harness | done: the naive baseline is one of the 26 official runs |
-| 3 Eval set | done: 150 human-verified questions (`data/eval/goldset.jsonl`); a pre-screen suggested, the author decided every question (PROGRESS.md D53) |
+| 3 Eval set | done: 150 questions verified by the author (`data/eval/goldset.jsonl`); Gemini Flash-Lite drafted them, an AI model (Claude) pre-screened them and suggested each decision, and the author made every decision (PROGRESS.md D53, D86) |
 | 4 Parse-and-index | done: the 60 filings re-rendered with UTF-8 (6,447 pages) and parsed with Docling, layout v3 (`29c5c8b1ecc18fe4`, 64,883 elements), on a Kaggle GPU; enriched in Session E; text indexes built in Session B (docs/KAGGLE.md) |
 | 5 Vision-native | done: page indexes of ColSmol-256M (pipelines B and C) and ColQwen2.5 (the vision_colqwen arm), searched with exact MaxSim over float32 page files (PROGRESS.md D63) |
 | 6 Retrieval / fusion / generation | done: pipelines A, B and C ran in the sweep |
 | 7 Metrics, judge, ablations | done: 26 official runs (Session B runs 3 and 4), significance tests and judge validation; see "Headline results" |
 | 8 Deployment | API + demo page done; the API serves `configs/serve.yaml` (the top_k_12 arm) by default; the demo page shows a live search preview while you type (`/retrieve`, no model call) and answers on Enter; the Docker image is built and smoke-tested in CI (no key: stub models and the offline sample), and the demo page is tested end to end in headless Chromium; the README animation and the screenshot come from Session R |
 
-Corpus numbers: `results/tables/corpus_stats.md` (`docrag corpus-stats`). API workload and
-calendar: `results/tables/quota_plan.md` (`docrag quota-plan`). CPU time and disk for the
-indexes: `results/tables/index_plan.md` (`docrag index-plan`). Live state of this checkout:
-`docrag status`; the single next step towards the final report: `docrag next`. Decision log:
-`PROGRESS.md`.
+Corpus numbers: `results/tables/corpus_stats.md` (`docrag corpus-stats`). Two plans made before the
+runs: the API workload and calendar in `results/tables/quota_plan.md` (`docrag quota-plan`), and
+the time and disk the indexes would need on a laptop's CPU in `results/tables/index_plan.md`
+(`docrag index-plan`). Live state of a checkout: `docrag status`; the single next step towards the
+final report: `docrag next`. Decision log: `PROGRESS.md`.
 
 ## Models and API cost
 
@@ -142,8 +143,8 @@ Mistral.** Both providers are paid. Gemini runs on the paid tier with prepaid cr
 change for `gemini-3.8-flash` on 2027-01-01. Mistral bills pay-as-you-go from a $10 credit with
 auto recharge off (D40); its free mode "doesn't include API access" ([usage and
 limits](https://docs.mistral.ai/admin/billing-usage/usage-limits)). Its roles carry its list
-prices. One spend ledger meters every call, per model family, and is merged across this laptop
-and the Kaggle sessions, so `DOCRAG_SPEND_CEILING_USD` (total) and
+prices. One spend ledger meters every call, per model family, and is merged across the development
+laptop and the Kaggle sessions, so `DOCRAG_SPEND_CEILING_USD` (total) and
 `DOCRAG_SPEND_CEILING_BY_FAMILY_USD` (`{"google": 11, "mistral": 8}`: each provider's credit,
 minus room for tax) are global. A provider's "payment required" (HTTP 402: an empty prepaid
 balance, used-up credits or a spending limit) stops the run cleanly; it is never retried.
@@ -163,25 +164,28 @@ endpoint and request details are config fields in `configs/base.yaml`.
 | generator ablation arm (`generator_alt`) | Mistral Large 4 (`mistral-large-4-0`, reasoning `low`) | Mistral | mistral |
 | chart VLM | Gemini 3.8 Flash (`gemini-3.8-flash`, paid tier) | Google | google |
 | question generator, judge | Gemini Flash-Lite (`gemini-3.5-flash-lite`, paid tier) | Google | google |
-| embeddings, reranking, page retrieval | BGE-M3, bge-reranker-v2-m3, ColSmol-256M | local (CPU) | - |
+| embeddings, reranking | BGE-M3, bge-reranker-v2-m3 | open weights, run on the Kaggle GPUs | - |
+| page retrieval | ColSmol-256M (pipelines B and C); ColQwen2.5 (`colqwen2.5-v0.2`, the vision_colqwen arm) | open weights, run on the Kaggle GPUs | - |
 
-The model ids were taken from the providers' public docs without API access and are marked
-as unverified in the config; `docrag check-models` checks them against the providers' model
-lists and sends one text and one image call per model. The question generator and the judge
-are a different model family from the answerer, and both rules are enforced at runtime.
+`docrag check-models` checks the model ids against the providers' own model lists and sends one
+text and one image call per model. All four API models passed on 2026-12-10 (PROGRESS.md D40), and
+the official results used exactly these ids. The question generator and the judge are the same
+model, from a different family than the answerer; the harness enforces the different family at
+runtime.
 
 **Quotas.** Providers limit requests and tokens per minute, per day or per month, per model.
 The limits are config fields (`models.<role>.limits`), enforced client-side across processes;
 a per-minute `429` is retried after `Retry-After`, and when a model's daily quota is used up
 the command stops with the reset time in IST ("rerun the same command to continue").
 Finished calls are content-cached, so a rerun never repeats them, and a half-finished
-evaluation run is never recorded. Google does not publish Gemini's paid Tier 1 limits (AI
-Studio shows them), so the values in the config are placeholders marked `confirmed: false`
-until they are checked there; see `results/tables/quota_plan.md`.
+evaluation run is never recorded. Google does not publish Gemini's paid Tier 1 limits, so the
+author read them in AI Studio; Mistral's come from the rate-limit headers of its replies. Both were
+checked on 2026-12-11 and are marked `confirmed: true` in the config; see
+`results/tables/quota_plan.md`.
 
-The original paid stack (Claude Haiku/Sonnet + `gpt-5-mini`) is kept unchanged in
-`configs/base_paid.yaml` (`--base configs/base_paid.yaml`). The spend ceiling applies to both
-stacks.
+An earlier set of paid models (Claude Haiku/Sonnet + `gpt-5-mini`) is kept in
+`configs/base_paid.yaml` (`--base configs/base_paid.yaml`). No official run used it. The spend
+ceiling applies to both.
 
 ## Quickstart
 
@@ -218,7 +222,8 @@ instead of hanging; `/health` is liveness and always answers. There is no hosted
 Ingestion has two stages. `.\make.ps1 ingest -Stub` (= `uv run docrag ingest --stub`) runs
 the first one without any API key: page rendering, Docling layout parsing and figure crops
 for every filing, written to `data/processed/layout/<layout_signature>/`. This is the
-expensive part (about 5.5 s/page, roughly 10 h for the first render's 6,521 pages on a 4-core CPU).
+expensive part on a CPU: about 5.5 s/page on the development laptop's 4 cores, roughly 10 h for the
+first render's 6,521 pages. The parse behind the official results took 0.9 h on a Kaggle GPU.
 
 * **Resumable.** Each filing is saved as soon as it is parsed; re-running the same command
   skips filings that are already on disk, so the pass can be stopped and restarted freely.
@@ -229,16 +234,15 @@ expensive part (about 5.5 s/page, roughly 10 h for the first render's 6,521 page
 * `-Force` re-does cached work, **including the layout parse**; do not pass it to `ingest`
   unless you intend to spend the CPU hours again.
 
-### Re-parse with the encoding fix (on Kaggle)
+### The re-parse with the encoding fix (done, on Kaggle)
 
 The first PDFs of 54 filings were printed with the wrong character encoding (PROGRESS.md D24).
-All 60 have been printed again with UTF-8 declared (`docrag acquire --rerender --redownload`;
-the old PDFs are in `data/raw/_old_pdfs/`, page counts in the manifest). The layout parse of
-the new PDFs (`ingest.layout_version: v3`, a new layout directory; the v2 parse
-`a1c9e0bb00324b78` stays as the fallback) runs on a Kaggle GPU as **Session 0**, not on this
-laptop: see [docs/KAGGLE.md](docs/KAGGLE.md). After it, `corpus-stats` should report
-near-zero repaired elements (39,783 before); then `ingest.repair_mojibake` is switched off in
-both base configs.
+All 60 were printed again with UTF-8 declared (`docrag acquire --rerender --redownload`; it moves
+the old PDFs to `data/raw/_old_pdfs/`, and the new page counts are in the manifest). The new PDFs
+were parsed on a Kaggle GPU on 2026-12-10 (**Session 0**, [docs/KAGGLE.md](docs/KAGGLE.md);
+`ingest.layout_version: v3`, with the first parse, `a1c9e0bb00324b78`, kept as v2). `corpus-stats`
+then found no element to repair, against 39,783 before, so `ingest.repair_mojibake` is off in both
+base configs. Every official run uses the new PDFs.
 
 Every `docrag` command also writes a plain-text UTF-8 log to
 `results/logs/<command>_<YYYYmmdd-HHMMSS>.log` (same content as the console, without colour
@@ -263,16 +267,18 @@ machines: the run aborts the moment one is crossed, and `docrag ablate` projects
 cost before starting. `docrag status` shows the spend per family against its ceiling. Tokens
 per query are reported next to cost per query (`results/tables/systems.md`).
 
-`DOCRAG_INDEX_DIR` moves the indexes and the embedded Qdrant store. On this machine `data/`
-is on a hard disk where embedded Qdrant needs 377 ms per point against 4.5 ms on the C: SSD;
+`DOCRAG_INDEX_DIR` moves the indexes and the embedded Qdrant store. On the development laptop,
+`data/` is on a hard disk where embedded Qdrant needed 377 ms per point against 4.5 ms on the SSD;
 for the sweep's 13 text indexes (349,822 points) that is ~37 h of writes against ~26 min.
 Point it at an SSD folder with ~8 GB free (`.env.example`; PROGRESS.md D26, D35).
 
-Indexing is CPU-bound on a laptop: BGE-M3 embeds ~55 tokens/s on this 4-core CPU, so the
-13 text indexes need ~147 h of embedding even though every chunk shared between arms is
-embedded once (the content cache cuts the BGE-M3 work ~4x), plus ~20 h for the vision index.
-`docrag index-plan` projects this from the parsed corpus; `results/tables/index_plan.md` has
-the breakdown.
+On a laptop, indexing is CPU-bound. BGE-M3 embedded ~55 tokens/s on the development laptop's 4
+cores, which projects to ~147 h of embedding for the 13 text indexes, even though every chunk
+shared between arms is embedded once (the content cache cuts the BGE-M3 work ~4x), plus ~20 h for
+a page index of a quarter of the pages. `docrag index-plan` makes this projection from the parsed
+corpus; `results/tables/index_plan.md` has the breakdown. The official indexes were not built that
+way: their embeddings were computed on Kaggle's GPUs, 3.2 h for all the texts
+(`results/tables/embed_text_report.json`).
 
 ### What the API serves
 
@@ -411,12 +417,12 @@ recorder on the same machine, the 16 previews took 0.34 to 0.91 s on the server.
 | `docrag acquire --rerender [--redownload]` | print the manifest's filings to PDF again with UTF-8 declared (old PDFs and page images moved aside; resumable) |
 | `docrag ingest [--arm A] [--limit N] [--stub]` | render, layout-parse, enrich (figures via VLM, table summaries); `--stub` = key-free layout pass |
 | `docrag index [--arm A]` | chunk, embed, store (text and/or vision index) |
-| `docrag index --all-arms` | every text and vision index the 25-run sweep needs, each built once (resumable) |
-| `docrag index-plan [--measure]` | CPU time and disk for all indexes from the parsed corpus; `--measure` times each embedder on this CPU → `results/tables/index_plan.{json,md}` |
+| `docrag index --all-arms` | every text and vision index the 26-run sweep needs, each built once (resumable) |
+| `docrag index-plan [--measure]` | CPU time and disk for all indexes from the parsed corpus; `--measure` times each embedder on your CPU → `results/tables/index_plan.{json,md}` |
 | `docrag corpus-stats` | real corpus statistics from the cached layout parse → `results/tables/corpus_stats.{csv,md}` |
-| `docrag quota-plan` | calls, tokens and quota days per stage under the configured free-tier limits → `results/tables/quota_plan.md` |
+| `docrag quota-plan` | calls, tokens, cost and quota days per stage under the configured rate limits and prices → `results/tables/quota_plan.md` |
 | `docrag eval-candidates` | propose ~260 Q/A candidates with the different-family generator |
-| `docrag eval-review [--target N] [--assist]` | the author's verification TUI → `data/eval/goldset.jsonl`; `--target` verifies N questions in the planned category mix, then stops; `--assist` shows the pre-screen's recommendation, evidence and proposed edit (`data/eval/prescreen.jsonl`), and every decision is typed by the author |
+| `docrag eval-review [--target N] [--assist]` | the author's verification TUI → `data/eval/goldset.jsonl`; `--target` verifies N questions in the planned category mix, then stops; `--assist` shows the AI pre-screen's recommendation, evidence and proposed edit (`data/eval/prescreen.jsonl`), and every decision is typed by the author |
 | `docrag run [--arm A]` | one evaluation run → row in `results/runs.duckdb` |
 | `docrag ablate [--dry-run]` | all arms, one factor at a time, with spend projection |
 | `docrag judge-validate` | the author's labels vs the LLM judge → Cohen's kappa |
@@ -470,9 +476,12 @@ recall@5. "Significant" means Holm p < 0.05 within the comparison's own family.
   - The judge scored 1,212 of the 3,900 answers (31%): the string answers that were neither a
     refusal nor a no-answer. The rest were scored by tolerance match, match or the refusal
     check.
-  - On 50 sampled judged answers, the judge agrees with the author on 49
-    (`judge_validation.md`): 98.0% (Wilson 95% CI 89.5% to 99.6%), Cohen's kappa 0.959.
-  - Pre-screen suggestions: the author kept 50 and changed 0 of 50 (0.0% changed).
+  - **The judge agrees with the author on 98.0% of 50 sampled answers**: 49 of 50 (Wilson 95% CI
+    89.5% to 99.6%), Cohen's kappa 0.959
+    ([`judge_validation.md`](results/tables/judge_validation.md)).
+  - An AI model (Claude) had suggested a label for each of the 50. The author typed every label and
+    kept the suggestion on 50 of 50 (0.0% changed;
+    [how the labels were made](results/README.md#judge-validation-from-the-authors-labels)).
 - **Provenance** (`results/README.md`).
   - 11 runs come from `e61a6a7` (Session B run 3) and 15 from `0ead624` (run 4). Only the page
     indexes changed between the two commits.
@@ -500,14 +509,23 @@ Sources: `results/tables/chart_hallucination.md` (printed labels, `docrag chart-
 `results/tables/chart_axis_read.md` (axis-read values vs the filings' tables, `docrag
 chart-axis-score`; PROGRESS.md D49). No API calls.
 
-## Environment profile used for the committed results
+## Hardware used for the committed results
 
-Profile `cpu_api` (`results/env.json`): Windows 11, Intel i5-1035G1 (4 cores), 7.8 GB RAM,
-GeForce MX330 2 GB (driver 511.69; unusable for these models, torch CPU wheels), no Docker.
-Local models (BGE-M3, bge-reranker-v2-m3, ColSmol-256M) run on CPU; VLM/LLM calls go to
-APIs (Mistral Small as the answerer, Mistral Large as the generator ablation arm, Gemini 3.8
-Flash as chart VLM and Gemini Flash-Lite as question generator and judge, both on the paid
-tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KAGGLE.md).
+**The evaluation ran on Kaggle, with 2 x Tesla T4** ([docs/KAGGLE.md](docs/KAGGLE.md)): the
+embeddings, the indexes, the 26 official runs, the citation re-measure and the demo recording. The
+local models (BGE-M3, bge-reranker-v2-m3, ColSmol-256M, ColQwen2.5) ran on those GPUs. The layout
+parse ran on a Tesla T4 too. Two steps that only call APIs, the enrichment and the question
+drafting, ran in Kaggle sessions without a GPU. The API models are Mistral Small as the answerer,
+Mistral Large as the generator ablation arm, Gemini 3.8 Flash as chart VLM and Gemini Flash-Lite as
+question generator and judge (see "Models and API cost").
+
+**The development machine is a laptop** (profile `cpu_api`, `results/env.json`): Windows 11, Intel
+i5-1035G1 (4 cores), 7.8 GB RAM, GeForce MX330 2 GB (driver 511.69; unusable for these models,
+torch CPU wheels), no Docker. Code, narrow tests, the review and the labels were done there.
+
+`results/runs.duckdb` and the run files give `env_profile: cpu_api` for every official run. That is
+the laptop's profile, which the harness copies from the committed `results/env.json`. It is not
+the machine the runs used.
 
 ## Limitations (honest list, updated as results come in)
 
@@ -518,6 +536,12 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
 * 10-K filings are chart-light. The layout parse finds 407 figures in the 60 filings
   (`results/tables/corpus_stats.md`), many of them logos and signatures. The chart VLM read 123
   charts (PROGRESS.md D49), and the chart-reading category rests on those.
+* The questions.
+  - The same model, Gemini Flash-Lite, drafted the questions and judges the string answers.
+  - Every question names its company and fiscal year, in a fixed prefix (PROGRESS.md D50). That
+    makes retrieval easier than for open questions. Accuracy without the prefix was not measured.
+  - There is no held-out set. The arms were compared, and the app's configuration was chosen, on
+    the same 150 questions.
 * Three companies contribute two fiscal years instead of three: WMT and META (EDGAR's `recent`
   submissions window is capped) and MCD, which filled the gap. The corpus has 60 filings from
   21 companies.
@@ -533,8 +557,11 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
 * Single reviewer.
   - The goldset, the chart labels and the judge-validation labels are verified by the author
     alone.
-  - A pre-screening tool suggested decisions with evidence; every final decision is the author's
-    (PROGRESS.md D53).
+  - An AI model (Claude Opus 5.5) pre-screened the goldset's candidates and the judge-validation
+    sample. It suggested each decision with evidence; every final decision is the author's
+    (PROGRESS.md D53, D86).
+  - For the goldset, the author reviewed 182 candidates: 79 accepted, 71 edited, 32 rejected. 180
+    of these decisions were made with a suggestion on screen, and 178 of them match it.
   - For the judge-validation labels, the author kept the pre-screen's suggestion on all 50 items
     (`results/tables/judge_validation.md`).
 * Answerer noise. The Mistral answerer is not deterministic at temperature 0. The same run
@@ -566,9 +593,10 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
       two runs and generator_alt are barely affected and were not re-measured.
 * Encoding. 54 of the 60 filings were first printed to PDF with a wrong character encoding, so
   apostrophes, quotes and dashes appeared garbled in their page images.
-  - The parsed text is repaired on load (`ingest.repair_mojibake`).
   - The filings were re-rendered with UTF-8 and re-parsed before the questions were generated
     and the page indexes were embedded (PROGRESS.md D24, D34).
+  - The first parse's text had to be repaired on load. The new one has nothing to repair, so that
+    step (`ingest.repair_mojibake`) is off.
 * Cross-document reasoning is out of scope (future work).
 * The Docker image is built and smoke-tested in CI with the stub models and the offline
   sample. A container with real models, keys and the full index has not been run (no
@@ -582,7 +610,7 @@ src/docrag/         config, schemas, status, ingest/, index/, retrieve/, generat
 frontend/           the demo page: index.html, assets/ (style, script, fonts with their licences)
 scripts/            bootstrap.ps1, run_ablations.py, smoke_pipeline_a.py
 tests/              unit + integration (stub models, synthetic corpus)
-docs/               METHODOLOGY.md, FINDINGS.md, DATASHEET.md
+docs/               METHODOLOGY.md, FINDINGS.md, DATASHEET.md, KAGGLE.md
 results/            env.json, runs.duckdb, tables/, figures/, logs/
-data/eval/          candidates.jsonl (generated), goldset.jsonl (committed after review)
+data/eval/          goldset.jsonl (the 150 verified questions; the candidates are not committed)
 ```

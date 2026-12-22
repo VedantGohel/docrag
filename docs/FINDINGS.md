@@ -2,7 +2,8 @@
 
 > **Status: official results, frozen at the `v1.0-results` tag.** The three
 > headline findings and the chart-hallucination section are written from the ablation results in
-> `results/runs.duckdb`: 26 runs on the human-verified goldset of 150 questions. Every number
+> `results/runs.duckdb`: 26 runs on the goldset of 150 questions, drafted by an LLM, pre-screened
+> by another and each verified by the author (METHODOLOGY section 3). Every number
 > below is copied from a committed table in `results/tables/` (rebuilt by `make report`) or from
 > the file named next to it. Nothing is computed by hand.
 
@@ -14,8 +15,8 @@ dump, fixed 512-token chunks, dense-only top-5, no reranking) anchors every comp
 
 - **Two sessions, two commits** (`results/README.md`). 11 runs come from Session B run 3 at
   `e61a6a7` (2026-12-15) and 15 from run 4 at `0ead624` (2026-12-20). Between the two commits only
-  the page indexes changed. The two page-index arms moved from embedded Qdrant to float32 page
-  files searched with exact MaxSim.
+  the page indexes changed. The two of them (ColSmol-256M's and ColQwen2.5's) moved from embedded
+  Qdrant to float32 page files searched with exact MaxSim.
 - **Parity checks before run 4** (`results/parity/`, summarized in `results/README.md`):
   - 3b: on two filings (231 pages, 20 goldset questions, top 10), the page files returned the same
     top 10 as embedded Qdrant for 20 of 20 questions. This holds with ColSmol and with ColQwen2.5.
@@ -304,7 +305,7 @@ Interpretation:
   - 0.658 with the VLM's table (base);
   - 0.842 with the table and the VLM's summary.
 
-**Result (owner-verified).** On 34 hand-checked charts with printed data labels (6 types), 0 of 372
+**Result (author-verified).** On 34 hand-checked charts with printed data labels (6 types), 0 of 372
 values were wrong (95% upper bound ≈ 0.8%, rule of three). That covers charts that print their
 values: 70 of the 123 charts read, holding 45% of the values. The other 53, nearly all five-year
 shareholder-return graphs, have to be read off the axis. For 36 of them the filing prints the same
@@ -339,7 +340,8 @@ D64). On them, the judge agrees with the author's labels on 49:
 - Raw agreement: 98.0% (49/50; Wilson 95% CI 89.5% to 99.6%).
 - Cohen's kappa: 0.959 (acceptable: kappa >= 0.6).
 - Judge precision / recall vs the author: 1.0 / 0.966.
-- Pre-screen suggestions: the author kept 50 and changed 0 of 50 (0.0% changed).
+- Pre-screen suggestions, made by an AI model (Claude Opus 5.5): the author kept 50 and changed 0
+  of 50 (0.0% changed).
 - By run family:
   - text pipelines: 39 of 40 agree;
   - vision arms: 8 of 8;

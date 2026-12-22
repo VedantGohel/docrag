@@ -5,12 +5,16 @@ given), then:
 
 1. times the search preview on the served index (``docrag.preview_latency``: the typing
    prefixes of the given questions; no model call) -> ``preview_latency.{json,md}``;
-2. records headless Chromium (Playwright's video) while it types the question a phrase at a
-   time, waits after each phrase until that phrase's preview has come back, then presses Enter
-   and holds on the answer's cited region;
-3. cuts the video to the typing and the answer and converts it with ffmpeg into a GIF under the
-   size limit, lowering the frame rate and the width until it fits -> ``demo.gif``, with
-   ``demo_record.json`` saying what was shown.
+2. records headless Chromium (Playwright's video) while it types the question at a steady speed,
+   without stops, as the page's previews follow it; it presses Enter once the whole question's
+   preview shows, and holds on the answer's cited region;
+3. trims the video's start and end to the typing and the answer and converts it with ffmpeg into
+   a GIF under the size limit, lowering the frame rate and the width until it fits ->
+   ``demo.gif``. Nothing in between is cut or sped up.
+
+``demo_record.json`` says what was shown and when (D79): each preview, and the six steps of the
+answer the page marks (Enter, request received, retrieval done, first text, answer shown, box
+drawn), next to the time the app reported for the same answer.
 
 One answer is generated, so it costs one generator call; the previews cost nothing.
 """
@@ -23,7 +27,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -34,36 +37,31 @@ MAX_GIF_BYTES = 8_000_000  # the README's limit for the animation
 VIEWPORT = (1280, 800)
 # (frames per second, width in pixels), tried in order until the GIF fits
 GIF_STEPS: tuple[tuple[int, int], ...] = ((12, 960), (10, 960), (10, 800), (8, 800), (8, 640))
-WORDS_PER_PHRASE = 5  # when no phrases are given; the first phrase needs 3 words to preview
-TYPE_DELAY_MS = 45  # between keystrokes; well under the page's 300 ms pause
-PAUSE_MS = 800  # after a phrase's preview arrives: the cards flip in and settle
-HOLD_MS = 2500  # on the cited region at the end
+TYPE_DELAY_MS = 60  # between keystrokes, steady: a fast typist
+PAUSE_MS = 500  # between the whole question's preview and Enter
+HOLD_MS = 2000  # on the cited region once it is drawn
 LEAD_S = 0.4  # of the ready page kept before the first keystroke
 STATUS_READY_JS = "() => document.getElementById('status').textContent.includes('ready')"
+# the page's User Timing marks (frontend/index.html), and the names they get in the record
+PREVIEW_MARK = "docrag:preview"
+TIMELINE = {
+    "enter": "docrag:enter",
+    "request_received": "docrag:request-received",  # the server's first event is on the page
+    "retrieval_done": "docrag:retrieval-done",  # search and reranking
+    "first_text": "docrag:first-text",  # the model's reply comes whole, then shows in pieces
+    "answer_shown": "docrag:answer-shown",
+    "box_drawn": "docrag:box-drawn",
+}
+PREVIEWED_JS = (
+    f"(q) => performance.getEntriesByName('{PREVIEW_MARK}').some((m) => m.detail.q === q.trim())"
+)
+BOX_DRAWN_JS = f"() => performance.getEntriesByName('{TIMELINE['box_drawn']}').length > 0"
+MARKS_JS = (
+    "() => performance.getEntriesByType('mark').filter((m) => m.name.startsWith('docrag:'))"
+    ".map((m) => ({ name: m.name, epoch_ms: performance.timeOrigin + m.startTime,"
+    " detail: m.detail }))"
+)
 LATENCY_KEYS = ("requests", "client_p50_ms", "client_p95_ms", "server_p50_ms", "server_p95_ms")
-
-
-def phrases(question: str, words: int = WORDS_PER_PHRASE) -> list[str]:
-    """The question in groups of ``words`` words, as typed: every group after the first starts
-    with its space, so the field never ends in a space while the preview shows."""
-    if words < 3:
-        raise ValueError("a phrase needs at least 3 words: the page previews from 3 words on")
-    ws = question.split()
-    groups = [" ".join(ws[i : i + words]) for i in range(0, len(ws), words)]
-    return groups[:1] + [" " + g for g in groups[1:]]
-
-
-def preview_query(url: str) -> str | None:
-    """The question of a ``/retrieve`` request, or None for any other URL."""
-    parts = urllib.parse.urlparse(url)
-    if not parts.path.endswith("/retrieve"):
-        return None
-    return urllib.parse.parse_qs(parts.query).get("q", [""])[0]
-
-
-def preview_for(want: str) -> Callable[[Any], bool]:
-    """A response predicate: the ``/retrieve`` answer for exactly ``want``."""
-    return lambda r: preview_query(r.url) == want
 
 
 def find_ffmpeg(
@@ -120,9 +118,30 @@ def to_gif(
     raise RuntimeError(f"no GIF under {max_bytes:,} bytes: {tried}")
 
 
+def on_video(marks: list[dict[str, Any]], t0_epoch_s: float) -> dict[str, Any]:
+    """The page's timing marks as seconds into the video that started at ``t0_epoch_s``: the
+    previews it showed, the steps of the answer, and what the app itself reported. Browser and
+    recorder run on one machine, so they share a clock."""
+
+    def at(m: dict[str, Any]) -> float:
+        return round(m["epoch_ms"] / 1000 - t0_epoch_s, 2)
+
+    by_name = {m["name"]: m for m in marks}
+    timeline = {
+        key: at(by_name[name]) if name in by_name else None for key, name in TIMELINE.items()
+    }
+    enter, shown = timeline["enter"], timeline["answer_shown"]
+    return {
+        "previews": [{**m["detail"], "at_s": at(m)} for m in marks if m["name"] == PREVIEW_MARK],
+        "timeline_s": timeline,
+        "enter_to_answer_s": None if enter is None or shown is None else round(shown - enter, 2),
+        "app_reported": by_name.get(TIMELINE["answer_shown"], {}).get("detail"),
+    }
+
+
 def record_video(
     url: str,
-    typed: list[str],
+    question: str,
     out_webm: Path,
     viewport: tuple[int, int] = VIEWPORT,
     type_delay_ms: int = TYPE_DELAY_MS,
@@ -130,53 +149,38 @@ def record_video(
     hold_ms: int = HOLD_MS,
     answer_timeout_s: float = 300,
 ) -> dict[str, Any]:
-    """Type ``typed`` phrase by phrase, waiting for each phrase's preview, press Enter, hold on
-    the answer; the video goes to ``out_webm``. Times are seconds into the video."""
+    """Type ``question`` at a steady speed while the page previews it, press Enter once the
+    whole question's preview shows, and hold on the answer; the video goes to ``out_webm``.
+    Times are seconds into the video, which is never sped up or cut inside."""
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from playwright.sync_api import ViewportSize, sync_playwright
 
     size: ViewportSize = {"width": viewport[0], "height": viewport[1]}
-    shown: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         browser = pw.chromium.launch()
         ctx = browser.new_context(viewport=size, record_video_dir=tmp, record_video_size=size)
-        t0 = time.monotonic()  # the video starts with the page
+        t0 = time.time()  # the video starts with the page
         page = ctx.new_page()
         page.goto(url)
         page.wait_for_function(STATUS_READY_JS, timeout=60_000)
         page.click("#q")
         page.wait_for_timeout(600)
-        start = time.monotonic() - t0
-        so_far = ""
-        for ph in typed:
-            so_far += ph
-            want = so_far.strip()
-            with page.expect_response(preview_for(want), timeout=30_000) as resp:
-                page.locator("#q").press_sequentially(ph, delay=type_delay_ms)
-            d = resp.value.json()
-            best = d["pages"][0] if d.get("pages") else None
-            shown.append(
-                {
-                    "q": want,
-                    "at_s": round(time.monotonic() - t0, 2),
-                    "best": f"{best['doc_id']} p{best['page']}" if best else None,
-                    "latency_ms": d.get("latency_ms"),
-                }
-            )
-            page.wait_for_timeout(pause_ms)
-        asked = time.monotonic() - t0
+        start = time.time() - t0
+        page.locator("#q").press_sequentially(question, delay=type_delay_ms)
+        typed = time.time() - t0
+        page.wait_for_function(PREVIEWED_JS, arg=question, timeout=30_000)
+        page.wait_for_timeout(pause_ms)
         page.keyboard.press("Enter")
         page.wait_for_function(READY_JS, timeout=answer_timeout_s * 1000)
-        answered = time.monotonic() - t0
         page.wait_for_function(PAGE_JS, timeout=60_000)
-        cited = page.locator("#viewerwrap rect.cited.active")
         try:
-            cited.first.wait_for(timeout=15_000)
+            page.wait_for_function(BOX_DRAWN_JS, timeout=15_000)
             drawn = True
         except PlaywrightTimeout:  # no grounded citation to draw: recorded and reported
             drawn = False
         page.wait_for_timeout(hold_ms)
-        end = time.monotonic() - t0
+        end = time.time() - t0
+        marks = page.evaluate(MARKS_JS)
         texts = {
             k: (page.text_content(sel) or "").strip()
             for k, sel in (
@@ -198,30 +202,17 @@ def record_video(
         raise RuntimeError(f"the demo showed an error: {texts['error']}")
     return {
         "start_s": round(start, 2),
-        "asked_s": round(asked, 2),
-        "answered_s": round(answered, 2),
+        "typed_s": round(typed, 2),
         "end_s": round(end, 2),
-        "previews": shown,
+        **on_video(marks, t0),
         "cited_box_drawn": drawn,
         **texts,
     }
 
 
-def typed_phrases(question: str | None, given: list[str] | None, default: str) -> list[str]:
-    """``given`` phrases as typed (each after the first starts with its space), or the
-    question in groups of words."""
-    if given:
-        if question:
-            raise ValueError("give the question or its phrases, not both")
-        if len(given[0].split()) < 3:
-            raise ValueError("the first phrase needs at least 3 words: the page previews from 3")
-        return [given[0].strip()] + [" " + p.strip() for p in given[1:]]
-    return phrases(question or default)
-
-
 def record(
     out_dir: Path,
-    typed: list[str],
+    question: str,
     port: int = 8765,
     arm: str | None = None,
     latency_questions: list[str] | None = None,
@@ -238,7 +229,7 @@ def record(
     from docrag.preview_latency import get_json, markdown, measure
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    info: dict[str, Any] = {"question": "".join(typed), "phrases": [p.strip() for p in typed]}
+    info: dict[str, Any] = {"question": question}
     # The server retrieves once before it reports ready (no model call), so neither the timed
     # previews nor the recorded answer wait for the embedder or reranker to load (D78).
     with served(port, arm, ready_timeout_s, warm_up=True) as (url, health):
@@ -257,7 +248,7 @@ def record(
             )
             info["preview_latency"] = {k: lat[k] for k in LATENCY_KEYS}
         webm = out_dir / "demo.webm"
-        video = record_video(url, typed, webm)
+        video = record_video(url, question, webm)
     start = max(0.0, video["start_s"] - LEAD_S)
     duration = video["end_s"] - start
     info["video"] = video

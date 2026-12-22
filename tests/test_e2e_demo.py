@@ -1,7 +1,7 @@
 """The demo page end to end in headless Chromium (PROGRESS.md D76).
 
-Type a question key by key, see the search preview (page cards and the dashed "best match so
-far" box), wait without answering, press Enter, and end on a grounded citation drawn on its
+Type a question key by key, see the search preview follow it (page cards and the dashed "best
+match so far" box), wait without answering, press Enter, and end on a grounded citation drawn on its
 page with the solid "cited by the answer" box. A second pass does the same with reduced motion.
 
 It serves the offline sample with the stub models (no key, no download). CI runs it in its own
@@ -16,6 +16,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 import yaml
@@ -29,7 +30,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 QUESTION = "How many manufacturing plants does Bolt operate?"
-KEY_DELAY_MS = 30  # typing speed: well under the page's 300 ms pause
+KEY_DELAY_MS = 50  # steady typing; the page asks for a preview about every 250 ms meanwhile
 
 
 def _free_port() -> int:
@@ -79,6 +80,7 @@ def _type_preview_enter(page, url: str) -> dict[str, object]:  # type: ignore[no
     page.wait_for_function("() => document.getElementById('status').textContent.includes('ready')")
     page.click("#q")
     page.keyboard.type(QUESTION, delay=KEY_DELAY_MS)
+    while_typing = len([u for u in requests if "/retrieve?" in u])
 
     # the search preview: page cards, the best one marked, its dashed box on the page
     page.wait_for_selector("#cards .card.best", timeout=15_000)
@@ -109,6 +111,7 @@ def _type_preview_enter(page, url: str) -> dict[str, object]:  # type: ignore[no
         "thumb_width": thumb_width,
         "asked_before_enter": asked_before_enter,
         "previews": previews,
+        "while_typing": while_typing,
         "answer_before_enter": answer_before_enter,
         "asked": [u for u in requests if u.endswith("/query")],
         "error": (page.text_content("#err") or "").strip(),
@@ -142,8 +145,15 @@ def test_type_preview_then_enter_ends_on_a_drawn_citation(demo_url: str) -> None
                 assert got["preview_label"] == "best match so far (search only)", motion
                 assert "p" in str(got["best_card"]) and got["thumb_width"] == 300, got
                 assert got["asked_before_enter"] == [] and got["answer_before_enter"] == "", got
-                # debounced: one preview after the typing stopped, not one per key
-                assert 1 <= len(got["previews"]) <= 3, got["previews"]
+                # previews during the typing, at most one per 250 ms and not one per key; the
+                # last is for the whole question (D79)
+                previews = [
+                    parse_qs(urlparse(u).query)["q"][0]
+                    for u in got["previews"]  # type: ignore[attr-defined]
+                ]
+                assert got["while_typing"] >= 2, got  # type: ignore[operator]
+                assert len(previews) < len(QUESTION) / 2 and previews[-1] == QUESTION, previews
+                assert len(previews) == len(set(previews)), previews
 
                 assert got["error"] == "" and got["answer"], got
                 assert len(got["asked"]) == 1, got["asked"]

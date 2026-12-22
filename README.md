@@ -288,24 +288,28 @@ question does not wait for the embedder and reranker to load. The warm-up calls 
 
 The page at `/` previews the search while you type and answers only when you press Enter.
 
-* **While you type.** After 3 words and a 300 ms pause, the page asks `GET /retrieve?q=`.
-  That runs only the served configuration's first stage (dense + BM25 fused with RRF over the
+* **While you type.** From the third word on, the page asks `GET /retrieve?q=` about every
+  250 ms, and once more for the text you stop at. That runs only the served configuration's first stage (dense + BM25 fused with RRF over the
   text index). It makes no reranker or model call, so it costs nothing. The page shows the top
   5 candidate pages as thumbnails and outlines the best element with a dashed box labelled
-  "best match so far (search only)". A newer keystroke cancels the older request, and repeated
-  queries come from a cache.
+  "best match so far (search only)". It sends one request at a time, always for the newest
+  text. A late result never replaces a newer one, and repeated queries come from a cache.
 * **On Enter.** The page asks `/query` (the whole pipeline: reranker and answerer) and streams
   the answer. The viewer turns to the cited page and draws a solid box labelled "cited by the
   answer". If the answer cites a different page from the preview's best match, the page says
-  so: the answer reranks the candidates before it cites. It never answers on a pause.
+  so: the answer reranks the candidates before it cites. It never answers on a pause. The time
+  under the answer runs from the request to the answer, with its search and model parts.
 * **Thumbnails.** `docrag thumbs` writes a 300-px WebP of every page to
   `data/page_images/thumbs_w300/`. The API makes a missing one on first request and serves it
   with a long cache lifetime.
-* **Motion.** The cards flip in and settle, and the viewer turns the page. With
-  `prefers-reduced-motion` set, the page skips the animation.
+* **Motion.** New cards flip in, moved ones slide, and the viewer turns the page, all within
+  200 ms. What did not change does not move. With `prefers-reduced-motion` set, the page skips
+  the animation.
 * **Tests.** `tests/test_api.py` checks `/retrieve` in stub mode, including that it makes no
   model call. CI's `e2e` job runs `tests/test_e2e_demo.py` in headless Chromium on the offline
-  sample: type, preview, pause (no answer), Enter, a grounded drawn citation. It also puts
+  sample: type, preview, pause (no answer), Enter, a grounded drawn citation. In the same job
+  `tests/test_demo_page.py` checks the timing of the requests, late results and the motion
+  with a clock the test controls. The job also puts
   `/retrieve`'s p50/p95 in stub mode in the job summary (`docrag preview-latency`); those
   are the offline sample's numbers, not the real index's.
 
@@ -338,7 +342,7 @@ The page at `/` previews the search while you type and answers only when you pre
 | `docrag serve` | FastAPI service + demo (serves `configs/serve.yaml` by default) |
 | `docrag thumbs [--width 300] [--workers 4] [--limit N]` | 300-px WebP page thumbnails for the demo's search preview (made once; existing ones are kept) |
 | `docrag preview-latency [--url U] [--n 200] [--goldset G]` | time the search preview (`/retrieve`) on a running server as the page asks it while someone types; p50/p95/max, no model call |
-| `docrag demo-record [--phrase P ...] [--latency-n N] [--install]` | serve the demo, time its search preview, then record it typing a question phrase by phrase and answering it: `results/demo/demo.gif` of at most 8 MB (one answer call; ffmpeg) |
+| `docrag demo-record [--question Q] [--latency-n N] [--install]` | serve the demo, time its search preview, then record it while a question is typed and answered: `results/demo/demo.gif` of at most 8 MB, and when each step happened in `demo_record.json` (one answer call; ffmpeg) |
 | `docrag sample` | Offline sample: three synthetic filings, stub models, no key |
 
 ## Headline results

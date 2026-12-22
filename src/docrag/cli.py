@@ -993,15 +993,7 @@ def demo_screenshot(
 
 @app.command("demo-record")
 def demo_record_cmd(
-    question: Annotated[
-        str | None, typer.Option(help="Question to type, in groups of 5 words")
-    ] = None,
-    phrase: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--phrase", help="Type the question in these phrases, in order (not with --question)"
-        ),
-    ] = None,
+    question: Annotated[str | None, typer.Option(help="Question to type, at least 3 words")] = None,
     arm: ArmOpt = None,
     port: Annotated[int, typer.Option()] = 8765,
     latency_goldset: Annotated[
@@ -1016,18 +1008,17 @@ def demo_record_cmd(
         bool, typer.Option(help="Install Chromium for Playwright and ffmpeg first (Kaggle)")
     ] = False,
 ) -> None:
-    """Serve the demo, time its search preview, then record it typing one question phrase by
-    phrase and answering it: a GIF for the README (results/demo/demo.gif) of at most --max-mb
-    (D77). One generator call; the previews cost nothing."""
-    from docrag.demo_record import find_ffmpeg, record, typed_phrases
+    """Serve the demo, time its search preview, then record it while one question is typed and
+    answered: a GIF for the README (results/demo/demo.gif) of at most --max-mb, and when each
+    step happened (demo_record.json; D77, D79). One generator call; the previews cost nothing."""
+    from docrag.demo_record import find_ffmpeg, record
     from docrag.demo_shot import DEFAULT_QUESTION, install_browser
     from docrag.eval.runner import load_goldset
     from docrag.preview_latency import SAMPLE_QUESTIONS
 
-    try:
-        typed = typed_phrases(question, phrase, DEFAULT_QUESTION)
-    except ValueError as e:
-        raise typer.BadParameter(str(e)) from e
+    question = (question or DEFAULT_QUESTION).strip()
+    if len(question.split()) < 3:
+        raise typer.BadParameter("the question needs at least 3 words: the page previews from 3")
     if install:
         install_browser()
     ffmpeg = find_ffmpeg(install=install)  # before the server starts
@@ -1037,7 +1028,7 @@ def demo_record_cmd(
     out_dir = get_settings().results_dir / "demo"
     info = record(
         out_dir,
-        typed,
+        question,
         port=port,
         arm=arm,
         latency_questions=latency_qs,
@@ -1050,7 +1041,7 @@ def demo_record_cmd(
     console.print(
         f"wrote {gif['path']}: {gif['bytes'] / 1e6:.2f} MB, {gif['duration_s']} s at "
         f"{gif['fps']} fps, {gif['width']} px; cited box drawn: {video['cited_box_drawn']}; "
-        f"{video['meta']}",
+        f"Enter to answer {video['enter_to_answer_s']} s in the recording; {video['meta']}",
         markup=False,
     )
     if "preview_latency" in info:

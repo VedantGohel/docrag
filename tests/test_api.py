@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -147,6 +148,39 @@ def test_the_demo_page_parses_every_streamed_event(client: TestClient) -> None:
     )
     assert ".replace(/\\r\\n/g, '\\n')" in html
     assert "the answer stream ended without an answer" in html
+
+
+def test_the_reported_time_includes_the_retrieval(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Session R's second recording took 7.78 s from Enter to the answer while the page said
+    4.69 s (D79): the streamed answer's clock started after the retrieval. Both ways of asking
+    now report the whole time and its two parts, and /metrics counts the whole time."""
+    import docrag.api.routes as routes
+
+    real_retrieve, real_answer = routes.state.retriever.retrieve, routes.state.answerer.answer
+
+    def retrieve(question: str) -> object:
+        time.sleep(0.3)
+        return real_retrieve(question)
+
+    def answer(question: str, items):  # type: ignore[no-untyped-def]
+        time.sleep(0.1)
+        return real_answer(question, items)
+
+    monkeypatch.setattr(routes.state.retriever, "retrieve", retrieve)
+    monkeypatch.setattr(routes.state.answerer, "answer", answer)
+    routes.state.latencies.clear()
+    question = "Who is Bolt's auditor?"
+    streamed = next(d for ev, d in _stream(client, question) if ev == "answer")
+    plain = client.post("/query", json={"question": question}).json()
+    for d in (streamed, plain):
+        search, model, whole = (
+            float(str(d[k])) for k in ("retrieve_ms", "generate_ms", "latency_ms")
+        )
+        assert search >= 290 and 90 <= model < search
+        assert whole >= search + model - 0.2
+    assert len(routes.state.latencies) == 2 and min(routes.state.latencies) >= 390
 
 
 def test_a_copied_context_tag_is_cited_and_drawn(
@@ -401,14 +435,15 @@ def test_page_thumbnails(client: TestClient) -> None:
 
 
 def test_the_demo_page_previews_and_never_answers_on_a_pause(client: TestClient) -> None:
-    """The page calls /retrieve while typing (debounced, at least 3 words) and /query only on
-    submit; it labels the dashed preview box and the solid cited box."""
+    """The page calls /retrieve while typing (at least 3 words, about one request per 250 ms;
+    tests/test_demo_page.py runs that in a browser) and /query only on submit; it labels the
+    dashed preview box and the solid cited box."""
     html = client.get("/").text
     assert "/retrieve?q=" in html and "/thumb/" in html
     assert "best match so far (search only)" in html and "cited by the answer" in html
-    assert "prefers-reduced-motion" in html and "AbortController" in html
-    assert "MIN_WORDS = 3, DEBOUNCE_MS = 300" in html
+    assert "prefers-reduced-motion" in html and "AbortController" not in html
+    assert "MIN_WORDS = 3, EVERY_MS = 250" in html and "MOVE_MS = 200" in html
     # /query is posted from ask() only, which runs on submit or an example click
     assert html.count("fetch('/query'") == 1
-    timer = html.split("previewTimer = setTimeout(", 1)[1].split(";", 1)[0]
-    assert "runPreview" in timer and "ask" not in timer
+    typing = html.split("$('q').addEventListener('input'", 1)[1].split("function showPreview", 1)[0]
+    assert "pump()" in typing and "ask(" not in typing

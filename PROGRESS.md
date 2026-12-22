@@ -1359,6 +1359,57 @@ Profile name: `cpu_api` (see `results/env.json`).
     asserts `warm_up_s`.
   - **Session R again** at this commit: the same session, gate and cost (one answer call).
     The index and the thumbnails are built again, since the session keeps no scratch output.
+- **D79 (the preview follows the typing, and the reported answer time includes the search;
+  2026-12-22)**
+  - **Why.** In Session R's second run (at `8d8a6e7`) the preview appeared only after a pause
+    in the typing, and its animations took up to 0.7 s, so the search looked slow. And the
+    answer took 7.78 s from Enter in the recording while the page said 4.69 s.
+  - **A throttle instead of a pause.** The page asks for a preview about every 250 ms while the
+    text changes, from the third word on.
+    - One request is in flight at a time. When it returns, only the newest text is sent, so a
+      server slower than 250 ms sets the pace itself. The text the typing ends on always gets
+      its own request.
+    - A keystroke no longer cancels the request before it: with steady typing, none would
+      finish. A result shows even if the text has moved on, but never over a newer one.
+    - Enter drops a request that is still waiting to be sent. After it, only the question's own
+      preview may still arrive.
+    - Unchanged: 3 words at least, the cache per query, the dashed box's label, and an answer
+      only on Enter.
+  - **The motion takes 200 ms in total.** Cards, the best card's ring and the page turn start
+    together. Parts that did not change are not redrawn, so updates close together do not
+    flicker. The old page stays until the new one's image is ready, and the new one turns in
+    over it. Nothing moves with `prefers-reduced-motion`. The solid box around the cited region
+    still takes 0.8 s to draw.
+  - **Where the other 3 s went.** The streamed answer started its clock after the retrieval, so
+    `latency_ms` was the answer model's time only. By the session's console and the recording's
+    times:
+    - The last preview had ended 0.8 s before Enter, and the server received the request about
+      0.02 s after it.
+    - The search and the reranking of its 20 candidates on a T4 took about 3.1 s, then the
+      answer model 4.69 s. The answer was on the page about 0.02 s after the model's reply.
+    - So it was not a running preview, a queue, the event stream or the recording.
+  - **The fix.** `latency_ms` now runs from the request to the answer for streamed answers too,
+    as it always did for JSON ones. Both also give `retrieve_ms` and `generate_ms`, and the page
+    shows the parts. `/metrics` used the same short time for streamed answers and is fixed with
+    it. The wait itself is as long as before: only the number was wrong.
+  - **The recorder** types the whole question at a steady 60 ms a key, without stops. It presses
+    Enter 0.5 s after the whole question's preview shows, and holds 2 s on the drawn box. Only
+    the video's start and end are trimmed. `--phrase` is gone; `--question` gives the text.
+  - **Times in `demo_record.json`.** The page marks Enter, request received, retrieval done,
+    first text, answer shown and box drawn (User Timing), and each preview it shows. The record
+    has them in seconds of the video, with the Enter-to-answer time next to the time the app
+    reported. "First text" is not a first token: the model's reply arrives whole, and the page
+    then shows it in pieces.
+  - **Checked.** `tests/test_demo_page.py` runs the page in headless Chromium with a clock the
+    test moves and previews it answers by hand: the request timing, one request at a time, the
+    final text, late results, late page images, Enter, a failed preview, the motion's length and
+    reduced motion. The API tests check that both kinds of answer report the search. CI's stub
+    recording checks that previews show during the typing, that the six times are in order, and
+    that the reported time matches the wait.
+  - **Unchanged.** Retrieval results, `serve.yaml`, run ids, the official results and the
+    evaluation code, which has its own timer.
+  - **Session R again** at this commit, for a new GIF: the same session, gate and cost (one
+    answer call).
 
 ## Phase log
 

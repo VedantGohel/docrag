@@ -69,7 +69,9 @@ class QueryResponse(BaseModel):
     ungrounded_citations: list[str]
     cited_elements: list[ElementOut]
     context: list[ContextOut]
-    latency_ms: float
+    latency_ms: float  # from the request to the answer: retrieve_ms + generate_ms and the rest
+    retrieve_ms: float  # query transform, search and reranking
+    generate_ms: float  # the answer model
     cost_usd: float
     run_hash: str
     queries: list[str]
@@ -153,7 +155,9 @@ def _run_query(question: str) -> QueryResponse:
     assert state.cfg is not None
     t0 = time.perf_counter()
     ro = state.retriever.retrieve(question)
+    t1 = time.perf_counter()
     answer, used = state.answerer.answer(question, ro.items)
+    t2 = time.perf_counter()
     rep = verify_citations(answer, used)
     latency = (time.perf_counter() - t0) * 1000
     cited = [e for e in (_element_out(c) for c in rep.grounded) if e is not None]
@@ -168,6 +172,8 @@ def _run_query(question: str) -> QueryResponse:
         cited_elements=cited,
         context=_context_out(used),
         latency_ms=round(latency, 1),
+        retrieve_ms=round((t1 - t0) * 1000, 1),
+        generate_ms=round((t2 - t1) * 1000, 1),
         cost_usd=round(ro.cost_usd + answer.usage.cost_usd, 6),
         run_hash=state.cfg.run_hash(),
         queries=ro.queries,
@@ -240,9 +246,14 @@ async def retrieve(
 
 async def answer_events(question: str) -> AsyncIterator[dict[str, Any]]:
     """The events of one streamed answer: status, retrieved, answer_delta..., answer, done.
-    A failure raises out of it; ``query`` turns that into an ``error`` event (D70)."""
+    A failure raises out of it; ``query`` turns that into an ``error`` event (D70).
+
+    The answer's ``latency_ms`` runs from the request, as ``_run_query`` counts it. Until D79 it
+    started after the retrieval, so a streamed answer reported the answer model's time only."""
+    t0 = time.perf_counter()
     yield {"event": "status", "data": json.dumps({"stage": "retrieving"})}
     ro = await _in_thread(state.retriever.retrieve, question)
+    t1 = time.perf_counter()
     yield {
         "event": "retrieved",
         "data": json.dumps(
@@ -250,8 +261,8 @@ async def answer_events(question: str) -> AsyncIterator[dict[str, Any]]:
         ),
     }
     yield {"event": "status", "data": json.dumps({"stage": "generating"})}
-    t0 = time.perf_counter()
     answer, used = await _in_thread(state.answerer.answer, question, ro.items)
+    t2 = time.perf_counter()
     rep = verify_citations(answer, used)
     # Deliver the answer progressively so the UI can render as it arrives.
     words = answer.answer.split(" ")
@@ -274,6 +285,8 @@ async def answer_events(question: str) -> AsyncIterator[dict[str, Any]]:
                 "ungrounded_citations": rep.ungrounded,
                 "cited_elements": cited,
                 "latency_ms": round(latency, 1),
+                "retrieve_ms": round((t1 - t0) * 1000, 1),
+                "generate_ms": round((t2 - t1) * 1000, 1),
                 "cost_usd": round(ro.cost_usd + answer.usage.cost_usd, 6),
                 "run_hash": state.cfg.run_hash() if state.cfg else "",
             }

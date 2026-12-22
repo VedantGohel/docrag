@@ -515,8 +515,8 @@ def test_the_details_say_what_the_first_words_waited_for(
     p = open_page()
     p.type("one two three")
     p.enter()
-    wait = None if client_ms is None else 2480.0
-    parts = {"client_ms": client_ms, "connect_ms": connect_ms, "wait_ms": wait}
+    rest = None if client_ms is None else 2480.0
+    parts = {"client_ms": client_ms, "connect_ms": connect_ms, "provider_ms": rest}
     p.finish(A, model={"output_tokens": 84, "first_token_ms": 7670.0, **parts})
     said = p.details()["Model"]
     assert said == f"4.7 s, first words after 7.7 s{says}, 84 tokens written"

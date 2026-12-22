@@ -73,11 +73,11 @@ class ModelStats(BaseModel):
     cached: bool
     requests: int | None  # sent for this reply, retries included; known for a streamed answer
     # Of the last request sent, known for a streamed answer: how long the first text took, and what
-    # of it was loading the API client, opening a connection and waiting for the provider (D84)
+    # of it was loading the API client, opening a connection and the provider (D84)
     first_token_ms: float | None
     client_ms: float | None
     connect_ms: float | None
-    wait_ms: float | None
+    provider_ms: float | None
 
 
 class AnswerParts(BaseModel):
@@ -403,7 +403,7 @@ def _parts(
             first_token_ms=ms(live.first_token_ms) if live is not None else None,
             client_ms=ms(live.client_ms) if live is not None else None,
             connect_ms=ms(live.connect_ms) if live is not None else None,
-            wait_ms=ms(live.wait_ms) if live is not None else None,
+            provider_ms=ms(live.provider_ms) if live is not None else None,
         ),
     )
 
@@ -442,7 +442,7 @@ async def health() -> dict[str, Any]:
         "uptime_s": round(time.time() - state.started_at, 1),
         "stub": state.stub,
         "warm_up_s": state.warm_up_s,
-        "client_warm_up": state.client_warm_up,
+        "client_load_s": state.client_load_s,
     }
 
 

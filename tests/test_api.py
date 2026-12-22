@@ -52,7 +52,7 @@ def client(corpus: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch):  # type:
 def test_health_and_config(client: TestClient) -> None:
     h = client.get("/health").json()
     assert h["status"] == "ok" and h["ready"] is True and h["qdrant"] is True
-    assert h["warm_up_s"] is None and h["client_warm_up"] is None  # DOCRAG_WARM_UP (D78, D84)
+    assert h["warm_up_s"] is None and h["client_load_s"] is None  # DOCRAG_WARM_UP (D78, D84)
     c = client.get("/config").json()
     assert c["run_hash"] == h["run_hash"] and c["config"]["pipeline"] == "A"
     assert "x-request-id" in client.get("/health").headers
@@ -340,7 +340,7 @@ def test_the_answers_text_streams_while_it_is_written(
     assert model["requests"] == 1 and model["cached"] is False
     assert 0 <= float(str(model["first_token_ms"])) <= float(str(answer["generate_ms"])) + 1
     # D84: the offline model has no client to load and nothing to connect to
-    assert model["client_ms"] is model["connect_ms"] is model["wait_ms"] is None
+    assert model["client_ms"] is model["connect_ms"] is model["provider_ms"] is None
 
     # the same question again: a cached reply arrives whole, in one delta
     again = _stream(client, question)

@@ -49,12 +49,6 @@ from docrag.utils.usage import (
 
 log = get_logger(__name__)
 
-# How long the served client keeps an idle connection (D84). The SDK's 5 s would close the one the
-# warm-up opened long before the first question. It stays under the time after which Mistral's
-# endpoint closes one, and under the 4 minutes after which some cloud gateways drop one silently.
-KEEP_CONNECTION_S = 200.0
-WARM_UP_TIMEOUT_S = 10.0  # the warm-up's one request; the server does not wait longer to be ready
-
 
 def _sleep(seconds: float) -> None:
     """429 backoff sleep (a module-level seam so tests do not actually wait)."""
@@ -98,14 +92,6 @@ class LLMResponse:
     cached: bool = False
 
 
-@dataclass(frozen=True)
-class WarmUp:
-    """What :meth:`LLMClient.warm_up` took before the first question."""
-
-    load_s: float  # importing the SDK and creating the client
-    request_s: float  # the model list, the new connection included
-
-
 class LiveReply:
     """Follows one reply while the model writes it (``LLMClient.complete(live=...)``, D80).
 
@@ -123,7 +109,7 @@ class LiveReply:
         self._sent_at = 0.0
         self._connecting_at = 0.0
         self.attempts = 0  # requests sent, the retries included
-        # Of the last request. The first includes the two below it, where they are known (D84).
+        # Of the last request. The first includes the other two, where they are known (D84).
         self.first_token_ms: float | None = None
         self.client_ms: float | None = None  # loading the provider's client; about 0 once loaded
         self.connect_ms: float | None = None  # opening a connection; 0 when one was open
@@ -137,19 +123,19 @@ class LiveReply:
         self._sent_at = time.perf_counter()
 
     @property
-    def wait_ms(self) -> float | None:
-        """The provider's part of ``first_token_ms``: from the request, on an open connection, to
-        the first text."""
+    def provider_ms(self) -> float | None:
+        """The rest of ``first_token_ms``: from the request, on an open connection, to the first
+        text."""
         if self.first_token_ms is None or self.client_ms is None or self.connect_ms is None:
             return None
         return max(0.0, self.first_token_ms - self.client_ms - self.connect_ms)
 
     def connection_event(self, name: str, _info: Any) -> None:
         """The HTTP library's report on this request's connection: the TCP connection first, the
-        name lookup included, then TLS."""
-        if name == "connection.connect_tcp.started":
+        name lookup included, then TLS. Through a proxy the names have another beginning."""
+        if name.endswith(".connect_tcp.started"):
             self._connecting_at = time.perf_counter()
-        elif name in ("connection.connect_tcp.complete", "connection.start_tls.complete"):
+        elif name.endswith((".connect_tcp.complete", ".start_tls.complete")):
             self.connect_ms = (time.perf_counter() - self._connecting_at) * 1000.0
 
     def got(self, piece: str) -> None:
@@ -168,7 +154,7 @@ class LiveReply:
             log.debug("a live reply's listener failed", exc_info=True)
 
 
-# The live reply whose request is being sent in this thread, for the served client's connection hook
+# The live reply whose request is being sent in this thread, for the server's connection hook
 _sending: ContextVar[LiveReply | None] = ContextVar("docrag_live_reply", default=None)
 
 
@@ -276,6 +262,8 @@ class LLMClient:
         self._flights: dict[tuple[str, str], threading.Event] = {}
         self._flights_lock = threading.Lock()
         self._streams = True  # until the endpoint refuses a streamed request (D80)
+        # The server sets this before its first request, to tell how long connecting took (D84)
+        self.time_connections = False
         self.rate_limit_headers: dict[
             str, str
         ] = {}  # of the latest reply, if the provider sends any
@@ -706,10 +694,7 @@ class LLMClient:
             out.append(Message(m.role, parts))
         return out
 
-    def _get_openai_client(self, served: bool = False) -> Any:
-        """The SDK's client, created on first use. With ``served`` (streamed answers and the
-        warm-up, never the evaluation) it also keeps an idle connection for ``KEEP_CONNECTION_S``
-        and reports how long opening one took (D84)."""
+    def _get_openai_client(self) -> Any:
         import openai
 
         with self._lock:
@@ -722,43 +707,36 @@ class LLMClient:
                 base_url = self.cfg.base_url or settings.base_url_for_env(self.cfg.base_url_env)
                 # max_retries=0: 429s and transient errors are handled in _call_with_limits,
                 # which knows the model's limits and must never retry a daily-quota error.
-                if served:
-                    known = openai.DEFAULT_CONNECTION_LIMITS
-                    limits = type(known)(
-                        max_connections=known.max_connections,
-                        max_keepalive_connections=known.max_keepalive_connections,
-                        keepalive_expiry=KEEP_CONNECTION_S,
-                    )
-                    http = openai.DefaultHttpxClient(
-                        limits=limits, event_hooks={"request": [_watch_connection]}
-                    )
-                    self._client = openai.OpenAI(
-                        api_key=key, base_url=base_url, max_retries=0, http_client=http
-                    )
-                else:
-                    self._client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=0)
+                # The SDK's own HTTP client (None), or for the server the same one with a hook
+                http = (
+                    openai.DefaultHttpxClient(event_hooks={"request": [_watch_connection]})
+                    if self.time_connections
+                    else None
+                )
+                self._client = openai.OpenAI(
+                    api_key=key, base_url=base_url, max_retries=0, http_client=http
+                )
             return self._client
 
-    def _load_served_client(self) -> Any:
-        """The served client with the chat endpoint's classes, which the SDK would otherwise import
-        with the first request."""
-        client = self._get_openai_client(served=True)
+    def _load_openai_client(self) -> Any:
+        """The client with the chat endpoint's classes, which the SDK would import with the first
+        request."""
+        client = self._get_openai_client()
         getattr(client.chat.completions, "with_raw_response", None)
         return client
 
-    def warm_up(self) -> WarmUp | None:
-        """Load the provider's client and open its connection before the first question (D84).
+    def warm_up(self) -> float | None:
+        """Load the provider's client now, not with the first answer (D84); the seconds it took.
 
-        The one request is the endpoint's model list: it generates nothing and is not billed.
-        Raises what fails, a missing key included; the first answer then loads as without it.
-        None for a provider that is not streamed: there is nothing to load for the stub."""
+        Nothing is sent to the provider. A connection opened here would be of no use: the SDK does
+        not reuse one that was idle for 5 s. Raises what the first answer would, a missing key
+        included. None where nothing is loaded ahead: the stub, and an Anthropic model, whose
+        client its first answer creates."""
         if self.cfg.provider != "openai_compatible":
             return None
         t0 = time.perf_counter()
-        client = self._load_served_client()
-        t1 = time.perf_counter()
-        client.models.list(timeout=WARM_UP_TIMEOUT_S)
-        return WarmUp(load_s=t1 - t0, request_s=time.perf_counter() - t1)
+        self._load_openai_client()
+        return time.perf_counter() - t0
 
     def list_models(self) -> list[Any]:
         """Raw entries of the endpoint's model list (``GET /models``); one API call."""
@@ -926,7 +904,7 @@ class LLMClient:
         import httpx
         import openai
 
-        client = self._load_served_client()
+        client = self._load_openai_client()
         live.client_ms = (time.perf_counter() - t0) * 1000.0
         kwargs = self._openai_request(messages, system, json_schema, max_tokens, temperature)
         parts: list[str] = []

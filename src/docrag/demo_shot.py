@@ -60,7 +60,8 @@ def served(
     port: int, arm: str | None = None, ready_timeout_s: float = 900, warm_up: bool = False
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """``docrag serve`` on a local port until the block ends: (its URL, its ready /health).
-    With ``warm_up`` it retrieves once before it reports ready (``DOCRAG_WARM_UP``, D78)."""
+    With ``warm_up`` it retrieves once and loads the answer model's API client before it reports
+    ready (``DOCRAG_WARM_UP``, D78, D84)."""
     url = f"http://127.0.0.1:{port}"
     cmd = [sys.executable, "-m", "docrag", "serve", "--host", "127.0.0.1", "--port", str(port)]
     if arm:

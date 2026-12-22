@@ -281,11 +281,12 @@ billing or spend stop), 502 (a failed call) or 504 (no answer within
 `DOCRAG_ANSWER_TIMEOUT_S`, default 120 s); the demo page shows it.
 With `DOCRAG_WARM_UP=1` the service warms up before it reports ready. It runs one retrieval, so
 the first question does not wait for the embedder and reranker to load (skipped when a query
-transform would call a model). Then it loads the answer model's API client and opens its
-connection with the provider's free model list. Nothing is generated and nothing is billed. If the
-provider cannot be reached or the key is missing, the service starts anyway and the first answer
-says what is wrong. `/health` reports both times (`warm_up_s`, `client_warm_up`). The warm-up is
-off by default; the README animation's recording turns it on (D78, D84).
+transform would call a paid model). It also loads the answer model's API client (for
+OpenAI-compatible endpoints), so the first answer does not wait for that either. The warm-up
+sends nothing to the provider and costs nothing. Without a key the service still starts, and the
+first answer says that the key is missing. `/health` reports how long both took (`warm_up_s`,
+`client_load_s`). The warm-up is off by default; the README animation's recording turns it on
+(D78, D84).
 
 ### The demo page
 
@@ -322,9 +323,9 @@ filing page takes most of the window; the question, the answer and its sources s
   source fit on one screen; after a longer answer the source is the next thing below it. "Show the
   whole page", or a tap on it, unfolds the rest and the zoom.
 * **Details**, closed at first, has the time from the request to the answer, the time waited for
-  the search and how much of it ran while you typed, the preview's and the model's time (and how
-  much of it went into loading the API client, if the answer had to), the cost, the element ids,
-  the run hash and the passages the model was given.
+  the search and how much of it ran while you typed, the preview's and the model's time, the cost,
+  the element ids, the run hash and the passages the model was given. If loading the API client
+  and connecting took 0.1 s or more, the model's time shows both, and the provider's part.
 * **Thumbnails.** `docrag thumbs` writes a 300-px WebP of every page to
   `data/page_images/thumbs_w300/`. The API makes a missing one on first request and serves it
   with a long cache lifetime.

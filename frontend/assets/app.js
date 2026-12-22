@@ -541,8 +541,8 @@
 
   // the part of the wait for the first words that was not the provider's, when it is worth telling
   function startedCold(m) {
-    return m.wait_ms != null && m.client_ms + m.connect_ms >= 100
-      ? ` (${took(m.client_ms)} loading the client, ${took(m.connect_ms)} connecting, ${took(m.wait_ms)} the provider)` : '';
+    return m.provider_ms != null && m.client_ms + m.connect_ms >= 100
+      ? ` (${took(m.client_ms)} loading the client, ${took(m.connect_ms)} connecting, ${took(m.provider_ms)} the provider)` : '';
   }
 
   // what the answer waited for, and what had been done before the question was asked

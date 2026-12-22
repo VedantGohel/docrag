@@ -1,5 +1,5 @@
 """The API's warm-up (``DOCRAG_WARM_UP``, D78, D84): one retrieval, then the answer model's client.
-It runs before the service reports ready, only when asked, and never generates anything."""
+It runs before the service reports ready, only when asked, and never when it would call a model."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import pytest
 
 import docrag.api.main as main
 from docrag.config import DEFAULT_BASE_CONFIG, SERVE_CONFIG, load_config
-from docrag.generate.llm import WarmUp
 
 
 class FakeRetriever:
@@ -18,7 +17,9 @@ class FakeRetriever:
         self.asked: list[str] = []
         self.index = None
         self.state = main.AppState()
-        self.client_at: list[tuple[int, bool]] = []  # retrievals done, and ready, at its warm-up
+        self.llm: Any = None
+        # when the client was loaded: retrievals done, ready, and whether it times connections
+        self.client_at: list[tuple[int, bool, bool]] = []
 
     def retrieve(self, question: str) -> Any:
         self.asked.append(question)
@@ -34,11 +35,13 @@ def built(monkeypatch: pytest.MonkeyPatch) -> FakeRetriever:
     retriever = FakeRetriever()
     monkeypatch.setattr(router, "build_retriever", lambda cfg, stub=False: retriever)
 
-    def warm_up() -> WarmUp:
-        retriever.client_at.append((len(retriever.asked), retriever.state.ready))
-        return WarmUp(load_s=4.0, request_s=0.126)
+    def warm_up() -> float:
+        timed = retriever.llm.time_connections
+        retriever.client_at.append((len(retriever.asked), retriever.state.ready, timed))
+        return 4.04
 
-    fake = SimpleNamespace(llm=SimpleNamespace(warm_up=warm_up))
+    retriever.llm = SimpleNamespace(warm_up=warm_up, time_connections=False)
+    fake = SimpleNamespace(llm=retriever.llm)
     monkeypatch.setattr(answerer, "Answerer", lambda cfg, r, stub=False: fake)
     monkeypatch.setenv("DOCRAG_STUB", "1")
     monkeypatch.delenv("DOCRAG_ARM", raising=False)
@@ -59,10 +62,9 @@ def test_load_warms_up_before_ready_only_when_asked(
     assert state.ready and state.error is None
     assert built.asked == ([main.WARM_UP_QUERY] if wanted else [])
     assert (state.warm_up_s is not None) is wanted
-    # the client comes last, so its connection is as new as it can be at the first question
-    assert built.client_at == ([(1, False)] if wanted else [])
-    said = {"load_s": 4.0, "request_s": 0.13, "error": None}
-    assert state.client_warm_up == (said if wanted else None)
+    assert built.client_at == ([(1, False, True)] if wanted else [])
+    assert state.client_load_s == (4.0 if wanted else None)
+    assert built.llm.time_connections is True  # with or without a warm-up
 
 
 def test_the_warm_up_skips_a_query_transform_that_would_call_a_model() -> None:

@@ -232,7 +232,7 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
                 "ready": True,
                 "run_hash": "abc123",
                 "warm_up_s": 41.5,
-                "client_warm_up": {"load_s": 4.0, "request_s": 0.1, "error": None},
+                "client_load_s": 4.0,
             },
         )
 
@@ -272,7 +272,7 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     assert saved == info
     assert saved["question"] == "a b c d" and saved["video"]["typed"] == "a b c d"
     assert saved["run_hash"] == "abc123"
-    assert saved["warm_up_s"] == 41.5 and saved["client_warm_up"]["load_s"] == 4.0
+    assert saved["warm_up_s"] == 41.5 and saved["client_load_s"] == 4.0
     assert saved["preview_latency"] == {
         "requests": 7,
         "client_p50_ms": 40.0,

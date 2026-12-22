@@ -1463,6 +1463,55 @@ Profile name: `cpu_api` (see `results/env.json`).
   - **Unchanged.** Models, prompts, `top_k`, the reranker and its precision, `serve.yaml`, run
     ids, the official results and the evaluation code.
   - **Session R** now makes two answer calls at most, and `docrag gate --record` costs two.
+- **D81 (the demo page is redesigned around the filing page; 2026-12-22)**
+  - **Why.** The page worked but looked like a form with a picture under it. What this project has
+    to show is the source: the filing page with the cited table marked on it. So that page is now
+    the main thing on screen, and the controls stay quiet beside it.
+  - **Layout.**
+    - It opens on the question alone, with one sentence about what the page does and example
+      questions whose filings are really served. The sheets behind it are the first pages of
+      served filings, blank until the models have loaded.
+    - With the first preview the question moves to a narrow column on the left. The candidate
+      pages stand beside it as a strip of loose sheets, which square up once the answer is there.
+      The filing page takes the rest.
+    - The answer is the largest text in its column. Its sources read "Microsoft, fiscal 2025 10-K,
+      page 78". Element ids, run hash, cost, times and the passages are in a closed "Details".
+    - While the next question is typed, the last answer stays, dimmed and under "You asked: ...".
+      Before, the first key after an answer wiped it. Its box goes at once, because the page then
+      follows the new text. The same question typed again brings all of it back.
+    - Below 860 px it is one column: question, answer, strip, page.
+  - **Look.** Newsreader for the title and the answer, Public Sans for the rest, tabular figures
+    in the answer and the details. Grey-green desk, white paper, ink. One accent, red, and it only
+    ever means "cited by the answer". Errors, focus and the preview are ink; the preview's box
+    stays dashed. The box's label stands at the right end, because the line above a table or a
+    paragraph usually stops short of it. A box over most of a page gets no tint.
+  - **Motion.** One longer moment: the cited page settles (420 ms), then its box is drawn as if by
+    a pencil going round the table at one speed, and its label appears; about a second in all. In
+    one column the box is drawn when it comes into view. A preview still takes 200 ms. Only
+    transforms, opacity and the filing page's scroll position move, and nothing moves with
+    reduced motion.
+  - **States.** Loading, searching, writing, answered, refused, a source that was not in the
+    context, an error with "Ask again", no match, and a server that does not answer. A refusal
+    says that no page is cited and that the page on show is only the search's best match. The note
+    that the full search reranks the candidates appears only if `/config` says that it does.
+  - **No framework, no build step, no other host.** `index.html`, `assets/app.css` and
+    `assets/app.js`, served under `/assets`. The browser checks for a new version of both each
+    time; the fonts are kept for a year. Both fonts are under the SIL Open Font License, with
+    their licences next to them.
+  - **API.** `/documents` and `/docs/{id}/page/{n}.png` read the served configuration's manifest.
+    They read `data/raw`'s before, so the offline sample could list filings it did not serve.
+    `/documents` now answers 503 until the service is ready, like the other endpoints. Opening the
+    page starts the load if none has run or the last one failed: the page only watches `/health`,
+    so with `DOCRAG_EAGER_LOAD=false` it would have waited for ever.
+  - **Kept.** Everything D76, D79 and D80 say about when the page asks, prepares and answers, the
+    two labels, the note when preview and answer differ, and the marks `demo-record` reads.
+  - **Checked.** The page tests now also run 11 states, from loading to error, for text contrast
+    (WCAG AA, light and dark, opacity included) and for sideways overflow at 1440, 1024 and
+    390 px. Contrast is also checked for each length of answer, and once it is dimmed. New tests
+    cover keyboard use with a visible focus, where the focus goes when a pressed button
+    disappears, what a screen reader hears, zoom, and an empty browser console after every test.
+  - **Unchanged.** Retrieval, prompts, models, `serve.yaml`, run ids, the official results and the
+    evaluation code.
 
 ## Phase log
 

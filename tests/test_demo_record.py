@@ -59,16 +59,16 @@ def test_the_pages_marks_become_times_in_the_video() -> None:
 
 
 def test_the_recorder_reads_the_marks_the_page_makes() -> None:
-    html = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(
-        encoding="utf-8"
-    )
-    steps = html.split("const STEPS = [", 1)[1].split("]", 1)[0]
+    script = Path(__file__).resolve().parents[1] / "frontend" / "assets" / "app.js"
+    js = script.read_text(encoding="utf-8")
+    steps = js.split("const STEPS = [", 1)[1].split("]", 1)[0]
     assert [f"docrag:{x.strip().strip(chr(39))}" for x in steps.split(",")] == list(
         dr.TIMELINE.values()
     )
     for step in dr.TIMELINE.values():
-        assert f"mark('{step.removeprefix('docrag:')}'" in html, step
-    assert f"performance.mark('{dr.PREVIEW_MARK}'" in html
+        assert f"mark('{step.removeprefix('docrag:')}'" in js, step
+    assert f"performance.mark('{dr.PREVIEW_MARK}'" in js
+    assert "body.dataset.server = what" in js and "body.dataset.server" in dr.PAGE_READY_JS
 
 
 def _fake_ffmpeg(sizes: list[int], calls: list[list[str]]) -> Any:

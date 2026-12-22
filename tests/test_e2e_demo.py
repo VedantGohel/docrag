@@ -22,6 +22,7 @@ import pytest
 import yaml
 
 from docrag.config import SAMPLE_CONFIG
+from docrag.demo_record import PAGE_READY_JS
 from docrag.demo_shot import PAGE_JS, READY_JS, wait_ready
 
 pytestmark = pytest.mark.skipif(
@@ -84,22 +85,22 @@ def _type_preview_enter(page, url: str) -> dict[str, object]:  # type: ignore[no
         ),
     )
     page.goto(url)
-    page.wait_for_function("() => document.getElementById('status').textContent.includes('ready')")
+    page.wait_for_function(PAGE_READY_JS)
     page.click("#q")
     page.keyboard.type(QUESTION, delay=KEY_DELAY_MS)
     while_typing = len([u for u in requests if "/retrieve?" in u])
 
     # the search preview: page cards, the best one marked, its dashed box on the page
     page.wait_for_selector("#cards .card.best", timeout=15_000)
-    page.wait_for_selector("#viewerwrap rect.preview", timeout=15_000)
+    page.wait_for_selector("#viewerwrap .box.preview", timeout=15_000)
     page.wait_for_function(PAGE_JS, timeout=15_000)
     page.wait_for_function(
         "() => { const i = document.querySelector('#cards .card.best img');"
         " return i && i.complete && i.naturalWidth > 0; }",
         timeout=15_000,
     )
-    preview_label = page.text_content(".box-label.preview")
-    best_card = page.text_content("#cards .card.best span") or ""
+    preview_label = page.text_content(".box.preview .box-label")
+    best_card = page.text_content("#cards .card.best .where") or ""
     thumb_width = page.eval_on_selector("#cards .card.best img", "i => i.naturalWidth")
 
     # a pause never answers: only Enter does
@@ -110,7 +111,7 @@ def _type_preview_enter(page, url: str) -> dict[str, object]:  # type: ignore[no
 
     page.keyboard.press("Enter")
     page.wait_for_function(READY_JS, timeout=60_000)
-    page.wait_for_selector("#viewerwrap rect.cited.active", timeout=15_000)
+    page.wait_for_selector("#viewerwrap .box.cited.active", timeout=15_000)
     page.wait_for_function(PAGE_JS, timeout=15_000)
     return {
         "preview_label": preview_label,
@@ -125,14 +126,14 @@ def _type_preview_enter(page, url: str) -> dict[str, object]:  # type: ignore[no
         "error": (page.text_content("#err") or "").strip(),
         "answer": (page.text_content("#answer") or "").strip(),
         "meta": page.text_content("#meta") or "",
-        "cited_label": page.text_content(".box-label.cited"),
-        "title": page.text_content("#pagetitle") or "",
-        "chips": page.eval_on_selector_all(
-            ".chip:not(.ungrounded)", "cs => cs.map(c => c.textContent)"
+        "cited_label": page.text_content(".box.cited .box-label"),
+        "title": (page.text_content("#pagetitle") or "").replace("\xa0", " "),
+        "cites": page.eval_on_selector_all(
+            ".cite", "cs => cs.map(c => c.textContent.replaceAll('\\u00a0', ' '))"
         ),
         "note_shown": page.is_visible("#viewnote"),
         "preview_boxes_left": page.eval_on_selector_all(
-            "#viewerwrap rect.preview", "rs => rs.length"
+            "#viewerwrap .box.preview", "bs => bs.length"
         ),
     }
 
@@ -151,7 +152,7 @@ def test_type_preview_then_enter_ends_on_a_drawn_citation(demo_url: str) -> None
                 ctx.close()
 
                 assert got["preview_label"] == "best match so far (search only)", motion
-                assert "p" in str(got["best_card"]) and got["thumb_width"] == 300, got
+                assert "2024, p." in str(got["best_card"]) and got["thumb_width"] == 300, got
                 assert got["asked_before_enter"] == [] and got["answer_before_enter"] == "", got
                 # previews during the typing, at most one per 250 ms and not one per key; the
                 # last is for the whole question (D79)
@@ -168,11 +169,11 @@ def test_type_preview_then_enter_ends_on_a_drawn_citation(demo_url: str) -> None
                 # the question's search ran once, in the pause, and the answer used it (D80)
                 assert got["prepared"][-1] == QUESTION, got["prepared"]  # type: ignore[index]
                 assert got["prepared"].count(QUESTION) == 1  # type: ignore[attr-defined]
-                assert "search done while typing" in str(got["meta"]), got["meta"]
-                assert "0 ungrounded" in str(got["meta"]) and got["chips"], got
+                assert "done while typing" in str(got["meta"]), got["meta"]
+                assert "0 ungrounded" in str(got["meta"]) and got["cites"], got
                 assert got["cited_label"] == "cited by the answer", got
                 assert got["preview_boxes_left"] == 0 and got["note_shown"] is True, got
-                cited_doc = str(got["chips"][0]).split(":")[0]  # type: ignore[index]
-                assert str(got["title"]).startswith(cited_doc), got
+                assert str(got["title"]).startswith(f"{got['cites'][0]} of "), got  # type: ignore[index]
+                assert str(got["title"]).endswith(" cited page"), got
         finally:
             browser.close()

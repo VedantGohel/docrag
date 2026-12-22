@@ -49,8 +49,8 @@ TYPE_DELAY_MS = 60  # between keystrokes, steady: a fast typist
 PAUSE_MS = 1000  # between the last key and Enter: a fixed glance at the page, never a wait
 HOLD_MS = 2000  # on the cited region once it is drawn
 LEAD_S = 0.4  # of the ready page kept before the first keystroke
-STATUS_READY_JS = "() => document.getElementById('status').textContent.includes('ready')"
-# the page's User Timing marks (frontend/index.html), and the names they get in the record
+PAGE_READY_JS = "() => document.body.dataset.server === 'ready'"
+# the page's User Timing marks (frontend/assets/app.js), and the names they get in the record
 PREVIEW_MARK = "docrag:preview"
 TIMELINE = {
     "enter": "docrag:enter",
@@ -225,7 +225,7 @@ def record_video(
         t0 = time.time()  # the video starts with the page
         page = ctx.new_page()
         page.goto(url)
-        page.wait_for_function(STATUS_READY_JS, timeout=60_000)
+        page.wait_for_function(PAGE_READY_JS, timeout=60_000)
         page.click("#q")
         page.wait_for_timeout(600)
         start = time.time() - t0
@@ -244,7 +244,7 @@ def record_video(
         end = time.time() - t0
         marks = page.evaluate(MARKS_JS)
         texts = {
-            k: (page.text_content(sel) or "").strip()
+            k: (page.text_content(sel) or "").replace("\u00a0", " ").strip()
             for k, sel in (
                 ("answer", "#answer"),
                 ("meta", "#meta"),

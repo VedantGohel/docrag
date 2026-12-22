@@ -3,574 +3,84 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>DocRAG Demo</title>
-<style>
-  :root {
-    --bg: #f6f5f1; --surface: #ffffff; --ink: #14130f; --ink-2: #5a584f; --ink-3: #8b8980;
-    --line: #e3e1d9; --accent: #2a78d6; --accent-ink: #ffffff; --warn: #eb6834; --good: #1baf7a;
-    --hl: rgba(42,120,214,.18); --hl-stroke: #2a78d6; --hl-active: rgba(235,104,52,.22); --hl-active-stroke: #eb6834;
-    --pv-fill: rgba(42,120,214,.07);
-    --radius: 12px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #171614; --surface: #1f1e1b; --ink: #f2f1ec; --ink-2: #c3c2b7; --ink-3: #8b8980; --line: #33322d;
-            --accent: #3987e5; --hl: rgba(57,135,229,.28); --hl-stroke: #3987e5; --pv-fill: rgba(57,135,229,.12); }
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; }
-  header { display: flex; align-items: baseline; gap: 14px; padding: 18px 24px 8px; }
-  header h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
-  header .sub { color: var(--ink-3); font-size: 13px; }
-  header .status { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
-  header .status b { color: var(--good); font-weight: 600; }
-  main { display: grid; grid-template-columns: minmax(360px, 5fr) minmax(360px, 6fr); gap: 18px; padding: 8px 24px 24px; height: calc(100% - 58px); }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } }
-  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; }
-  .panel-h { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
-  .panel-b { padding: 16px; overflow: auto; flex: 1; min-height: 0; }
-  form { display: flex; gap: 8px; }
-  input[type=text] { flex: 1; font: inherit; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); }
-  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
-  button { font: inherit; font-weight: 600; padding: 12px 18px; border-radius: 10px; border: none; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
-  button[disabled] { opacity: .5; cursor: wait; }
-  .hint { color: var(--ink-3); font-size: 12.5px; margin-top: 8px; }
-  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .examples button { background: transparent; color: var(--ink-2); border: 1px solid var(--line); padding: 6px 10px; font-weight: 500; font-size: 12.5px; }
-
-  /* search preview: page cards; their motion is in renderCards (MOVE_MS in total) */
-  .preview { margin-top: 14px; }
-  .preview-h { display: flex; align-items: baseline; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--ink-3); min-height: 16px; }
-  .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 8px; perspective: 900px; }
-  .card { position: relative; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-2);
-          font: 500 11px var(--mono); overflow: hidden; text-align: left; transform-origin: 50% 50%; }
-  .card img { display: block; width: 100%; aspect-ratio: 612 / 792; object-fit: cover; object-position: top; background: #fff; }
-  .card span { display: block; padding: 4px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .card.best { z-index: 1; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); color: var(--ink); }
-
-  .stage { font-family: var(--mono); font-size: 12px; color: var(--ink-3); margin: 14px 0 6px; min-height: 16px; }
-  .answer { font-size: 17px; line-height: 1.55; white-space: pre-wrap; min-height: 28px; transition: opacity .2s; }
-  .answer.refusal { color: var(--warn); }
-  .answer.stale { opacity: .45; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-  .chip { font-family: var(--mono); font-size: 12px; padding: 5px 9px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); background: transparent; cursor: pointer; }
-  .chip.active { background: var(--accent); color: var(--accent-ink); }
-  .chip.ungrounded { border-color: var(--warn); color: var(--warn); text-decoration: line-through; cursor: default; }
-  .meta { font-family: var(--mono); font-size: 12px; color: var(--ink-3); margin-top: 12px; }
-  details { margin-top: 16px; }
-  summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
-  .ctx { border-left: 3px solid var(--line); padding: 6px 10px; margin: 8px 0; font-size: 13px; color: var(--ink-2); }
-  .ctx b { color: var(--ink); font-family: var(--mono); font-size: 12px; }
-  .ctx.cited { border-left-color: var(--accent); }
-
-  /* page viewer: turns to a new page, draws the preview's dashed box or the answer's solid box */
-  .viewnote { margin: 12px 16px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink-2); font-size: 13px; }
-  #viewerwrap { position: relative; perspective: 1600px; }
-  .viewer { position: relative; display: inline-block; max-width: 100%; transform-origin: 0 50%; }
-  /* the page being replaced lies under the new one while that turns in: never a blank between */
-  .viewer.under { position: absolute; left: 16px; max-width: calc(100% - 32px); }
-  .viewer img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
-  .viewer svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-  .viewer rect { fill: var(--hl); stroke: var(--hl-stroke); stroke-width: 3; rx: 4; }
-  .viewer rect.preview { fill: var(--pv-fill); stroke: var(--hl-stroke); stroke-width: 2.5; stroke-dasharray: 9 6; }
-  .viewer rect.cited.active { fill: var(--hl-active); stroke: var(--hl-active-stroke); }
-  .viewer rect.draw { stroke-dasharray: 5000; stroke-dashoffset: 5000; animation: draw .8s ease-out forwards; }
-  @keyframes draw { to { stroke-dashoffset: 0; } }
-  .box-label { position: absolute; transform: translateY(calc(-100% - 5px)); padding: 3px 8px; border-radius: 6px; font: 600 11.5px var(--sans); white-space: nowrap; pointer-events: none; }
-  .box-label.preview { background: var(--surface); color: var(--hl-stroke); border: 1.5px dashed var(--hl-stroke); }
-  .box-label.cited { background: var(--hl-active-stroke); color: #fff; }
-  /* a box at the very top of the page: its label goes inside it, where it cannot be clipped */
-  .box-label.inside { transform: translate(5px, 5px); }
-  .pages { display: flex; gap: 6px; align-items: center; margin-left: auto; }
-  .pages button { padding: 4px 9px; font-size: 12px; background: transparent; color: var(--ink-2); border: 1px solid var(--line); }
-  .pages button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-  .empty { color: var(--ink-3); font-size: 14px; }
-  .err { color: var(--warn); font-family: var(--mono); font-size: 12px; margin-top: 8px; }
-
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; }
-    .viewer rect.draw { stroke-dashoffset: 0; }
-    .viewer rect.preview.draw { stroke-dasharray: 9 6; }
-  }
-</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23fff' stroke='%23181d19' d='M3 1.5h10v13H3z'/%3E%3Cpath fill='none' stroke='%23b8231c' stroke-width='1.6' d='M5 7h6v4H5z'/%3E%3C/svg%3E">
+<link rel="preload" href="/assets/fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/public-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
 </head>
-<body>
-<header>
-  <h1>DocRAG</h1>
-  <span class="sub">ask a question about the 10-K corpus; every answer cites the exact page region it came from</span>
-  <span class="status" id="status">connecting…</span>
+<body data-view="open" data-state="idle" data-server="connecting">
+<a class="skip" href="#reply">Skip to the answer</a>
+
+<header class="top">
+  <a class="wordmark" href="/" aria-label="DocRAG, start again">DocRAG</a>
+  <p class="status" id="status" role="status">Connecting</p>
 </header>
+
 <main>
-  <section class="panel">
-    <div class="panel-h">Question</div>
-    <div class="panel-b">
-      <form id="form">
-        <input id="q" type="text" aria-label="Question" placeholder="e.g. What was Apple's total net sales in fiscal 2024?" autocomplete="off">
-        <button id="go" type="submit">Ask</button>
-      </form>
-      <div class="hint">The pages below follow your typing: a search preview, no answer model, no cost. Press Enter for the answer.</div>
-      <div class="preview" id="previewwrap" hidden>
-        <div class="preview-h"><span>search preview</span><span id="previewnote" aria-live="polite"></span></div>
-        <div class="cards" id="cards"></div>
-      </div>
-      <div class="examples" id="examples"></div>
-      <div class="stage" id="stage"></div>
-      <div class="answer" id="answer"></div>
-      <div class="chips" id="chips"></div>
-      <div class="meta" id="meta"></div>
-      <div class="err" id="err"></div>
-      <details id="ctxwrap"><summary>Retrieved context</summary><div id="ctx"></div></details>
+  <div class="desk-left" id="left">
+    <div class="intro">
+      <h1>Ask the filings</h1>
+      <p id="lede">Ask about a company’s 10-K and get the answer with its source marked on the filing page.</p>
     </div>
+
+    <form class="slip" id="form">
+      <label class="vh" for="q">Your question</label>
+      <textarea id="q" rows="1" maxlength="2000" autocomplete="off" spellcheck="false" enterkeyhint="go"
+        placeholder="Name a company and a fiscal year" aria-describedby="hint"></textarea>
+      <button id="go" type="submit" disabled>Ask</button>
+    </form>
+    <p class="hint" id="hint">The closest pages appear while you type. Press Enter or Ask for the answer.</p>
+
+    <section class="examples" id="examplewrap" aria-labelledby="exampletitle" hidden>
+      <h2 id="exampletitle">Or start with one of these</h2>
+      <ul id="examples"></ul>
+    </section>
+
+    <section class="reply" id="reply" aria-label="Answer" tabindex="-1">
+      <h2 class="vh">Answer</h2>
+      <p class="preview-line"><span id="previewnote"></span></p>
+      <p class="about" id="about" hidden></p>
+      <p class="stage-line" id="stage" role="status"></p>
+      <div class="answer" id="answer" aria-busy="false"></div>
+      <p class="refused-note" id="refusednote" hidden>The model found no answer in the pages it was given. If the question does not name a company and a fiscal year, add them.</p>
+      <ul class="cites" id="cites" aria-label="Sources"></ul>
+      <p class="viewnote" id="viewnote" hidden></p>
+      <div class="failure" id="failure" hidden>
+        <p class="failure-title">No answer this time</p>
+        <p id="err"></p>
+        <button type="button" id="retry">Ask again</button>
+      </div>
+      <details id="details" hidden>
+        <summary>Details</summary>
+        <dl id="meta"></dl>
+        <p class="fine">Page numbers count the pages of the PDF, not the number printed at the foot of the page.</p>
+        <h3>Passages the model was given</h3>
+        <ol id="ctx"></ol>
+      </details>
+    </section>
+  </div>
+
+  <section class="strip" id="previewwrap" aria-label="Closest pages, search only" hidden>
+    <div class="cards" id="cards"></div>
   </section>
-  <section class="panel">
-    <div class="panel-h"><span id="pagetitle">Source page</span><div class="pages" id="pages"></div></div>
-    <div class="viewnote" id="viewnote" hidden></div>
-    <div class="panel-b" id="viewerwrap"><div class="empty">Type a question: the best-matching page shows here, and the answer's cited region is drawn on its page.</div></div>
+
+  <section class="stage" id="stagewrap" aria-label="Filing page" hidden>
+    <div class="stage-bar">
+      <h2 id="pagetitle">Filing page</h2>
+      <div class="zoom" role="group" aria-label="Page zoom">
+        <button type="button" id="zoomout" aria-label="Zoom out">−</button>
+        <button type="button" id="zoomreset" aria-label="Page zoom 100%, reset">100%</button>
+        <button type="button" id="zoomin" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+    <div class="viewer-wrap" id="viewerwrap" tabindex="0" role="region" aria-labelledby="pagetitle" aria-busy="false"></div>
   </section>
 </main>
-<script>
-(() => {
-  const $ = (id) => document.getElementById(id);
-  const SVGNS = 'http://www.w3.org/2000/svg';
-  const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const MIN_WORDS = 3, EVERY_MS = 250, PAUSE_MS = 400, N_PAGES = 5;
-  const MOVE_MS = 200, EASE = 'cubic-bezier(.2,.7,.2,1)';   // all of a preview's motion, together
-  const LABEL_PREVIEW = 'best match so far (search only)', LABEL_CITED = 'cited by the answer';
-  const EXAMPLES = [
-    "What was Apple's total net sales in fiscal 2024?",
-    "How many employees did Microsoft have at the end of fiscal 2025?",
-    "What was Merck's effective tax rate in 2023?",
-    "Which segment generated the most revenue for Alphabet in 2025?",
-  ];
-  const previewCache = new Map();          // normalized query -> /retrieve response
-  let mode = 'idle';                       // idle | preview | answering | answer
-  let preview = null;                      // the last preview shown
-  let asked = '', askSeq = 0;              // the last question asked (its key), and how many so far
-  let current = { elements: [], active: null, ctx: null };
-  let viewSeq = 0, viewShown = 0, viewBusy = 0;
 
-  // When each step of the last question happened (User Timing): `docrag demo-record` reads them.
-  const STEPS = ['enter', 'request-received', 'retrieval-done', 'first-text', 'answer-shown', 'box-drawn'];
-  const mark = (step, detail) => {
-    const name = `docrag:${step}`;
-    if (!performance.getEntriesByName(name).length) performance.mark(name, { detail });
-  };
-
-  async function refreshStatus() {
-    try {
-      const h = await (await fetch('/health')).json();
-      $('status').innerHTML = h.ready ? `<b>ready</b> · run ${h.run_hash}${h.stub ? ' · stub' : ''}` : (h.error ? `error: ${h.error}` : 'loading models…');
-      if (!h.ready && !h.error) setTimeout(refreshStatus, 2500);
-    } catch (e) { $('status').textContent = 'offline'; setTimeout(refreshStatus, 4000); }
-  }
-  refreshStatus();
-
-  for (const ex of EXAMPLES) {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = ex;
-    b.onclick = () => { $('q').value = ex; ask(ex); };
-    $('examples').appendChild(b);
-  }
-
-  // ---- search preview while typing (GET /retrieve): a throttle, not a wait for a pause ----
-  // About one request per EVERY_MS, one at a time, always for the newest text; the text the typing
-  // ends on always gets its own. A request is never cancelled by the next key: its result shows
-  // even if the text has moved on, unless a newer one is already on the page.
-  let wanted = '', inFlight = false, timer = null, lastSent = -Infinity;
-  let sentSeq = 0, shownSeq = 0, shownKey = '';
-  let onlyKey = null;                      // after Enter: only the question's own preview may still show
-  const words = (s) => s.trim().split(/\s+/).filter(Boolean).length;
-  const keyOf = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
-
-  $('q').addEventListener('input', () => {
-    const q = $('q').value;
-    if (mode === 'answer') { mode = 'preview'; shownKey = ''; $('answer').classList.add('stale'); performance.clearMarks('docrag:preview'); }
-    onlyKey = null; clearTimeout(pause);
-    if (q.trim() !== prepared) prepared = '';              // the server may drop a text that was left
-    if (words(q) < MIN_WORDS) {
-      wanted = ''; shownSeq = sentSeq; shownKey = '';      // what is still on its way is too late
-      $('previewnote').textContent = q.trim() ? `type ${MIN_WORDS} words or more` : '';
-      quiet();
-      return;
-    }
-    wanted = q; pump(); quiet();           // never answers: Enter does
-    pause = setTimeout(prepare, PAUSE_MS);
-  });
-
-  // ---- when the typing pauses, the server runs this text's full search ahead (POST /prepare) ----
-  // Reranking included, no model call. An answer to the same text then uses it; the server puts
-  // previews and answers first. If it fails, nothing is lost: the answer searches for itself.
-  let pause = null, prepared = '', canPrepare = true;
-  async function prepare() {
-    const question = $('q').value.trim();
-    if (!canPrepare || question === prepared) return;
-    prepared = question;
-    try {
-      const res = await fetch('/prepare', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question }) });
-      if (res.status === 409) canPrepare = false;          // this configuration would pay a model for it
-      else if (!res.ok && prepared === question) prepared = '';
-    } catch (_) { if (prepared === question) prepared = ''; }
-  }
-
-  // a screen reader hears the preview the typing ends on, not every one on the way
-  const quiet = () => $('previewnote').setAttribute('aria-busy', String(inFlight || wanted !== ''));
-
-  function pump() {
-    clearTimeout(timer);
-    if (!wanted) return;
-    const q = wanted, key = keyOf(q);
-    if (previewCache.has(key)) { wanted = ''; showPreview(++sentSeq, key, previewCache.get(key), true); return; }
-    if (inFlight) return;                  // pump runs again when it returns
-    const wait = lastSent + EVERY_MS - performance.now();
-    if (wait > 0) { timer = setTimeout(pump, wait); return; }
-    wanted = ''; inFlight = true; lastSent = performance.now();
-    loadPreview(q, key, ++sentSeq).finally(() => { inFlight = false; pump(); quiet(); });
-  }
-
-  const stillNews = (seq, key) => seq > shownSeq && (onlyKey === null || key === onlyKey);
-
-  async function loadPreview(q, key, seq) {
-    try {
-      const res = await fetch(`/retrieve?q=${encodeURIComponent(q.trim())}&n=${N_PAGES}`);
-      if (!res.ok) throw new Error(await reason(res));
-      const d = await res.json();
-      previewCache.set(key, d);
-      showPreview(seq, key, d, false);
-    } catch (e) {
-      if (!stillNews(seq, key)) return;
-      shownSeq = seq; shownKey = '';
-      $('previewwrap').hidden = false; $('previewnote').textContent = `preview unavailable (${e.message})`;
-      if (mode === 'answering') emptyPage('There is no search preview for this question.');
-    }
-  }
-
-  // a request the server could not serve says why (D70): FastAPI puts it in "detail"
-  async function reason(res) {
-    const t = await res.text(); let msg = t;
-    try { const d = JSON.parse(t).detail; msg = typeof d === 'string' ? d : JSON.stringify(d || t); } catch (_) {}
-    return `${res.status}: ${msg}`;
-  }
-
-  function showPreview(seq, key, d, cached) {
-    if (!stillNews(seq, key)) return;      // a late result never replaces a newer one
-    shownSeq = seq;
-    if (key === shownKey) return;          // already on the page
-    shownKey = key;
-    renderPreview(key, d, cached);
-    const best = d.pages[0];
-    performance.mark('docrag:preview', { detail: { q: d.q, best: best ? `${best.doc_id} p${best.page}` : null, latency_ms: d.latency_ms, cached } });
-  }
-
-  function renderPreview(key, d, cached) {
-    preview = d;
-    $('previewwrap').hidden = false;
-    $('previewnote').textContent = d.pages.length
-      ? `· ${d.pages.length} pages · ${cached ? 'cached' : Math.round(d.latency_ms) + ' ms'} · search only`
-      : '· no matching page';
-    renderCards(d.pages);
-    if (mode === 'answer') {               // after the answer: it changes nothing but the comparison
-      if (key === asked) compare();
-      return;
-    }
-    if (mode === 'answering' && key !== asked) return;     // the next question, typed meanwhile
-    if (mode !== 'answering') mode = 'preview';
-    $('viewnote').hidden = true;
-    if (d.pages.length) showPreviewPage(d.pages[0]);
-    else emptyPage('No page matches these words.');
-  }
-
-  // Cards that stay where they are are not touched, so updates that arrive close together do not
-  // flicker: only a new card flips in, only a card whose rank changed slides, from wherever it is
-  // now, and only a new best match settles.
-  function renderCards(pages) {
-    const box = $('cards'), had = [...box.children];
-    const before = new Map(had.map((c) => [c.dataset.key, c.getBoundingClientRect()]));
-    const old = new Map(had.map((c) => [c.dataset.key, c]));
-    const cards = pages.map((p, i) => {
-      const c = old.get(`${p.doc_id}:${p.page}`) || makeCard(p);
-      c.classList.toggle('best', i === 0);
-      c.querySelector('span').textContent = `${i + 1}. ${p.doc_id} p${p.page}`;
-      c.title = `rank ${i + 1} of the search preview (score ${p.score})`;
-      return c;
-    });
-    for (const c of had) if (!cards.includes(c)) c.remove();
-    cards.forEach((c, i) => { if (box.children[i] !== c) box.insertBefore(c, box.children[i] || null); });
-    if (REDUCED) return;
-    cards.forEach((c, i) => {
-      const b = before.get(c.dataset.key);
-      if (!b) {                            // flip in, each a little after the one before it
-        c.flip = c.animate([{ transform: 'rotateY(-90deg)', opacity: 0 }, { transform: 'none', opacity: 1 }],
-          { duration: MOVE_MS - 10 * (N_PAGES - 1), delay: 10 * i, easing: EASE, fill: 'backwards' });
-        return;
-      }
-      if (c.flip && c.flip.playState === 'running') return;
-      if (c.slide) c.slide.cancel();       // measured above, so the new slide starts where it was
-      const a = c.getBoundingClientRect(), dx = b.left - a.left, dy = b.top - a.top;
-      if (dx || dy) c.slide = c.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: MOVE_MS, easing: EASE });
-      if (i === 0 && had[0] !== c) {
-        const ring = '0 0 0 2px var(--accent)';
-        c.animate([{ boxShadow: ring }, { boxShadow: '0 0 0 7px rgba(42,120,214,.22)' }, { boxShadow: ring }], { duration: MOVE_MS, easing: 'ease-out' });
-      }
-    });
-  }
-
-  function makeCard(p) {
-    const c = document.createElement('button'); c.type = 'button'; c.className = 'card'; c.dataset.key = `${p.doc_id}:${p.page}`;
-    const img = document.createElement('img'); img.alt = `${p.doc_id} page ${p.page}`;
-    img.src = `/docs/${encodeURIComponent(p.doc_id)}/thumb/${p.page}.webp`;
-    c.append(img, document.createElement('span'));
-    c.onclick = () => {
-      const hit = (preview ? preview.pages : []).find((x) => `${x.doc_id}:${x.page}` === c.dataset.key);
-      if (hit) showPreviewPage(hit);
-    };
-    return c;
-  }
-
-  function showPreviewPage(p) {
-    $('pages').innerHTML = '';
-    const boxes = p.element ? [{ bbox: p.element.bbox, cls: 'preview', label: p.rank === 1 ? LABEL_PREVIEW : `match ${p.rank} (search only)` }] : [];
-    showPage(p.doc_id, p.page, boxes, `${p.doc_id} · page ${p.page} · search preview`);
-  }
-
-  // ---- the answer (POST /query, streamed): only on Enter / Ask ----
-  $('form').addEventListener('submit', (e) => { e.preventDefault(); const q = $('q').value.trim(); if (q) ask(q); });
-
-  const busyAsking = (on) => { $('go').disabled = on; for (const b of $('examples').children) b.disabled = on; };
-
-  function resetAnswer() {
-    $('answer').textContent = ''; $('answer').classList.remove('refusal', 'stale'); $('chips').innerHTML = '';
-    $('meta').textContent = ''; $('err').textContent = ''; $('ctx').innerHTML = ''; $('stage').textContent = '';
-    $('viewnote').hidden = true;
-    current = { elements: [], active: null, ctx: null };
-  }
-
-  async function ask(question) {
-    if ($('go').disabled) return;          // one at a time
-    clearTimeout(timer); clearTimeout(pause);
-    for (const s of STEPS) performance.clearMarks(`docrag:${s}`);
-    mark('enter'); resetAnswer(); mode = 'answering'; askSeq++; busyAsking(true); $('stage').textContent = 'sending…';
-    // Of the previews only the question's own still shows: the server's first search stage is the
-    // same for both, so asking for it costs the answer no time. The last answer's box goes now.
-    const key = asked = onlyKey = keyOf(question);
-    viewShown = ++viewSeq;                 // a page that is still loading was for an earlier text
-    clearBoxes();
-    if (question !== prepared) prepared = '';
-    if (words(question) < MIN_WORDS) {     // it gets no preview: nothing of the last one stays
-      wanted = ''; shownKey = ''; $('previewwrap').hidden = true; emptyPage('The cited page shows here.');
-    } else if (shownKey === key) {
-      wanted = ''; if (preview.pages.length) showPreviewPage(preview.pages[0]);
-    } else { wanted = question; lastSent = -Infinity; }
-    pump(); quiet();
-    try {
-      const res = await fetch('/query', { method: 'POST', headers: { 'content-type': 'application/json', 'accept': 'text/event-stream' }, body: JSON.stringify({ question, stream: true }) });
-      if (!res.ok) throw new Error(await reason(res));
-      await readSSE(res, onEvent);
-      if (!$('meta').textContent && !$('err').textContent) $('err').textContent = 'the answer stream ended without an answer';
-    } catch (e) { $('err').textContent = String(e); }
-    finally {
-      busyAsking(false); $('stage').textContent = '';
-      if (mode === 'answering') {          // no answer came: what was written of it was never checked
-        mode = 'preview'; $('answer').textContent = '';
-        if (shownKey && preview.pages.length) showPreviewPage(preview.pages[0]);
-      }
-    }
-  }
-
-  async function readSSE(res, handler) {
-    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
-    while (true) {
-      const { value, done } = await reader.read(); if (done) break;
-      buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, '\n');
-      let idx;
-      while ((idx = buf.indexOf('\n\n')) >= 0) {
-        const raw = buf.slice(0, idx); buf = buf.slice(idx + 2);
-        let ev = 'message', data = '';
-        for (const line of raw.split('\n')) {
-          if (line.startsWith('event:')) ev = line.slice(6).trim();
-          else if (line.startsWith('data:')) data += line.slice(5).trim();
-        }
-        if (data) handler(ev, JSON.parse(data));
-      }
-    }
-  }
-
-  function onEvent(ev, d) {
-    if (ev === 'status') { mark('request-received'); $('stage').textContent = d.stage === 'retrieving' ? 'retrieving context…' : 'generating answer…'; }
-    else if (ev === 'retrieved') { renderContext(d.context, []); mark('retrieval-done', { search: d.search, context: d.context.map((c) => [c.chunk_id, c.score]) }); }
-    else if (ev === 'answer_delta') {      // as the model writes it; reset: the reply broke off and starts again
-      $('answer').textContent = (d.reset ? '' : $('answer').textContent) + d.text;
-      if (d.text) mark('first-text');
-    }
-    else if (ev === 'answer') finish(d);
-    else if (ev === 'error') { $('err').textContent = d.error; $('stage').textContent = ''; }  // D70
-    else if (ev === 'done') $('stage').textContent = '';
-  }
-
-  function finish(d) {
-    mode = 'answer';
-    $('answer').textContent = d.answer; if (d.is_refusal) $('answer').classList.add('refusal');
-    current.elements = d.cited_elements;
-    $('meta').textContent = `${took(d.latency_ms)} (${searchTime(d)}, model ${took(d.generate_ms)}) · $${d.cost_usd.toFixed(4)} · ${d.citations.length} citation(s), ${d.ungrounded_citations.length} ungrounded · run ${d.run_hash}`;
-    const chips = $('chips'); chips.innerHTML = '';
-    for (const el of d.cited_elements) {
-      const c = document.createElement('span'); c.className = 'chip'; c.textContent = el.element_id; c.title = el.text_preview;
-      c.onclick = () => showElement(el); chips.appendChild(c);
-    }
-    for (const u of d.ungrounded_citations) { const c = document.createElement('span'); c.className = 'chip ungrounded'; c.textContent = u; c.title = 'cited but not in the retrieved context'; chips.appendChild(c); }
-    renderContext(null, d.citations);
-    const { latency_ms, retrieve_ms, search, search_ms, generate_ms, model } = d;
-    mark('answer-shown', { latency_ms, retrieve_ms, search, search_ms, generate_ms, model });
-    compare();
-    if (d.cited_elements.length) showElement(d.cited_elements[0]);
-  }
-
-  // what the answer waited for, and what had been done before the question was asked
-  function searchTime(d) {
-    if (d.search === 'ready') return `search done while typing, ${took(d.search_ms)}`;
-    if (d.search === 'joined') return `search ${took(d.retrieve_ms)} of ${took(d.search_ms)}, begun while typing`;
-    return `search ${took(d.retrieve_ms)}`;
-  }
-
-  // the answer's page against the best match of the question's own preview
-  function compare() {
-    const p = previewCache.get(asked), best = p && p.pages[0], el = current.elements[0];
-    if (!el) {
-      note(`The answer cites no page region.${best ? ` The search preview's best match was ${best.doc_id} page ${best.page}.` : ''}`);
-    } else if (best) {
-      note(best.doc_id === el.doc_id && best.page === el.page
-        ? `The answer cites the search preview's best match, ${el.doc_id} page ${el.page}.`
-        : `The answer cites ${el.doc_id} page ${el.page}. The search preview's best match was ${best.doc_id} page ${best.page}: the answer reranks the candidates before it cites.`);
-    }
-  }
-
-  function took(ms) { return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`; }
-
-  function note(text) { $('viewnote').textContent = text; $('viewnote').hidden = false; }
-
-  function renderContext(ctx, citations) {
-    if (ctx) current.ctx = ctx;
-    const box = $('ctx'); box.innerHTML = '';
-    for (const c of (current.ctx || [])) {
-      const div = document.createElement('div'); div.className = 'ctx' + (c.element_ids.some((e) => citations.includes(e)) ? ' cited' : '');
-      div.innerHTML = `<b>#${c.rank} ${c.doc_id} p${c.pages.join(',')} · ${c.kind} · ${c.score.toFixed(3)}</b><br>${escapeHtml(c.text_preview)}`;
-      box.appendChild(div);
-    }
-  }
-
-  function showElement(el) {
-    current.active = el.element_id;
-    document.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.textContent === el.element_id));
-    showCitedPage(el.doc_id, el.page);
-  }
-
-  function showCitedPage(docId, page) {
-    const els = current.elements.filter((e) => e.doc_id === docId && e.page === page);
-    const boxes = els.map((e) => ({
-      bbox: e.bbox, cls: e.element_id === current.active ? 'cited active' : 'cited',
-      label: e.element_id === current.active ? LABEL_CITED : '', draw: true,
-    }));
-    const pagesBox = $('pages'); pagesBox.innerHTML = '';
-    const uniq = [...new Map(current.elements.map((e) => [`${e.doc_id}:${e.page}`, e])).values()];
-    for (const e of uniq) {
-      const b = document.createElement('button'); b.textContent = `${e.doc_id} p${e.page}`;
-      b.className = (e.doc_id === docId && e.page === page) ? 'active' : ''; b.onclick = () => showCitedPage(e.doc_id, e.page); pagesBox.appendChild(b);
-    }
-    showPage(docId, page, boxes, `${docId} · page ${page}`);
-  }
-
-  function emptyPage(text) {
-    const p = document.createElement('div'); p.className = 'empty'; p.textContent = text;
-    viewShown = ++viewSeq; $('viewerwrap').replaceChildren(p); $('pagetitle').textContent = 'Source page';
-  }
-
-  function clearBoxes() {
-    const cur = document.querySelector('.viewer:not(.under)');
-    if (cur) { cur.dataset.look = '[]'; drawBoxes(cur, []); }
-    $('pages').innerHTML = '';
-  }
-
-  // ---- the page viewer: turns to a new page, or redraws the boxes on the same one ----
-  // The page on show stays until the new one's image is ready, then the new one turns in over it.
-  // aria-busy is true from the request for a page until it lies flat (docrag.demo_shot.PAGE_JS).
-  function showPage(docId, page, boxes, title) {
-    const key = `${docId}:${page}`, seq = ++viewSeq, wrap = $('viewerwrap'), look = JSON.stringify(boxes);
-    const busy = (n) => { viewBusy += n; wrap.setAttribute('aria-busy', String(viewBusy > 0)); };
-    const onShow = () => wrap.querySelector('.viewer:not(.under)');
-    const redrawn = () => {                // true if this page is already the one on show
-      const cur = onShow();
-      if (!cur || cur.dataset.key !== key) return false;
-      viewShown = seq; $('pagetitle').textContent = title;
-      if (cur.dataset.look === look && !boxes.some((bx) => bx.draw)) return true;   // nothing new
-      cur.dataset.look = look; drawBoxes(cur, boxes); glide(wrap, boxTop(wrap, cur, boxes));
-      return true;
-    };
-    if (redrawn()) return;
-    const v = document.createElement('div'); v.className = 'viewer'; v.dataset.key = key; v.dataset.look = look;
-    const img = document.createElement('img'); img.alt = `${docId} page ${page}`;
-    img.src = `/docs/${encodeURIComponent(docId)}/page/${page}.png`;
-    const svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('viewBox', '0 0 1000 1000'); svg.setAttribute('preserveAspectRatio', 'none');
-    v.append(img, svg);
-    busy(1);
-    img.decode().catch(() => {}).then(() => {
-      // a newer page is on show, or an earlier update has turned to this one meanwhile
-      if (seq < viewShown || redrawn()) { busy(-1); return; }
-      viewShown = seq; $('pagetitle').textContent = title;
-      const old = onShow(), from = wrap.scrollTop;
-      if (old) old.getAnimations().forEach((a) => a.finish());
-      wrap.querySelectorAll('.empty, .viewer.under').forEach((n) => n.remove());
-      if (old && REDUCED) old.remove();
-      else if (old) { drawBoxes(old, []); old.classList.add('under'); }
-      wrap.appendChild(v); drawBoxes(v, boxes);
-      scrollSeq++; wrap.scrollTop = boxTop(wrap, v, boxes);
-      if (REDUCED) { busy(-1); return; }
-      if (old) old.style.top = `${16 + wrap.scrollTop - from}px`;   // it stays where it was on screen
-      v.animate([{ transform: 'rotateY(-70deg)', opacity: .15 }, { transform: 'none', opacity: 1 }], { duration: MOVE_MS, easing: EASE })
-        .finished.then(() => { if (old) old.remove(); busy(-1); });
-    });
-  }
-
-  function drawBoxes(v, boxes) {
-    const svg = v.querySelector('svg'); svg.replaceChildren();
-    v.querySelectorAll('.box-label').forEach((n) => n.remove());
-    for (const bx of boxes) {
-      const b = bx.bbox, r = document.createElementNS(SVGNS, 'rect');
-      r.setAttribute('x', b.l * 1000); r.setAttribute('y', b.t * 1000);
-      r.setAttribute('width', (b.r - b.l) * 1000); r.setAttribute('height', (b.b - b.t) * 1000);
-      r.setAttribute('class', bx.cls + (bx.draw && !REDUCED ? ' draw' : ''));
-      r.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(r);
-      if (bx.cls.includes('active')) {
-        const mine = askSeq, drawn = () => { if (mine === askSeq) mark('box-drawn'); };
-        if (REDUCED) drawn(); else r.addEventListener('animationend', drawn, { once: true });
-      }
-      if (bx.label) {
-        const l = document.createElement('div'); l.className = `box-label ${bx.cls.split(' ')[0]}${b.t < 0.05 ? ' inside' : ''}`; l.textContent = bx.label;
-        l.style.left = `${b.l * 100}%`; l.style.top = `${b.t * 100}%`; v.appendChild(l);
-      }
-    }
-  }
-
-  // the scroll position that shows the box (the cited one first), as far as this page can scroll
-  function boxTop(wrap, v, boxes) {
-    const bx = boxes.find((b) => b.cls.includes('active')) || boxes[0];
-    if (!bx) return 0;
-    const most = v.offsetHeight + 32 - wrap.clientHeight;
-    return Math.max(0, Math.min(most, bx.bbox.t * v.offsetHeight - 90));
-  }
-
-  let scrollSeq = 0;
-  function glide(wrap, top) {              // on the same page: scroll there in MOVE_MS
-    const seq = ++scrollSeq, from = wrap.scrollTop, t0 = performance.now();
-    if (REDUCED || Math.abs(top - from) < 2) { wrap.scrollTop = top; return; }
-    const step = () => {
-      if (seq !== scrollSeq) return;
-      const x = Math.min(1, (performance.now() - t0) / MOVE_MS);
-      wrap.scrollTop = from + (top - from) * (1 - (1 - x) ** 3);
-      if (x < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }
-
-  function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-})();
-</script>
+<p class="vh" id="say" aria-live="polite" aria-atomic="true"></p>
+<noscript><p class="noscript">This page needs JavaScript. The same answers are available from <code>POST /query</code>.</p></noscript>
 </body>
 </html>

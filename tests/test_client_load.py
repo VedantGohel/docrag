@@ -19,9 +19,16 @@ from typing import Any
 import pytest
 
 import docrag.api.main as main
-from docrag.config import DEFAULT_BASE_CONFIG, LLMModelConfig, get_settings, load_config
+from docrag.config import (
+    DEFAULT_BASE_CONFIG,
+    REPO_ROOT,
+    LLMModelConfig,
+    get_settings,
+    load_config,
+)
 from docrag.generate.answerer import AnswerSchema
 from docrag.generate.llm import LiveReply, LLMClient, LLMError, Message, get_llm
+from docrag.schemas import Answer
 from docrag.utils.cost import get_tracker
 
 KEY = "not-a-real-key-123"
@@ -153,7 +160,7 @@ late = set(sys.modules) - before
 print("late:", sorted(m for m in late if m.split(".")[0] not in sys.stdlib_module_names))
 """
     done = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120, cwd=REPO_ROOT
     )
     assert done.returncode == 0, done.stderr[-2000:]
     assert "late: []" in done.stdout, done.stdout
@@ -181,6 +188,25 @@ def test_the_wait_for_the_first_words_is_told_apart(
     live.sent()  # asked again: the times are the last request's
     assert (live.first_token_ms, live.client_ms, live.connect_ms) == (None, None, None)
     assert live.provider_ms is None and live.attempts == 2
+
+
+def test_the_server_reports_each_time_under_its_own_name() -> None:
+    """Mixed up, they would still add up, and blame the wrong part."""
+    from docrag.api.routes import _parts
+    from docrag.api.search import Found
+    from docrag.retrieve.router import RetrievalOutput
+
+    live = LiveReply(lambda _: None)
+    live.first_token_ms, live.client_ms, live.connect_ms = 100.0, 30.0, 20.0
+    found = Found(output=RetrievalOutput(items=[]), how="fresh", search_ms=0.0)
+    told = _parts(found, 0.0, 0.1, Answer(answer="42"), live).model.model_dump()
+    times = {name: ms for name, ms in told.items() if name.endswith("_ms")}
+    assert times == {
+        "first_token_ms": 100.0,
+        "client_ms": 30.0,
+        "connect_ms": 20.0,
+        "provider_ms": 50.0,
+    }
 
 
 def test_an_open_connection_is_used_again_and_a_plain_answer_may_come_first(

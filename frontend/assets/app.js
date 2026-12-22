@@ -504,7 +504,7 @@
     mark('answer-shown', { latency_ms, retrieve_ms, search, search_ms, generate_ms, model });
     compare();
     if (d.cited_elements.length) showElement(d.cited_elements[0], false);
-    else markCards();
+    else { markCards(); if (!onShow() && !viewBusy) showEmpty('The answer cites no page.'); }
     const from = [...new Set(d.cited_elements.map((el) => placeOf(el.doc_id, el.page)))];
     $('say').textContent = `Answer: ${d.answer.trim()}${/[.!?]$/.test(d.answer.trim()) ? '' : '.'} ${from.length ? `Source: ${from.join('; ')}.` : 'No source is cited.'}`
       + (d.ungrounded_citations.length ? ' The answer also names a source that was not in the passages it was given.' : '');
@@ -607,7 +607,7 @@
       const cur = onShow();
       if (!cur || cur.dataset.key !== key) return false;
       viewShown = seq; titled(docId, page, what);
-      if (cur.dataset.look === look && !cited) return true;                // nothing new
+      if (cur.dataset.look === look && !cited) { if (chosen) reach(cur); return true; }    // nothing new
       cur.dataset.look = look; glide(boxAt(cur, boxes)); drawBoxes(cur, boxes, MOVE_MS);
       if (chosen) reach(cur);
       return true;
@@ -699,7 +699,7 @@
   // the scroll position that shows the box (the cited one first), as far as this page can scroll
   function boxAt(v, boxes) {
     const bx = boxes.find((b) => b.cls.includes('active')) || boxes[0];
-    if (!bx) return { top: 0, left: 0 };
+    if (!bx || v.classList.contains('missing')) return { top: 0, left: 0 };
     const b = bx.bbox, high = (b.b - b.t) * v.offsetHeight;
     const above = Math.max(desk.matches ? 64 : 40, (wrap.clientHeight - high) * .32);          // room over it, for its label
     const most = v.offsetTop + v.offsetHeight + parseFloat(getComputedStyle(wrap).paddingBottom) - wrap.clientHeight;
@@ -709,6 +709,12 @@
       top: fits ? 0 : Math.max(0, Math.min(most, v.offsetTop + b.t * v.offsetHeight - above)),
       left: Math.max(0, wide ? v.offsetLeft + b.r * v.offsetWidth + 24 - wrap.clientWidth : v.offsetLeft + (b.l + b.r) / 2 * v.offsetWidth - wrap.clientWidth / 2),
     };
+  }
+
+  function aim() {                         // at once, after the frame or the page changed its size
+    const v = onShow(); if (!v) return;
+    const to = boxAt(v, JSON.parse(v.dataset.look));
+    scrollSeq++; wrap.scrollTop = to.top; wrap.scrollLeft = to.left;
   }
 
   function glide(to) {                     // on the same page: scroll there in MOVE_MS
@@ -729,15 +735,13 @@
   let folded = true, unfoldedAt = -Infinity;
   function fold(on) {
     if (on === folded) return;
-    if (on) zoomTo(HUNDRED);
+    if (on && !desk.matches) zoomTo(HUNDRED);
     const v = onShow(), still = v && (v.querySelector('.box.active, .box') || v), y = still && still.getBoundingClientRect().top;
     folded = on; if (!on) unfoldedAt = performance.now();
     $('stagewrap').classList.toggle('unfolded', !on);
     $('unfold').textContent = on ? 'Show the whole page' : 'Show less of the page'; $('unfold').setAttribute('aria-expanded', String(!on));
     if (!v || desk.matches) return;
-    const to = boxAt(v, JSON.parse(v.dataset.look));
-    scrollSeq++; wrap.scrollTop = to.top; wrap.scrollLeft = to.left;
-    window.scrollBy(0, still.getBoundingClientRect().top - y);
+    aim(); window.scrollBy(0, still.getBoundingClientRect().top - y);
   }
   $('unfold').onclick = () => { fold(!folded); if (folded) $('stagewrap').scrollIntoView({ block: 'nearest' }); };
   wrap.addEventListener('click', () => { if (folded && !desk.matches && onShow()) fold(false); });
@@ -795,11 +799,9 @@
   // between one column and the desk, a turned tablet for example, the page's scroll position is lost
   desk.addEventListener('change', () => {
     if (!desk.matches && zoomAt !== HUNDRED) fold(false);
-    arrange(); fit();
-    const v = onShow(); if (!v) return;
-    const to = boxAt(v, JSON.parse(v.dataset.look));
-    scrollSeq++; wrap.scrollTop = to.top; wrap.scrollLeft = to.left;
+    arrange(); fit(); aim();
   });
+  window.addEventListener('resize', () => { if (folded && !desk.matches) aim(); });      // a turned phone
 
   layPile(); arrange(); fit(); $('q').focus({ preventScroll: true });
   refreshStatus();

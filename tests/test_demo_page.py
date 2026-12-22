@@ -1079,6 +1079,78 @@ def test_on_a_phone_the_whole_page_unfolds_around_the_box(open_page: Open) -> No
     assert p.page.evaluate(size)[0] == part
 
 
+def test_turning_a_phone_keeps_the_box_in_the_part_shown(open_page: Open) -> None:
+    p = open_page(motion="reduce", size=(390, 844), images=tall)
+    bring_to(p, "answered")
+    inside = (
+        "() => { const b = document.querySelector('.box.active').getBoundingClientRect(),"
+        " w = document.getElementById('viewerwrap').getBoundingClientRect();"
+        " return b.top >= w.top && b.top < w.bottom - 60; }"
+    )
+    assert p.page.evaluate(inside)
+    p.page.set_viewport_size({"width": 844, "height": 390})
+    p.page.wait_for_function(inside)
+    p.page.set_viewport_size({"width": 390, "height": 844})
+    p.page.wait_for_function(IN_VIEW)
+
+
+def test_on_a_phone_nothing_is_offered_or_shown_that_is_not_there(open_page: Open) -> None:
+    broken = open_page(
+        motion="reduce",
+        size=(390, 844),
+        images=lambda route, path: route.fulfill(body="", status=200),
+    )
+    bring_to(broken, "answered")  # no image: the part shown is the one with the message
+    seen = (
+        "() => { const m = document.querySelector('.viewer p').getBoundingClientRect(),"
+        " w = document.getElementById('viewerwrap').getBoundingClientRect();"
+        " return m.top >= w.top && m.bottom <= w.bottom; }"
+    )
+    assert broken.page.evaluate(seen)
+
+    p = open_page(motion="reduce", size=(390, 844), images=tall)
+    p.type("one two three")
+    p.enter()
+    assert not p.page.is_visible("#unfold")  # there is no page yet
+    p.finish(answer="The provided pages do not state this.", is_refusal=True)
+    assert p.text(".empty") == "The answer cites no page." and not p.page.is_visible("#unfold")
+
+    q = open_page(motion="reduce", size=(390, 844), images=tall)
+    bring_to(q, "answered")
+    assert q.page.is_visible("summary")
+    q.wait(300)
+    q.type("another question entirely")  # its pages come first here: the details are not theirs
+    q.answer(1, C)
+    assert q.shown_page() == "DOC_C:3" and not q.page.is_visible("summary")
+    q.type("one two three")
+    assert q.page.is_visible("summary")
+
+
+def test_on_a_phone_the_card_of_the_page_on_show_brings_it_back(open_page: Open) -> None:
+    p = open_page(motion="reduce", size=(390, 400), images=tall)
+    bring_to(p, "preview")
+    p.page.click("#unfold")
+    above = p.page.evaluate(
+        "() => { document.getElementById('cards').scrollIntoView({ block: 'end' });"
+        " return document.querySelector('.box').getBoundingClientRect().top; }"
+    )
+    assert above < 0
+    p.page.click(".card[data-key='DOC_A:1']")
+    assert p.page.evaluate("() => document.querySelector('.box').getBoundingClientRect().top") >= 0
+
+
+def test_the_zoom_of_a_desk_survives_a_narrow_window(open_page: Open) -> None:
+    p = open_page(motion="reduce", images=tall)
+    bring_to(p, "answered")
+    p.page.click("#zoomin")
+    p.page.set_viewport_size({"width": 700, "height": 800})
+    p.page.wait_for_function("() => document.querySelector('.unfolded')")
+    p.page.set_viewport_size({"width": 1280, "height": 800})
+    p.type("another question entirely")
+    p.enter()
+    assert p.text("#zoomreset") == "125%"
+
+
 def test_on_a_phone_the_keyboard_goes_down_the_page(open_page: Open) -> None:
     p = open_page(motion="reduce", size=(390, 844), images=tall)
     bring_to(p, "answered")
@@ -1097,7 +1169,13 @@ def test_on_a_phone_the_keyboard_goes_down_the_page(open_page: Open) -> None:
         tops.append(round(top))
     assert seen == ["go", "cite", "cite", "viewerwrap", "unfold", *["card"] * 5, "summary"]
     assert tops == sorted(tops)
-    p.page.focus("#viewerwrap")
+    # the page's edges fade by a mask, which would cut off the focus ring
+    mask = "() => getComputedStyle(document.getElementById('viewerwrap')).maskImage"
+    assert p.page.evaluate(mask) != "none"
+    p.page.focus("#unfold")
+    p.page.keyboard.press("Shift+Tab")
+    assert p.page.evaluate("() => document.activeElement.id") == "viewerwrap"
+    assert p.page.evaluate(mask) == "none"
     p.page.keyboard.press("+")  # zooming needs the whole page
     assert p.text("#zoomreset") == "125%" and p.page.is_visible("#zoomreset")
 

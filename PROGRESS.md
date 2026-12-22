@@ -1480,9 +1480,10 @@ Profile name: `cpu_api` (see `results/env.json`).
       Before, the first key after an answer wiped it. Its box goes at once, because the page then
       follows the new text. The same question typed again brings all of it back.
     - Below 860 px it is one column: question, answer, sources, page, strip, Details. The page is
-      cut to the part with the box, at one height for preview and answer, so the source is in view
-      right under the answer without scrolling. A button or a tap unfolds the whole page around
-      the box. The document has the same order, so the keyboard goes down the page.
+      cut to the part with the box, at one height for preview and answer. On an upright phone a
+      short answer and its source fit on one screen; after a longer answer the source is the next
+      thing below it. A button or a tap unfolds the whole page around the box. The document has
+      the same order, so the keyboard goes down the page.
   - **Look.** Newsreader for the title and the answer, Public Sans for the rest, tabular figures
     in the answer and the details. Grey-green desk, white paper, ink. One accent, red, and it only
     ever means "cited by the answer". Errors, focus and the preview are ink; the preview's box

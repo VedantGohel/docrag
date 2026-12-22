@@ -308,6 +308,9 @@ details h3 { margin-top: 20px; font: 600 13.5px/1.4 var(--sans); }
   .unfolded .viewer-wrap { height: auto; overflow: auto hidden; cursor: auto; mask-image: none; }
   .viewer-wrap:has(> .empty) { height: auto; cursor: auto; mask-image: none; }
   .viewer-wrap:has(> .empty) + .unfold { display: none; }
+  .viewer-wrap:empty + .unfold { visibility: hidden; }
+  .viewer-wrap:focus-visible { mask-image: none; }      /* it would cut off the focus ring */
+  .stale ~ #details { display: none; }                  /* here they would stand under the next question's pages */
   .stage:not(.unfolded) .zoom { display: none; }
   .unfold { display: block; width: 100%; min-height: 44px; padding: 10px 16px; border: 1px solid var(--field); background: none; font-size: 14px; font-weight: 600; }
   .unfold:hover { background: var(--desk-deep); }

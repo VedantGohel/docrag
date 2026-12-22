@@ -10,7 +10,8 @@ looked at for every chart and table question).
 
 A recommendation is never a decision: ``docrag eval-review --assist`` shows it next to the
 candidate and the author's keypress decides; ``goldset.jsonl`` records the author as
-``verified_by`` and carries nothing from this file (PROGRESS.md D53).
+``verified_by``. A proposed edit that the author takes goes into the goldset without a mark; the
+review's progress file records it (PROGRESS.md D53, D86).
 """
 
 from __future__ import annotations

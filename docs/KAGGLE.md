@@ -90,7 +90,8 @@ stop at install. What it would take:
 * **Code as a private Kaggle dataset (recommended).** Upload the pinned commit's files
   (`git archive <commit>`, a few MB) as a private dataset (e.g. `docrag-code`) before each push,
   attach it like `docrag-raw`, and let `kaggle/session.py` copy it instead of cloning. No credential
-  reaches Kaggle, and sessions started with `kaggle kernels push --run` (0, A, A2) keep working.
+  reaches Kaggle, and sessions started with `docrag kaggle push <session> --run` (0, A, A2, A3)
+  keep working.
 * **A read-only GitHub token as a Kaggle Secret.** A fine-grained token limited to this repository
   with read-only Contents access and a short expiry, stored as a Kaggle Secret and used only for the
   clone (never printed, removed from the git remote afterwards). Kaggle gives secrets only to runs

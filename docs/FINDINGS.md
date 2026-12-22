@@ -4,12 +4,13 @@
 > headline findings and the chart-hallucination section are written from the ablation results in
 > `results/runs.duckdb`: 26 runs on the goldset of 150 questions, drafted by an LLM, pre-screened
 > by another and each verified by the author (METHODOLOGY section 3). Every number
-> below is copied from a committed table in `results/tables/` (most are rebuilt by `make report`) or
+> below comes from a committed table in `results/tables/` (most are rebuilt by `make report`) or
 > from the file named next to it. Nothing is computed by hand.
 
 Page recall@5 and accuracy are also shown by question category: text_lookup, table_lookup,
 chart_reading, multi_hop, numeric_computation, unanswerable. The naive baseline (PyMuPDF text
-dump, fixed 512-token chunks, dense-only top-5, no reranking) anchors every comparison.
+dump, fixed 512-token chunks, dense-only top-5, no reranking) anchors the comparison of pipelines A,
+B and C; the arms are compared with base.
 
 ## Where the numbers come from
 
@@ -100,18 +101,22 @@ A's accuracy gain is not significant:
 
 Pipeline B uses the small page retriever ColSmol-256M. It retrieves no better than the naive
 baseline (page recall@5 -0.021, p 0.775) and does not answer significantly better (+0.033,
-p 0.576).
+p 0.576). It retrieves 3 pages per question, while the naive baseline, A and C retrieve 5 passages,
+so its page recall@5 is its recall@3. Over the first 3 results of each run (from the run files in
+`results/runs/`; PROGRESS.md D88), page recall is 0.426 for naive, 0.676 for A, 0.482 for B and
+0.701 for C: B is still not significantly better than naive (+0.056, p 0.30), and A and C still are
+(both p < 0.001).
 
 | pipeline | run | page recall@5 | Δ vs naive | p | p Holm | accuracy | Δ vs naive | 95% CI | wins/losses | p | p Holm |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | naive | naive_baseline | 0.503 | | | | 0.547 | | | | | |
 | A | base | 0.739 | +0.236 | <0.001 | <0.001 | 0.667 | +0.120 | [+0.020, +0.213] | 39/21 | 0.027 | 0.055 |
-| B | pipeline_B | 0.482 | -0.021 | 0.775 | 0.775 | 0.580 | +0.033 | [-0.060, +0.127] | 28/23 | 0.576 | 0.576 |
+| B (3 pages, the others 5 passages) | pipeline_B | 0.482 | -0.021 | 0.775 | 0.775 | 0.580 | +0.033 | [-0.060, +0.127] | 28/23 | 0.576 | 0.576 |
 | C | pipeline_C | 0.764 | +0.261 | <0.001 | <0.001 | 0.760 | +0.213 | [+0.127, +0.300] | 43/11 | <0.001 | <0.001 |
 
 Against base (the 25-arm family):
-- Pipeline C's page recall@5 is the same as base's (+0.025, Holm p 1.000). Its accuracy gain,
-  +0.093 (24 / 10, raw p 0.024), is not significant (Holm p 0.535).
+- Pipeline C's page recall@5 does not differ significantly from base's (+0.025, Holm p 1.000). Its
+  accuracy gain, +0.093 (24 / 10, raw p 0.024), is not significant (Holm p 0.535).
 - Pipeline B's page recall@5 is significantly lower than base's (-0.257, Holm p 0.002). Its
   accuracy difference, -0.087 (raw p 0.098, Holm p 1.000), is not significant.
 
@@ -150,13 +155,15 @@ Sources: `results/tables/significance_vs_naive.md`, `significance.md`, `runs_ove
 vision_colqwen is pipeline_B with one factor changed, the page embedder: ColQwen2.5 instead of
 ColSmol-256M (`configs/ablations/vision_colqwen.yaml`). This comparison is a family of one, so its
 p is the raw p. Both differences below are significant:
-- page recall@5 is +0.254 higher (0.736 vs 0.482, p < 0.001);
+- page recall@5 is +0.254 higher (0.736 vs 0.482, p < 0.001; both runs retrieve 3 pages);
 - accuracy is +0.180 higher (0.760 vs 0.580; 95% CI [+0.100, +0.260]; 34 wins / 7 losses;
   p < 0.001).
 
 With ColQwen2.5, the vision-native pipeline reaches base's page recall@5 (difference -0.004,
-Holm p 1.000). Its accuracy is +0.093 above base's (34 / 20, raw p 0.076, Holm p 1.000), which is
-not significant.
+Holm p 1.000) with 3 retrieved pages per question against base's 5 passages. Over the first 3
+results of both it is +0.060 above base (0.736 vs 0.676, raw p 0.20; PROGRESS.md D88), which is not
+significant. Its accuracy is +0.093 above base's (34 / 20, raw p 0.076, Holm p 1.000), which is not
+significant either.
 
 The two pipelines are strong on different categories (descriptive, not tested):
 
@@ -187,7 +194,7 @@ accuracy:
 Sources: `results/tables/significance.md` (rows vision_colqwen vs pipeline_B and vs base),
 `per_category_page_recall_at_5.md`, `per_category_accuracy.md`, `systems.md`.
 
-## Finding 3 — Within pipeline A, no single factor changes accuracy significantly; the largest effects come from how much context the answerer reads and from reading charts into tables
+## Finding 3 — Within pipeline A, no single factor changes accuracy significantly; the largest gains come from how much context the answerer reads and from adding the VLM's chart summaries
 
 After Holm over the 25 arms, no arm's accuracy differs significantly from base's. The smallest
 Holm p is 0.064 (top_k_12). Four single-factor arms of pipeline A have unadjusted bootstrap CIs
@@ -202,9 +209,11 @@ Finding 1.
 | qt_hyde | query_transform | 0.593 | -0.073 | [-0.140, -0.013] | 7/18 | 0.043 | 0.866 |
 
 - **How much context the answerer reads (top_k).**
-  - Base passes 5 chunks to the answerer. With 8 or 12, the top 5 retrieved are unchanged
+  - Base passes up to 5 chunks to the answerer. With 8 or 12, the top 5 retrieved are unchanged
     (page recall@5 difference +0.000); only what the answerer reads changes.
-  - With 12 chunks it won 17 questions and lost 3 (raw p 0.003, Holm p 0.064). Its input
+  - The answerer's context is limited to 6,000 tokens, and chunks that do not fit are left out. All
+    5 of base's chunks fit for 141 of the 150 questions, all 8 for 122 and all 12 for 83.
+  - With up to 12 chunks it won 17 questions and lost 3 (raw p 0.003, Holm p 0.064). Its input
     tokens per query nearly double (6,390 vs 3,425).
   - With 3 chunks, accuracy is within noise (-0.020, raw p 0.549).
 - **Charts read into tables.**
@@ -214,14 +223,16 @@ Finding 1.
     0.658.
   - Without chart reading (`none`) or with captions only (`caption`), chart_reading accuracy
     falls to 0.447. Overall accuracy is then -0.040 vs base (4 / 10, raw p 0.180, Holm p 1.000).
-  - chart_caption and chart_none are identical in every table. Their 150 answers are the same,
-    because no figure chunk reaches the top 5 of any question in either run (PROGRESS.md D62).
+  - chart_caption and chart_none have the same accuracy and retrieval metrics, and their 150 answer
+    texts are the same, because no figure chunk reaches the top 5 of any question in either run
+    (PROGRESS.md D62).
 - **Retrieval settings.**
   - Dense-only retrieval, instead of hybrid dense + BM25, is the only single factor of
     pipeline A whose page recall@5 change is significant: -0.092 (Holm p 0.041). Its accuracy
     difference, -0.040 (raw p 0.263), is not.
-  - Turning the reranker off leaves page recall@5 within noise (-0.077, Holm p 0.906). It does
-    lower the ranking metrics: nDCG@10 -0.137 (Holm p 0.004) and MRR -0.119 (Holm p 0.013).
+  - Turning the reranker off does not change page recall@5 significantly (-0.077, raw p 0.045, Holm
+    p 0.906). It does lower the ranking metrics: nDCG@10 -0.137 (Holm p 0.004) and MRR -0.119 (Holm
+    p 0.013).
   - Several other arms change the element-level ranking metrics significantly
     (`significance.md`).
 - **HyDE query expansion.** Accuracy is -0.073 (7 / 18, raw p 0.043, Holm p 0.866), so the
@@ -289,7 +300,8 @@ Forty charts were hand-checked (`docrag chart-label`), stratified over the VLM-a
 types present in the corpus. Six of them are line charts whose values are read off the axis.
 Their "truth" holds the VLM's own estimates, so every chart-label metric leaves them out
 (PROGRESS.md D49). For each of the other 34 charts, the VLM's extracted data table is compared
-cell by cell with the human table at 2% relative tolerance.
+cell by cell, at 2% relative tolerance, with the table the author made by confirming or correcting
+each of its rows against the image (METHODOLOGY section 7).
 
 | chart_type | n_charts | n_values | within_tol_rate | hallucination_rate | fabricated_rate | missing_rate | mean_abs_rel_err |
 |---|---|---|---|---|---|---|---|
@@ -315,20 +327,21 @@ Interpretation:
 
 **Result (author-verified).** On 34 hand-checked charts with printed data labels (6 types), 0 of 372
 values were wrong (95% upper bound ≈ 0.8%, rule of three). That covers charts that print their
-values: 70 of the 123 charts read, holding 45% of the values. The other 53, nearly all five-year
+values: 70 of the 123 charts read, holding 37% of the values. The other 53, nearly all five-year
 shareholder-return graphs, have to be read off the axis. For 36 of them the filing prints the same
 values in a table beside the graph; against those tables, 93.4% of the VLM's 665 axis-read values
 fall within 2% (mean absolute error 0.7%, worst 5.8%). The remaining 17 (AbbVie, Costco, Alphabet,
 Meta, Nike) print no table and stay unmeasured. The axis-read errors grow with how far a value sits
 below the top of the chart's scale, not with which series sets that scale: the reads are off by a
-near-constant share of the chart's highest value (mean 0.34%, at most 1.4%), so values under about
+small share of the chart's highest value (mean 0.34%, at most 1.4%), so values under about
 half of it are within 2% 83% of the time against 100% above about 70% of it, which is why NVDA_2025,
 where NVIDIA's return stretches the axis about nine-fold over the Nasdaq-100, holds the largest
 single error (5.8%). Johnson & Johnson's ten-year graph (JNJ_2023) holds 26 of the 44 errors above
 2%.
 Sources: `results/tables/chart_hallucination.md` (printed labels, `docrag chart-label`) and
-the table `docrag chart-axis-score` writes (`chart_axis_read.md`: axis-read values vs the filings'
-tables; PROGRESS.md D49). No API calls.
+the tables `docrag chart-axis-score` writes (`chart_axis_read.md`: axis-read values vs the filings'
+tables; `chart_axis_read_values.csv`: each value, from which the shares of the chart's highest value
+are computed; PROGRESS.md D49, D88). No API calls.
 
 ## Judge validation
 
@@ -402,6 +415,6 @@ Source: `results/tables/systems.md`, which has every arm and the ingest wall-clo
   is single-document by construction.
 * ColQwen2.5 in pipeline C's page half. C was run with ColSmol only, and ColQwen2.5 lifted
   pipeline B's page recall@5 by 0.254 (Finding 2).
-* A confirmatory run for the arms whose unadjusted CI excludes 0 but whose Holm p does not reach
-  0.05: top_k_12, top_k_8, chart_vlm_table_summary and qt_hyde.
+* A confirmatory run for pipeline A's arms whose unadjusted CI excludes 0 but whose Holm p does not
+  reach 0.05: top_k_12, top_k_8, chart_vlm_table_summary and qt_hyde.
 * A second reviewer for inter-annotator agreement on the goldset and the judge-validation labels.

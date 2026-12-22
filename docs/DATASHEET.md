@@ -53,8 +53,8 @@ Following the "Datasheets for Datasets" structure (Gebru et al.). File:
 
 ## Corpus
 
-All numbers in this section come from `docrag corpus-stats`, which reads the cached layout
-parse (Docling, TableFormer FAST, 200 DPI; layout signature `29c5c8b1ecc18fe4`) and writes
+All numbers in this section come from `docrag corpus-stats`, which reads the cached layout parse
+(Docling, TableFormer FAST, page images at 200 DPI; layout signature `29c5c8b1ecc18fe4`) and writes
 `results/tables/corpus_stats.md` and `.csv` (per filing, by sector, by fiscal year, total). It is
 the parse behind the official results, of the PDFs printed again in UTF-8; the first render had
 6,521 pages and garbled characters (PROGRESS.md D24, D34). The naive baseline reads the same PDFs

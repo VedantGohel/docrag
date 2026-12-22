@@ -1,6 +1,6 @@
 """eval-review --assist: the pre-screen's recommendation, evidence and proposed edit are shown,
 the reviewer's typed key decides (Enter alone does nothing), and the goldset records the reviewer
-and nothing from the pre-screen (key-free; files under the isolated tmp data dir)."""
+and no recommendation or evidence (key-free; files under the isolated tmp data dir)."""
 
 from __future__ import annotations
 

@@ -7,16 +7,16 @@
 compares three ways of finding the right page: reading the parsed text (A), looking at page
 images (B), and both together (C). All three are tested on the same 150 questions, drafted by an
 LLM, pre-screened by another, and each verified by the author
-([how](docs/METHODOLOGY.md#3-evaluation-set-construction)). Each evaluation result below links to
-its table.
+([how](docs/METHODOLOGY.md#3-evaluation-set-construction)). Each evaluation result in this summary
+links to its table.
 
 - **Pipeline C answers 76.0% of the questions correctly, against 54.7% for a naive baseline**
   (Holm-corrected p < 0.001 over the three pipeline comparisons;
   [`significance_vs_naive.md`](results/tables/significance_vs_naive.md),
-  [`runs_overview.md`](results/tables/runs_overview.md)). Pipeline A scores 66.7% with 5 passages
-  per question, and the same 76.0% as C with 12, which is what the app serves. C's gain over A with
-  5 passages is not significant after correction (Holm p 0.535), and neither is A's own gain from 5
-  to 12 (Holm p 0.064; [`significance.md`](results/tables/significance.md)).
+  [`runs_overview.md`](results/tables/runs_overview.md)). Pipeline A scores 66.7% with up to 5
+  passages per question, and the same 76.0% as C with up to 12, which is what the app serves. C's
+  gain over A with 5 passages is not significant after correction (Holm p 0.535), and neither is A's
+  own gain from 5 to 12 (Holm p 0.064; [`significance.md`](results/tables/significance.md)).
 - **Changing pipeline B's page retriever from ColSmol-256M to ColQwen2.5 lifts it from 58.0% to
   76.0%** (p < 0.001; [`significance.md`](results/tables/significance.md),
   [`runs_overview.md`](results/tables/runs_overview.md)).
@@ -47,7 +47,7 @@ Two retrieval pipelines are built and compared head to head, plus their fusion:
 | **B. Vision-native** | Page images embedded with a late-interaction retriever (ColSmol-256M; ColQwen2.5 in the vision_colqwen arm), stored as float32 page files and searched with exact MaxSim (PROGRESS.md D63); pages passed to the answerer as images with their PDF text |
 | **C. Fusion** | A's and B's candidate lists fused with RRF before reranking |
 
-Answers cite element ids, which are programmatically verified against the retrieved set;
+Answers cite element ids, which are programmatically verified against the ids the model was shown;
 ungrounded citations are reported as a metric, never dropped.
 
 ## How it works
@@ -257,9 +257,10 @@ runs a 3-document synthetic corpus through pipelines A, B and C with stub models
 ## Configuration
 
 `configs/base.yaml` defines the full pipeline, with its model names, chunk sizes and top-k values.
-Each `configs/ablations/*.yaml` except the naive baseline's overrides exactly one factor, and the
-harness refuses any other arm that varies more than one. A run is identified by the hash of its
-resolved config (`docrag config show --arm chunking_fixed`).
+Each `configs/ablations/*.yaml` except the naive baseline's overrides exactly one factor
+(vision_colqwen's one of pipeline_B, the others' one of base), and the harness refuses any other arm
+that varies more than one. A run is identified by the hash of its resolved config
+(`docrag config show --arm chunking_fixed`).
 
 Runtime settings (keys, spend ceiling, paths) come from `.env`; every key is listed in
 `.env.example`. `MISTRAL_API_KEY` and `GEMINI_API_KEY` are required for the default config;
@@ -273,7 +274,8 @@ per query are reported next to cost per query (`results/tables/systems.md`).
 `DOCRAG_INDEX_DIR` moves the indexes and the embedded Qdrant store. On the development laptop,
 `data/` is on a hard disk where embedded Qdrant needed 377 ms per point against 4.5 ms on the SSD;
 for the sweep's 13 text indexes (about 350,000 points) that is ~37 h of writes against ~26 min.
-Point it at an SSD folder with ~8 GB free (`.env.example`; PROGRESS.md D26, D35).
+Point it at an SSD folder with ~11 GB free: the text indexes took 4.9 GB in the official runs, and
+the two page indexes 6.0 GB (`.env.example`; PROGRESS.md D26, D35).
 
 On a laptop, indexing is CPU-bound. BGE-M3 embedded ~55 tokens/s on the development laptop's 4
 cores, which projects to ~147 h of embedding for the 13 text indexes, even though every chunk
@@ -285,9 +287,9 @@ way: their embeddings were computed on Kaggle's GPUs, 3.2 h for all the texts
 
 ### What the API serves
 
-`configs/serve.yaml` is the serving default: the `top_k_12` arm (pipeline A with 12 chunks
-to the answerer), the best measured configuration that needs no GPU page index. Its run
-hash is the `top_k_12` run's and it uses base's text index. It was measured at 0.760
+`configs/serve.yaml` is the serving default: the `top_k_12` arm (pipeline A with up to 12 chunks to
+the answerer, as many as fit 6,000 tokens), the best measured configuration that needs no GPU page
+index. Its run hash is the `top_k_12` run's and it uses base's text index. It was measured at 0.760
 accuracy, tied best with `pipeline_C` and `vision_colqwen` (`results/tables/runs_overview.md`),
 but it was chosen on the same 150 questions it was measured on (there is no held-out set), so
 0.760 is an optimistic estimate.
@@ -451,11 +453,11 @@ recall@5. "Significant" means Holm p < 0.05 within the comparison's own family.
 | run | what it is | page recall@5 | accuracy |
 |---|---|---|---|
 | naive_baseline | PyMuPDF text dump, fixed 512-token chunks, dense-only top-5, no reranking | 0.503 | 0.547 |
-| base (pipeline A) | parse-and-index: hybrid retrieval, reranker, charts read into tables | 0.739 | 0.667 |
-| pipeline_B | vision-native, ColSmol-256M page retriever | 0.482 | 0.580 |
-| vision_colqwen | pipeline B with ColQwen2.5 as the page retriever | 0.736 | 0.760 |
-| pipeline_C | fusion of A and B (ColSmol) | 0.764 | 0.760 |
-| top_k_12 | base, with 12 chunks passed to the answerer instead of 5 | 0.739 | 0.760 |
+| base (pipeline A) | parse-and-index: hybrid retrieval, reranker, charts read into tables; 5 passages per question | 0.739 | 0.667 |
+| pipeline_B | vision-native, ColSmol-256M page retriever; 3 pages per question, so its recall@5 is recall@3 | 0.482 | 0.580 |
+| vision_colqwen | pipeline B with ColQwen2.5 as the page retriever; also 3 pages per question | 0.736 | 0.760 |
+| pipeline_C | fusion of A and B (ColSmol); 5 passages per question | 0.764 | 0.760 |
+| top_k_12 | base, with up to 12 chunks passed to the answerer instead of 5 (as many as fit 6,000 tokens) | 0.739 | 0.760 |
 
 - **Pipelines vs the naive baseline** (`significance_vs_naive.md`; Holm over the 3 pipelines).
   - A and C find a gold page in the top 5 significantly more often: page recall@5 +0.236 and
@@ -463,9 +465,13 @@ recall@5. "Significant" means Holm p < 0.05 within the comparison's own family.
   - C also answers significantly more questions correctly: +0.213, Holm p < 0.001.
   - A's accuracy gain, +0.120, is not significant (raw p 0.027, Holm p 0.055).
   - B with ColSmol is no better than naive on page recall@5 (-0.021, p 0.775).
+  - B and vision_colqwen retrieve 3 pages per question, while naive, A and C retrieve 5 passages, so
+    their page recall@5 is their recall@3. Over the first 3 results of each run, page recall is
+    0.426 for naive, 0.676 for A, 0.482 for B, 0.736 for vision_colqwen and 0.701 for C (from the
+    run files in `results/runs/`; PROGRESS.md D88). No comparison changes its outcome.
 - **ColSmol vs ColQwen2.5** (`significance.md`; a family of one, so raw p). ColQwen2.5 lifts
   pipeline B by +0.254 on page recall@5 and +0.180 on accuracy (34 wins / 7 losses). Both have
-  p < 0.001.
+  p < 0.001. Both runs retrieve 3 pages per question, against 5 passages for naive, A and C.
 - **Single factors vs base** (`significance.md`; Holm over the 25 arms).
   - No arm's accuracy differs significantly from base's.
   - The largest differences within pipeline A, as raw p / Holm p:
@@ -499,12 +505,12 @@ recall@5. "Significant" means Holm p < 0.05 within the comparison's own family.
 
 Chart reading: on 34 hand-checked charts with printed data labels (6 types), 0 of 372 values were
 wrong (95% upper bound ≈ 0.8%, rule of three). That covers charts that print their values: 70 of the
-123 charts read, holding 45% of the values. The other 53, nearly all five-year shareholder-return
+123 charts read, holding 37% of the values. The other 53, nearly all five-year shareholder-return
 graphs, have to be read off the axis. For 36 of them the filing prints the same values in a table
 beside the graph; against those tables, 93.4% of the VLM's 665 axis-read values fall within 2% (mean
 absolute error 0.7%, worst 5.8%). The remaining 17 (AbbVie, Costco, Alphabet, Meta, Nike) print no
 table and stay unmeasured. The axis-read errors grow with how far a value sits below the top of the
-chart's scale, not with which series sets that scale: the reads are off by a near-constant share of
+chart's scale, not with which series sets that scale: the reads are off by a small share of
 the chart's highest value (mean 0.34%, at most 1.4%), so values under about half of it are within 2%
 83% of the time against 100% above about 70% of it, which is why NVDA_2025, where NVIDIA's return
 stretches the axis about nine-fold over the Nasdaq-100, holds the largest single error (5.8%).

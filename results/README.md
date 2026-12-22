@@ -48,16 +48,17 @@ same.
 
 `reproducibility_run2_vs_run3.md` compares the runs that sessions 2 and 3 both finished.
 Retrieval was identical, and the judge changed 0 verdicts on 360 identical answers. The Mistral
-answerer is not deterministic at temperature 0: about ±1 question per run.
+answerer is not deterministic at temperature 0: up to six verdicts per run changed, and a run's
+accuracy moved by at most one question.
 
-Run-4-vs-base comparisons therefore carry cross-session answerer noise of about ±1 question.
+Run-4-vs-base comparisons therefore carry this cross-session answerer noise.
 
 ## Notes for reading the tables
 
 - **generator_alt.** It has 2 no-answers: Mistral Large 4 used its whole output budget, 5,120
-  tokens, with stop_reason `length`. Under the rule set before the sweep (D60), a no-answer is
-  scored incorrect and counted. Its accuracy, 0.633, includes them. It is also too low because the
-  numeric check counted eight of its right answers as wrong (next point).
+  tokens, with stop_reason `length`. Under the rule set before the official runs (D60), a no-answer
+  is scored incorrect and counted. Its accuracy, 0.633, includes them. It is also too low because
+  the numeric check counted eight of its right answers as wrong (next point).
 - **Known scoring errors** (found after the results were frozen; METHODOLOGY section 5, PROGRESS.md
   D87). The tables, the database and the goldset keep them.
   - The gold label of c0255 is wrong: the question is labelled unanswerable, but the filing gives
@@ -154,8 +155,8 @@ from the official ones and replace none of them.
 - **Both checks on the same answers.** "exact" is the sweep's string comparison and "fixed" the
   check since D69. The tags the model copied (`element_id=...`) explain nearly all of the gap.
 - **What stays ungrounded.** 13 citations under the fixed check (4, 5, 0 and 4).
-  - 11 are not element ids: 10 end in `:table_summary`, an id form the model made up (the
-    context shows a table's summary under the table's own element id), and 1 names a page
+  - 11 are not element ids: 10 end in `:table_summary`, an id form the model made up (a table
+    found through its summary is shown under its own element id), and 1 names a page
     (`KO_2025:page:136`). These are the table's "no id" column.
   - 2, both top_k_12's, name real elements that were not in the context it was shown.
 - **The cited strings are kept.** `tables/citation_remeasure_<arm>_answers.jsonl` has each

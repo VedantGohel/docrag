@@ -1223,8 +1223,8 @@ Profile name: `cpu_api` (see `results/env.json`).
       0.120 and 0.173.
     - Copied `element_id=` tags: 70 of 229 citations, 80 of 210, 19 of 171 and 28 of 206.
     - 13 citations stay ungrounded under the fixed check. 11 are not element ids: 10 end in
-      `:table_summary`, an id form the model made up (the context shows a table's summary under
-      the table's own element id), and 1 names a page. The other 2, both top_k_12's, name real
+      `:table_summary`, an id form the model made up (a table found through its summary is shown
+      under its own element id), and 1 names a page. The other 2, both top_k_12's, name real
       elements that were not in the shown context.
     - 114 to 131 of each arm's 150 answers have the sweep's text, so the values stand apart from
       the official ones.
@@ -1767,7 +1767,28 @@ Profile name: `cpu_api` (see `results/env.json`).
   - **Pipeline B's answerer reads text too.** Each retrieved page goes to it as an image together
     with the page's PDF text (`Retriever.text_of`, `Answerer.build_context`). The README and
     FINDINGS had said "as images".
+  - **How deep each pipeline looks.** pipeline_B and vision_colqwen retrieve 3 pages per question
+    (`vision.top_k_pages`), while the naive baseline, base and pipeline C retrieve 5 passages. The
+    two runs' page recall@5 is therefore their recall@3. No text had said so. Over the first 3
+    results of each run, from the run files (142 answerable questions, paired permutation test):
+
+    | run | page recall@5 | over the first 3 | against base | against naive |
+    |---|---|---|---|---|
+    | naive_baseline | 0.503 | 0.426 | -0.250 (p < 0.001) | |
+    | base (pipeline A) | 0.739 | 0.676 | | +0.250 (p < 0.001) |
+    | pipeline_B | 0.482 | 0.482 | -0.194 (p < 0.001) | +0.056 (p 0.30) |
+    | vision_colqwen | 0.736 | 0.736 | +0.060 (p 0.20) | |
+    | pipeline_C | 0.764 | 0.701 | +0.025 (p 0.48) | +0.275 (p < 0.001) |
+
+    vision_colqwen against pipeline_B is the same at both depths (+0.254, p < 0.001). No comparison
+    changes its outcome.
+  - **"12 chunks" is a maximum.** The answerer's context is limited to 6,000 tokens
+    (`generation.max_context_tokens`), and chunks that do not fit are left out. All 12 of
+    top_k_12's fit for 83 of the 150 questions (10.3 on average), all 8 of top_k_8's for 122 and
+    all 5 of base's for 141.
   - **Corrected.**
+    - The charts with printed values hold 37% of the values that the VLM read (880 of 2,404), not
+      45%.
     - The numeric check accepts a factor of a thousand to a trillion (a missing "million") and
       converts no other unit. Three texts had said that it converts none.
     - Two results hold for pipeline A's arms only: the list of the largest accuracy differences, and
@@ -1779,10 +1800,29 @@ Profile name: `cpu_api` (see `results/env.json`).
       4's 15 runs only.
     - NVDA_2025 holds the largest single axis-read error, not "the largest errors": 26 of the 44
       above 2% are in Johnson & Johnson's ten-year graph (JNJ_2023).
+    - The axis-read errors are a small share of the chart's highest value, not a near-constant one:
+      the charts' means run from 0.03% to 0.98%.
+    - The 34 chart labels were made by confirming or correcting the VLM's rows against the image
+      (METHODOLOGY section 7), and every row was confirmed. FINDINGS had called them "the human
+      table".
+    - FINDINGS' third heading counted "reading charts into tables" among the largest effects. The
+      +0.053 comes from adding the VLM's summaries to the tables that base already has.
+    - Two differences that are only not significant were called "the same" and "within noise":
+      pipeline C's page recall@5 against base's, and page recall@5 without the reranker (raw p
+      0.045).
+    - The no-answer rule (D60) was set after run 2 had stopped on such answers, before the official
+      runs, not before the sweep.
     - For 15 of the 38 chart-reading questions the same page also prints the values in a table.
     - Commands and settings: what `docrag report` rebuilds, which sessions start with `--run`, that
       `docrag serve` needs all 60 filings indexed, that the evaluation refuses `base_paid.yaml`, how
-      the two spend caps were set, and the three API settings that `.env.example` left out.
+      the two spend caps were set, and the three API settings that `.env.example` left out. All
+      indexes of the sweep take about 11 GB, not 8. Nothing reads `DOCRAG_API_CONCURRENCY`, and
+      `HF_TOKEN` in `.env` reaches the Hugging Face libraries only through Docker Compose.
+    - METHODOLOGY: Docling reads the PDF itself, and the 200 DPI renders serve the figure crops and
+      page images. Round 2's candidates go to a file of their own, and `judge-validate --draw` is
+      refused in a clone, because the sample is frozen.
+    - Three comments in the code said, as METHODOLOGY had (D86), that the goldset carries nothing
+      from the pre-screen.
 
 ## Phase log
 

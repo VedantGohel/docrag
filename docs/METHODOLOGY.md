@@ -26,10 +26,11 @@ compared, how the LLM judge was validated, and how to reproduce every number in
 ## 2. Parsing
 
 * Naive baseline parser: PyMuPDF text dump, one element per page.
-* Pipeline A parser: Docling layout detection + TableFormer (FAST mode, see PROGRESS.md D9)
-  at 200 DPI page renders. Elements are typed (text, heading, list_item, caption, footnote,
-  page_header, page_footer, table, figure, other) with page-normalised bounding boxes and a
-  section path built from the 10-K heading hierarchy (PART > Item N. > subsection).
+* Pipeline A parser: Docling layout detection + TableFormer (FAST mode, see PROGRESS.md D9), run
+  on the PDF itself; the figure crops are cut from separate 200 DPI renders of the pages. Elements
+  are typed (text, heading, list_item, caption, footnote, page_header, page_footer, table, figure,
+  other) with page-normalised bounding boxes and a section path built from the 10-K heading
+  hierarchy (PART > Item N. > subsection).
 * Enrichment (cached by SHA-256 of crop bytes + prompt version + model): each figure crop of at
   least 40,000 px (177 of the 407 figures) is read by a VLM into `{chart_type, title,
   axis_labels, units, legend, data_table, caption, summary, confidence}`; each table with >= 2
@@ -173,7 +174,10 @@ There is no held-out set: every arm was compared on these 150 questions.
 Retrieval (answerable questions only): element-level recall@k and page-level recall@k for
 k in {1, 3, 5, 10}, nDCG@10 (binary relevance, ideal DCG over min(|gold|, k) slots), MRR.
 For pipeline B a retrieved page carries every element on that page, so element recall for B
-is a page-level quantity by construction; compare pipelines on page recall.
+is a page-level quantity by construction; compare pipelines on page recall. Pipeline B and
+vision_colqwen retrieve 3 pages per question (`vision.top_k_pages`), while base, the naive baseline
+and pipeline C retrieve 5 passages (`retrieval.top_k`), so the two runs' page recall@5 is their
+recall@3 (PROGRESS.md D88 compares all of them over the first 3 results).
 The naive baseline parses one element per page (PyMuPDF text, ids `<doc>:p<N>:text0`), so its
 element ids cannot match the layout parse's gold ids (6 of 185 have that form): its element
 recall, nDCG@10 and MRR are not comparable, although the tables print them; it is compared on page
@@ -186,6 +190,11 @@ index. Since D63 the vectors are read from one float32 file per page embedder in
 embedded Qdrant, with the same arithmetic as Qdrant's cosine MaxSim (tested: same top-k pages,
 scores within 1e-5; checked on the real vectors before run 4). Equal scores are ranked by page
 order.
+
+The answerer gets the retrieved passages in rank order, up to 6,000 tokens
+(`generation.max_context_tokens`); a passage that does not fit is left out, and of a page only the
+image is kept. All 5 of base's passages fit for 141 of the 150 questions, and all 12 of top_k_12's
+for 83.
 
 Generation: a numeric check, which compares the last number in the answer with the gold number
 within the question's relative tolerance (default 1%), accepts factors of 1e3, 1e6, 1e9 and 1e12,
@@ -250,9 +259,9 @@ comparison"); the table was added on 2026-12-20, after the results were known (P
 D65). Element recall is not in it: the naive baseline's element ids are not comparable (section
 5). Resampling uses fixed seeds.
 Eleven runs, base among them, come from Session B run 3 and the other 15 from run 4, a
-separate session. The Mistral answerer is not deterministic at temperature 0 (about +-1
-question per run between sessions with identical retrieval and prompts), so a run-4 arm vs
-base carries that noise.
+separate session. The Mistral answerer is not deterministic at temperature 0. Between two sessions
+with identical retrieval and prompts, up to six verdicts per run changed, and a run's accuracy
+moved by at most one question; a run-4 arm vs base carries that noise.
 
 ## 6. Judge validation
 
@@ -329,7 +338,7 @@ uv run docrag check-models                 # verify model ids, probe text + imag
 uv run docrag ingest                       # enrichment on the cached layout (content-cached API calls)
 uv run docrag ingest --arm naive_baseline  # the naive baseline's own text dump (no API calls)
 uv run docrag eval-candidates              # 259 candidates -> data/eval/candidates.jsonl
-uv run docrag eval-candidates --round 2    # 45 more, then appended to candidates.jsonl
+uv run docrag eval-candidates --round 2    # 45 more -> candidates_round2.jsonl; append them by hand
 uv run docrag eval-review --target 150     # the author's review -> data/eval/goldset.jsonl
 uv run docrag ablate --dry-run             # validates arms (one factor, model families)
 uv run python scripts/run_ablations.py     # all arms -> results/runs.duckdb, tables, figures
@@ -339,8 +348,10 @@ uv run docrag report                       # the report's tables and figures fro
 ```
 
 In a clone, the sweep skips the 26 runs already stored in `results/runs.duckdb`; `--force` repeats
-them and overwrites their rows. A new judge validation starts with `--draw`, then `--assist`. The
-other tables in `results/tables/` come from their own commands, among them `docrag corpus-stats`,
+them and overwrites their rows. The judge validation's sample is frozen in `data/judge_validation/`,
+so `docrag judge-validate --draw` is refused there. For a new validation, move those files away
+first; `--assist` then needs a pre-screen file made from the new sample. The other tables in
+`results/tables/` come from their own commands, among them `docrag corpus-stats`,
 `docrag chart-axis-score` and `docrag cite-remeasure`.
 
 Any API step can stop with "<model> daily quota used; resets at <time>; rerun the same

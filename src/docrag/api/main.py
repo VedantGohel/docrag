@@ -13,8 +13,9 @@
 * ``GET  /``                          - the single-page demo; its files are under ``/assets``
 
 Structured JSON logging with request ids; graceful shutdown closes the vector store. With
-``DOCRAG_WARM_UP=1`` the service runs one retrieval before it reports ready, so the first
-request does not load the embedder and reranker (PROGRESS.md D78).
+``DOCRAG_WARM_UP=1`` the service runs one retrieval and loads the answer model's API client before
+it reports ready, so the first request loads neither the embedder and reranker nor the client
+(PROGRESS.md D78, D84).
 """
 
 from __future__ import annotations
@@ -84,6 +85,7 @@ class AppState:
         self.ready = False
         self.error: str | None = None
         self.warm_up_s: float | None = None  # how long the warm-up retrieval took, if run
+        self.client_warm_up: dict[str, Any] | None = None  # the API client's, if run (D84)
         self.latencies: deque[float] = deque(maxlen=1000)
         self.n_requests = 0
         self.n_errors = 0
@@ -133,6 +135,7 @@ class AppState:
                 self.answerer = Answerer(self.cfg, self.retriever, stub=self.stub)
                 if warm_up_wanted():
                     self.warm_up_s = self.warm_up()
+                    self.client_warm_up = self.warm_up_client()
                 self.ready = True
                 self.error = None
                 log.info(
@@ -166,6 +169,35 @@ class AppState:
         took = round(time.perf_counter() - t0, 1)
         log.info("warm-up retrieval took %.1f s (no model call)", took)
         return took
+
+    def warm_up_client(self) -> dict[str, Any] | None:
+        """Load the answer model's API client and open its connection with the endpoint's free
+        model list, which generates nothing (D84). It comes after the retrieval, so the connection
+        is as new as it can be. A failure, a missing key included, is logged and never stops the
+        server: the first answer then loads the client itself and reports what is wrong, as it does
+        without a warm-up. None when there is no client to load (the offline sample)."""
+        from docrag.generate.llm import LLMError
+
+        try:
+            warm = self.answerer.llm.warm_up()
+        except Exception as e:
+            # our own errors say what is missing; an SDK's text is left out of the log
+            why = str(e) if isinstance(e, LLMError) else type(e).__name__
+            log.warning("the answer model's client is not warmed up: %s", why)
+            return {"load_s": None, "request_s": None, "error": why}
+        if warm is None:
+            return None
+        log.info(
+            "warm-up of the answer model's client: loaded in %.2f s, model list in %.2f s "
+            "(nothing generated)",
+            warm.load_s,
+            warm.request_s,
+        )
+        return {
+            "load_s": round(warm.load_s, 2),
+            "request_s": round(warm.request_s, 2),
+            "error": None,
+        }
 
     def record(self, latency_ms: float, error: bool = False) -> None:
         with self._lock:

@@ -26,6 +26,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -47,6 +48,12 @@ from docrag.utils.usage import (
 )
 
 log = get_logger(__name__)
+
+# How long the served client keeps an idle connection (D84). The SDK's 5 s would close the one the
+# warm-up opened long before the first question. It stays under the time after which Mistral's
+# endpoint closes one, and under the 4 minutes after which some cloud gateways drop one silently.
+KEEP_CONNECTION_S = 200.0
+WARM_UP_TIMEOUT_S = 10.0  # the warm-up's one request; the server does not wait longer to be ready
 
 
 def _sleep(seconds: float) -> None:
@@ -91,6 +98,14 @@ class LLMResponse:
     cached: bool = False
 
 
+@dataclass(frozen=True)
+class WarmUp:
+    """What :meth:`LLMClient.warm_up` took before the first question."""
+
+    load_s: float  # importing the SDK and creating the client
+    request_s: float  # the model list, the new connection included
+
+
 class LiveReply:
     """Follows one reply while the model writes it (``LLMClient.complete(live=...)``, D80).
 
@@ -106,16 +121,36 @@ class LiveReply:
         self._restart = restart
         self._any = False
         self._sent_at = 0.0
+        self._connecting_at = 0.0
         self.attempts = 0  # requests sent, the retries included
-        self.first_token_ms: float | None = None  # of the last request
+        # Of the last request. The first includes the two below it, where they are known (D84).
+        self.first_token_ms: float | None = None
+        self.client_ms: float | None = None  # loading the provider's client; about 0 once loaded
+        self.connect_ms: float | None = None  # opening a connection; 0 when one was open
 
     def sent(self) -> None:
         if self._any:
             self._tell(self._restart)
         self._any = False
-        self.first_token_ms = None
+        self.first_token_ms = self.client_ms = self.connect_ms = None
         self.attempts += 1
         self._sent_at = time.perf_counter()
+
+    @property
+    def wait_ms(self) -> float | None:
+        """The provider's part of ``first_token_ms``: from the request, on an open connection, to
+        the first text."""
+        if self.first_token_ms is None or self.client_ms is None or self.connect_ms is None:
+            return None
+        return max(0.0, self.first_token_ms - self.client_ms - self.connect_ms)
+
+    def connection_event(self, name: str, _info: Any) -> None:
+        """The HTTP library's report on this request's connection: the TCP connection first, the
+        name lookup included, then TLS."""
+        if name == "connection.connect_tcp.started":
+            self._connecting_at = time.perf_counter()
+        elif name in ("connection.connect_tcp.complete", "connection.start_tls.complete"):
+            self.connect_ms = (time.perf_counter() - self._connecting_at) * 1000.0
 
     def got(self, piece: str) -> None:
         if not piece:
@@ -131,6 +166,17 @@ class LiveReply:
             listener(*args)
         except Exception:  # a listener that went away never costs us a reply that is paid for
             log.debug("a live reply's listener failed", exc_info=True)
+
+
+# The live reply whose request is being sent in this thread, for the served client's connection hook
+_sending: ContextVar[LiveReply | None] = ContextVar("docrag_live_reply", default=None)
+
+
+def _watch_connection(request: Any) -> None:
+    live = _sending.get()
+    if live is not None:
+        live.connect_ms = 0.0  # unless this request has to open one
+        request.extensions["trace"] = live.connection_event
 
 
 class LLMError(RuntimeError):
@@ -660,7 +706,10 @@ class LLMClient:
             out.append(Message(m.role, parts))
         return out
 
-    def _get_openai_client(self) -> Any:
+    def _get_openai_client(self, served: bool = False) -> Any:
+        """The SDK's client, created on first use. With ``served`` (streamed answers and the
+        warm-up, never the evaluation) it also keeps an idle connection for ``KEEP_CONNECTION_S``
+        and reports how long opening one took (D84)."""
         import openai
 
         with self._lock:
@@ -673,8 +722,43 @@ class LLMClient:
                 base_url = self.cfg.base_url or settings.base_url_for_env(self.cfg.base_url_env)
                 # max_retries=0: 429s and transient errors are handled in _call_with_limits,
                 # which knows the model's limits and must never retry a daily-quota error.
-                self._client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=0)
+                if served:
+                    known = openai.DEFAULT_CONNECTION_LIMITS
+                    limits = type(known)(
+                        max_connections=known.max_connections,
+                        max_keepalive_connections=known.max_keepalive_connections,
+                        keepalive_expiry=KEEP_CONNECTION_S,
+                    )
+                    http = openai.DefaultHttpxClient(
+                        limits=limits, event_hooks={"request": [_watch_connection]}
+                    )
+                    self._client = openai.OpenAI(
+                        api_key=key, base_url=base_url, max_retries=0, http_client=http
+                    )
+                else:
+                    self._client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=0)
             return self._client
+
+    def _load_served_client(self) -> Any:
+        """The served client with the chat endpoint's classes, which the SDK would otherwise import
+        with the first request."""
+        client = self._get_openai_client(served=True)
+        getattr(client.chat.completions, "with_raw_response", None)
+        return client
+
+    def warm_up(self) -> WarmUp | None:
+        """Load the provider's client and open its connection before the first question (D84).
+
+        The one request is the endpoint's model list: it generates nothing and is not billed.
+        Raises what fails, a missing key included; the first answer then loads as without it.
+        None for a provider that is not streamed: there is nothing to load for the stub."""
+        if self.cfg.provider != "openai_compatible":
+            return None
+        t0 = time.perf_counter()
+        client = self._load_served_client()
+        t1 = time.perf_counter()
+        client.models.list(timeout=WARM_UP_TIMEOUT_S)
+        return WarmUp(load_s=t1 - t0, request_s=time.perf_counter() - t1)
 
     def list_models(self) -> list[Any]:
         """Raw entries of the endpoint's model list (``GET /models``); one API call."""
@@ -838,14 +922,17 @@ class LLMClient:
         short answer. One that ends in an error but was billed is returned and counted, as it is
         without streaming. ``stream_options`` is not sent: Mistral puts the usage in the last chunk
         anyway. Without any usage a complete reply is counted at the most it can have cost."""
+        t0 = time.perf_counter()
         import httpx
         import openai
 
-        client = self._get_openai_client()
+        client = self._load_served_client()
+        live.client_ms = (time.perf_counter() - t0) * 1000.0
         kwargs = self._openai_request(messages, system, json_schema, max_tokens, temperature)
         parts: list[str] = []
         used: Any = None
         finish: str | None = None
+        sending = _sending.set(live)
         try:
             with (
                 self._openai_errors(),
@@ -865,6 +952,8 @@ class LLMClient:
         except (httpx.HTTPError, openai.APIError, ValueError) as e:
             # after the reply had begun; a ValueError is an event that is not JSON or not UTF-8
             raise ProviderUnavailable(f"{self.cfg.model}: the reply broke off: {e}") from e
+        finally:
+            _sending.reset(sending)
         if finish is None or (finish == "error" and used is None):
             raise ProviderUnavailable(f"{self.cfg.model}: the reply ended early ({finish})")
         if used is None:

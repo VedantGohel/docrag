@@ -72,7 +72,12 @@ class ModelStats(BaseModel):
     output_tokens: int
     cached: bool
     requests: int | None  # sent for this reply, retries included; known for a streamed answer
-    first_token_ms: float | None  # from the last request sent; known for a streamed answer
+    # Of the last request sent, known for a streamed answer: how long the first text took, and what
+    # of it was loading the API client, opening a connection and waiting for the provider (D84)
+    first_token_ms: float | None
+    client_ms: float | None
+    connect_ms: float | None
+    wait_ms: float | None
 
 
 class AnswerParts(BaseModel):
@@ -381,7 +386,10 @@ def _parts(
     found: Found, waited_s: float, model_s: float, answer: Answer, live: LiveReply | None = None
 ) -> AnswerParts:
     u = answer.usage
-    first = live.first_token_ms if live is not None else None
+
+    def ms(value: float | None) -> float | None:
+        return None if value is None else round(value, 1)
+
     return AnswerParts(
         retrieve_ms=round(waited_s * 1000, 1),
         search=found.how,
@@ -392,7 +400,10 @@ def _parts(
             output_tokens=u.output_tokens,
             cached=u.cached,
             requests=live.attempts if live is not None else None,
-            first_token_ms=None if first is None else round(first, 1),
+            first_token_ms=ms(live.first_token_ms) if live is not None else None,
+            client_ms=ms(live.client_ms) if live is not None else None,
+            connect_ms=ms(live.connect_ms) if live is not None else None,
+            wait_ms=ms(live.wait_ms) if live is not None else None,
         ),
     )
 
@@ -431,6 +442,7 @@ async def health() -> dict[str, Any]:
         "uptime_s": round(time.time() - state.started_at, 1),
         "stub": state.stub,
         "warm_up_s": state.warm_up_s,
+        "client_warm_up": state.client_warm_up,
     }
 
 

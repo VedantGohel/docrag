@@ -406,12 +406,13 @@ def record(
     check_ffmpeg(ffmpeg)
     out_dir.mkdir(parents=True, exist_ok=True)
     info: dict[str, Any] = {"question": question}
-    # The server retrieves once before it reports ready (no model call), so neither the timed
-    # previews nor the recorded answer wait for the embedder or reranker to load (D78).
+    # The server retrieves once and loads its API client before it reports ready (nothing is
+    # generated), so neither the timed previews nor the recorded answer wait for them (D78, D84).
     with served(port, arm, ready_timeout_s, warm_up=True) as (url, health):
         run_hash = health.get("run_hash")
         info["run_hash"] = run_hash
         info["warm_up_s"] = health.get("warm_up_s")
+        info["client_warm_up"] = health.get("client_warm_up")
         if latency_n > 0 and latency_questions:
             warm_get = functools.partial(get_json, timeout=ready_timeout_s)
             lat = {

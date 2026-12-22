@@ -117,6 +117,8 @@ jobs:
           assert u["app_reported"]["search"] == "fresh" and u["same_context"] is True, u
           assert 0 < g["bytes"] <= 8_000_000, g
           assert d["warm_up_s"] is not None, d  # D78: the server retrieved once before ready
+          # D84: the offline model has no API client to load, and says so
+          assert d["client_warm_up"] is None and app["model"]["wait_ms"] is None, d
           print(json.dumps({"gif": g, "video": v, "unprepared": u}, indent=1))
           PY
           mkdir -p rec

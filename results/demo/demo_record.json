@@ -1,0 +1,68 @@
+{
+ "question": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment as of June 30, 2025?",
+ "phrases": [
+  "In Microsoft's fiscal 2025 Form 10-K:",
+  "What is the total unearned revenue",
+  "for the Productivity and Business Processes segment as of June 30, 2025?"
+ ],
+ "run_hash": "69f1d41182b637c2",
+ "warm_up_s": 78.4,
+ "preview_latency": {
+  "requests": 300,
+  "client_p50_ms": 360.0,
+  "client_p95_ms": 474.1,
+  "server_p50_ms": 353.2,
+  "server_p95_ms": 467.8
+ },
+ "video": {
+  "start_s": 0.85,
+  "asked_s": 12.64,
+  "answered_s": 20.42,
+  "end_s": 23.15,
+  "previews": [
+   {
+    "q": "In Microsoft's fiscal 2025 Form 10-K:",
+    "at_s": 3.37,
+    "best": "MSFT_2025 p3",
+    "latency_ms": 434.2
+   },
+   {
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue",
+    "at_s": 6.64,
+    "best": "MSFT_2025 p78",
+    "latency_ms": 494.8
+   },
+   {
+    "q": "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment as of June 30, 2025?",
+    "at_s": 11.84,
+    "best": "MSFT_2023 p87",
+    "latency_ms": 632.1
+   }
+  ],
+  "cited_box_drawn": true,
+  "answer": "$50,567 million",
+  "meta": "4691.1 ms \u00b7 $0.0008 \u00b7 1 citation(s), 0 ungrounded \u00b7 run 69f1d41182b637c2",
+  "error": "",
+  "note": "The answer cites MSFT_2025 page 78. The search preview's best match was MSFT_2023 page 87: the answer reranks the candidates before it cites.",
+  "page": "MSFT_2025 \u00b7 page 78"
+ },
+ "gif": {
+  "fps": 10,
+  "width": 960,
+  "bytes": 7800373,
+  "tried": [
+   {
+    "fps": 12,
+    "width": 960,
+    "bytes": 8419073
+   },
+   {
+    "fps": 10,
+    "width": 960,
+    "bytes": 7800373
+   }
+  ],
+  "path": "/kaggle/working/results/demo/demo.gif",
+  "duration_s": 22.7
+ }
+}

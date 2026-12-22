@@ -19,12 +19,21 @@ by hand. Every number below links to the table it comes from.
   The author kept the pre-screen's suggested label on all 50
   ([how the labels were made](results/README.md#judge-validation-from-the-owners-labels)).
 
-![DocRAG demo: the answer $50,567 million, its cited table outlined on page 78](results/demo/demo.png)
+![DocRAG demo: goldset question c0216 typed phrase by phrase, the search preview's pages, then the answer $50,567 million with its cited table outlined on page 78](results/demo/demo.gif)
 
-*A single live answer from the serving default (the top_k_12 arm) to goldset question c0216,
-taken in Session D at commit `d110f2b`. The answer, $50,567 million, matches the goldset. Its one
-citation, `MSFT_2025:p78:table1` (a gold element), is grounded and drawn on page 78 of
-Microsoft's fiscal 2025 10-K.*
+*A recording of the demo page in headless Chromium (22.7 s at 10 fps), made in Session R at
+commit `8d8a6e7` with the serving default (the top_k_12 arm) on Kaggle's 2 x T4. It types
+goldset question c0216 in three phrases.*
+
+* *The dashed box is the search preview's best match: search only, with no reranker or model
+  call. For the whole question, that match is the same table in Microsoft's fiscal 2023
+  filing.*
+* *On Enter, the full pipeline answers $50,567 million, which matches the goldset. It cites
+  `MSFT_2025:p78:table1` (grounded, a gold element), drawn as a solid box on page 78 of the
+  fiscal 2025 10-K. The answer took 4.7 s and cost $0.0008.*
+* *The server ran one warm-up retrieval before the recording, so nothing in it waits for a
+  model to load. How it was made, and the preview's latency, are in
+  [The demo page](#the-demo-page).*
 
 DocRAG answers questions over SEC 10-K filings whose answers live in prose, tables, or charts,
 and ships with an ablation harness that measures which design choices actually matter.
@@ -117,7 +126,7 @@ transform, pipeline, page retriever, top-k, answer model).
 | 5 Vision-native | done: page indexes of ColSmol-256M (pipelines B and C) and ColQwen2.5 (the vision_colqwen arm), searched with exact MaxSim over float32 page files (PROGRESS.md D63) |
 | 6 Retrieval / fusion / generation | done: pipelines A, B and C ran in the sweep |
 | 7 Metrics, judge, ablations | done: 26 official runs (Session B runs 3 and 4), significance tests and judge validation; see "Headline results" |
-| 8 Deployment | API + demo page done; the API serves `configs/serve.yaml` (the top_k_12 arm) by default; the demo page shows a live search preview while you type (`/retrieve`, no model call) and answers on Enter; the Docker image is built and smoke-tested in CI (no key: stub models and the offline sample), and the demo page is tested end to end in headless Chromium; the demo screenshot comes from Session D |
+| 8 Deployment | API + demo page done; the API serves `configs/serve.yaml` (the top_k_12 arm) by default; the demo page shows a live search preview while you type (`/retrieve`, no model call) and answers on Enter; the Docker image is built and smoke-tested in CI (no key: stub models and the offline sample), and the demo page is tested end to end in headless Chromium; the demo screenshot comes from Session D and the README animation from Session R |
 
 Corpus numbers: `results/tables/corpus_stats.md` (`docrag corpus-stats`). API workload and
 calendar: `results/tables/quota_plan.md` (`docrag quota-plan`). CPU time and disk for the
@@ -308,6 +317,29 @@ The page at `/` previews the search while you type and answers only when you pre
   sample: type, preview, pause (no answer), Enter, a grounded drawn citation. It also puts
   `/retrieve`'s p50/p95 in stub mode in the job summary (`docrag preview-latency`); those
   are the offline sample's numbers, not the real index's.
+* **The animation** at the top (`results/demo/demo.gif`, D77-D79). `docrag demo-record`
+  served the default with the warm-up on (78 s, no model call). It typed c0216 in three
+  phrases and waited for each phrase's preview. The previews' best matches:
+  - "In Microsoft's fiscal 2025 Form 10-K:": page 3 of that 10-K (its index);
+  - "... What is the total unearned revenue": page 78, the unearned-revenue table;
+  - the whole question: page 87 of the fiscal 2023 10-K, the same table two years earlier.
+
+  On Enter, the answer cites page 78, and the page notes that this differs from the preview's
+  best match. The run's record is `results/demo/demo_record.json`.
+* **Preview latency on the real index** (`results/demo/preview_latency.md`).
+  - What was timed: 300 previews, one at a time, of what the page asks while the goldset's
+    questions are typed (every prefix of three or more words). They cover the first 15
+    questions and part of the 16th.
+  - Where: on the Kaggle machine that served the demo (2 x T4), so there is no network time
+    in it.
+  - Client: p50 360 ms, p95 474 ms, max 527 ms. Server: p50 353 ms, p95 468 ms.
+
+![DocRAG demo screenshot: the answer $50,567 million, its cited table outlined on page 78](results/demo/demo.png)
+
+*The screenshot before the animation: one live answer from the serving default to goldset
+question c0216, taken in Session D at commit `d110f2b`. The answer, $50,567 million, matches
+the goldset. Its one citation, `MSFT_2025:p78:table1` (a gold element), is grounded and drawn
+on page 78 of Microsoft's fiscal 2025 10-K.*
 
 ## Commands
 
@@ -435,8 +467,8 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
   21 companies.
 * Paid API tiers. Both providers billed every call (PROGRESS.md D38, D40).
   - The project's whole API spend so far is $5.13 of the $19 cap, from the merged spend ledger
-    (`docrag spend`, 2026-12-21). The citation re-measure and the demo screenshot (Session D)
-    cost $0.45 of it.
+    (`docrag spend`, 2026-12-22). The citation re-measure and the demo screenshot (Session D)
+    cost $0.45 of it, and the animation (Session R) $0.0008.
   - The "$0.4619" in `citation_remeasure.md` is the re-measure's cap accounting, not metered
     spend: it counts 11 answers replayed from the session's own cache at their original cost.
   - By provider: Google $1.00 and Mistral $4.13. Google's share includes an estimated $0.34 of

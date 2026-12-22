@@ -1359,6 +1359,36 @@ Profile name: `cpu_api` (see `results/env.json`).
     asserts `warm_up_s`.
   - **Session R again** at this commit: the same session, gate and cost (one answer call).
     The index and the thumbnails are built again, since the session keeps no scratch output.
+- **D79 (the README animation, from Session R's second run; 2026-12-22)**
+  - **The run.** Started from the editor at about 03:55 UTC at `8d8a6e7`, on 2 x Tesla T4,
+    and complete at 04:55 UTC (0.97 h): index 5.2 min, thumbnails 5.4 min, `demo-record`
+    4.6 min. It spent $0.0008, the one answer call. The spend is now $5.1328 of $19
+    (Google $1.0014, Mistral $4.1314).
+  - **The warm-up** took 78.4 s before the server reported ready (D78).
+  - **The recording** (22.7 s) typed goldset c0216 in three phrases. The server timed their
+    previews at 434, 495 and 632 ms. Their best matches were MSFT_2025 page 3 (the 10-K's
+    index), MSFT_2025 page 78 (the unearned-revenue table) and, for the whole question,
+    MSFT_2023 page 87 (the same table in the fiscal 2023 filing).
+  - **The answer.** "$50,567 million", which matches the goldset. It has one citation,
+    `MSFT_2025:p78:table1`, with none ungrounded, and took 4,691 ms on the server for $0.0008.
+    The cited box was drawn. The page's note says that the answer's page differs from the
+    preview's best match, since the answer reranks the candidates before it cites.
+  - **The GIF.** 12 fps at 960 px came to 8.42 MB, over the 8 MB limit. 10 fps at 960 px came
+    to 7.80 MB, and that one is kept.
+  - **Preview latency on the real index** (`results/demo/preview_latency.md`).
+    - What was timed: 300 previews after 3 untimed ones. The pool is the 410 typed prefixes
+      of the goldset's first 20 questions, and the first 300 of them cover the first 15
+      questions and 5 prefixes of the 16th.
+    - Client: p50 360.0 ms, p95 474.1 ms, max 526.5 ms. Server: p50 353.2 ms, p95 467.8 ms,
+      over 303 previews including the untimed ones.
+    - It was timed on the same machine as the server, so it has no network time in it.
+  - **In the README.** The animation replaces the screenshot at the top, and the screenshot
+    moves to "The demo page". The caption says what the dashed and the solid box are, that
+    the whole question's preview lands on the fiscal 2023 table, what the answer cites, and
+    that the server warmed up first. It links the latency.
+  - **Committed** from `data/kaggle/outputs/R/`: `results/demo/demo.gif`,
+    `demo_record.json` and `preview_latency.{json,md}`. They are one live answer, not a
+    result. The run hash, `69f1d41182b637c2`, is the top_k_12 run's, as in the screenshot.
 
 ## Phase log
 

@@ -1359,6 +1359,110 @@ Profile name: `cpu_api` (see `results/env.json`).
     asserts `warm_up_s`.
   - **Session R again** at this commit: the same session, gate and cost (one answer call).
     The index and the thumbnails are built again, since the session keeps no scratch output.
+- **D79 (the preview follows the typing, and the reported answer time includes the search;
+  2026-12-22)**
+  - **Why.** In Session R's second run (at `8d8a6e7`) the preview appeared only after a pause
+    in the typing, and its animations took up to 0.7 s, so the search looked slow. And the
+    answer took 7.78 s from Enter in the recording while the page said 4.69 s.
+  - **A throttle instead of a pause.** The page asks for a preview about every 250 ms while the
+    text changes, from the third word on.
+    - One request is in flight at a time. When it returns, only the newest text is sent, so a
+      server slower than 250 ms sets the pace itself. The text the typing ends on always gets
+      its own request.
+    - A keystroke no longer cancels the request before it: with steady typing, none would
+      finish. A result shows even if the text has moved on, but never over a newer one.
+    - Enter drops a request that is still waiting to be sent. After it, only the question's own
+      preview may still arrive.
+    - Unchanged: 3 words at least, the cache per query, the dashed box's label, and an answer
+      only on Enter.
+  - **The motion takes 200 ms in total.** Cards, the best card's ring and the page turn start
+    together. Parts that did not change are not redrawn, so updates close together do not
+    flicker. The old page stays until the new one's image is ready, and the new one turns in
+    over it. Nothing moves with `prefers-reduced-motion`. The solid box around the cited region
+    still takes 0.8 s to draw.
+  - **Where the other 3 s went.** The streamed answer started its clock after the retrieval, so
+    `latency_ms` was the answer model's time only. By the session's console and the recording's
+    times:
+    - The last preview had ended 0.8 s before Enter, and the server received the request about
+      0.02 s after it.
+    - The search and the reranking of its 20 candidates on a T4 took about 3.1 s, then the
+      answer model 4.69 s. The answer was on the page about 0.02 s after the model's reply.
+    - So it was not a running preview, a queue, the event stream or the recording.
+  - **The fix.** `latency_ms` now runs from the request to the answer for streamed answers too,
+    as it always did for JSON ones. Both also give `retrieve_ms` and `generate_ms`, and the page
+    shows the parts. `/metrics` used the same short time for streamed answers and is fixed with
+    it. The wait itself is as long as before: only the number was wrong.
+  - **The recorder** types the whole question at a steady 60 ms a key, without stops. It presses
+    Enter 0.5 s after the whole question's preview shows, and holds 2 s on the drawn box. Only
+    the video's start and end are trimmed. `--phrase` is gone; `--question` gives the text.
+  - **Times in `demo_record.json`.** The page marks Enter, request received, retrieval done,
+    first text, answer shown and box drawn (User Timing), and each preview it shows. The record
+    has them in seconds of the video, with the Enter-to-answer time next to the time the app
+    reported. "First text" is not a first token: the model's reply arrives whole, and the page
+    then shows it in pieces.
+  - **Checked.** `tests/test_demo_page.py` runs the page in headless Chromium with a clock the
+    test moves and previews it answers by hand: the request timing, one request at a time, the
+    final text, late results, late page images, Enter, a failed preview, the motion's length and
+    reduced motion. The API tests check that both kinds of answer report the search. CI's stub
+    recording checks that previews show during the typing, that the six times are in order, and
+    that the reported time matches the wait.
+  - **Unchanged.** Retrieval results, `serve.yaml`, run ids, the official results and the
+    evaluation code, which has its own timer.
+  - **Session R again** at this commit, for a new GIF: the same session, gate and cost (one
+    answer call).
+- **D80 (the search is prepared while the question is typed, and the answer streams;
+  2026-12-22)**
+  - **Why.** D79 showed that an answer waits about 3.1 s for search and reranking and 4.7 s for
+    the model. Both waits can be shorter without changing an answer.
+  - **The search starts before Enter.** When the typing pauses for 400 ms (3 words or more), the
+    page sends the text to `POST /prepare`. The server then runs the served retrieval, reranker
+    included, in the background (`docrag/api/search.py`).
+    - An answer to the same text uses that result, or waits for the rest of it if it is still
+      running. Any other text is searched as before.
+    - It is the same call on the same text, run earlier: same ids, order and scores. The tests
+      compare it with a retriever this code never touched, for pipelines A and C.
+    - One text is prepared at a time and the newest wins. It starts only while no preview or
+      answer runs. When one arrives, the reranker stops between two of its layers until that is
+      done. If that is for another text, the preparation ends there, and starts over once the
+      previews have rested for 0.4 s, unless a newer text has taken its place.
+    - The last 32 searches are kept. A preview, a preparation and an answer to one text also
+      share their first stage (dense and BM25), so it runs once.
+    - It makes no model call. With a query transform, which would be one, nothing is prepared
+      and `/prepare` answers 409.
+  - **What it saves** is the time between the pause and Enter, no more. Enter 1 s after the last
+    key saves about half a second. A visitor who reads for 3 to 4 s before Enter does not wait
+    for the search at all.
+  - **The answer streams.** The model's reply is structured JSON. The provider can stream it with
+    the same request, prompt, schema and settings, so the answer's text now shows as it is
+    written. Before, the page got the finished answer cut into words.
+    - The reply is parsed, cached, metered and checked against the spend caps only when it is
+      complete, as before. The citations are checked and the box is drawn only then.
+    - A reply that breaks off is asked again like any failed call, and the page starts its text
+      over. A provider that refuses to stream gets the plain request.
+    - A streamed reply that reports no token usage is counted at its worst case.
+    - The evaluation does not stream and does not prepare: its path is unchanged.
+  - **The model's 4.7 s.** That call read 2,419 tokens and wrote 84, in one request without a
+    retry. How long the first token took was not measured. The page and the record now report it
+    (`model.first_token_ms`), so the next recording will show it.
+  - **The reported times.** `retrieve_ms` is what the answer waited for the search, and `search`
+    and `search_ms` say whether it was prepared and how long it took. The page's line says "search
+    done while typing" or "begun while typing".
+  - **The recorder** presses Enter 1 s after the last key, whatever the server has done by then.
+    It no longer waits for the last preview. With `--unprepared` it then asks the same question
+    once more without a prepared search, off camera, and records both times and whether the two
+    searches gave the same ids and scores.
+  - **Page fixes** found in a review of D79:
+    - The last answer's box goes at once when the next question is asked, and its page as soon
+      as the new question's preview is there. A question too short for a preview clears both.
+    - An answer that fails halfway leaves no unchecked text behind.
+    - A page image still loading at Enter no longer turns in afterwards.
+    - An example gets its own preview, and a second click cannot start a second answer.
+    - The note under the title compares the citation with the question's own preview, not with
+      text typed since.
+    - A lower-ranked card is no longer labelled the best match.
+  - **Unchanged.** Models, prompts, `top_k`, the reranker and its precision, `serve.yaml`, run
+    ids, the official results and the evaluation code.
+  - **Session R** now makes two answer calls at most, and `docrag gate --record` costs two.
 
 ## Phase log
 

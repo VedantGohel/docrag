@@ -74,8 +74,8 @@ jobs:
         run: uv sync --all-groups --frozen
       - name: Chromium for Playwright
         run: uv run playwright install --with-deps chromium
-      - name: Type, preview, Enter, cited box (normal and reduced motion)
-        run: DOCRAG_E2E=1 uv run pytest -q tests/test_e2e_demo.py
+      - name: Type, preview, Enter, cited box; the preview's throttle and motion
+        run: DOCRAG_E2E=1 uv run pytest -q tests/test_e2e_demo.py tests/test_demo_page.py
       - name: Search preview latency (stub models, offline sample)
         run: |
           set -o pipefail
@@ -91,16 +91,33 @@ jobs:
           sleep 3
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml uv run docrag demo-record \
-            --phrase "How many manufacturing plants" --phrase "does Bolt operate?" --latency-n 50
+            --question "How many manufacturing plants does Bolt operate?" --latency-n 50 --unprepared
           python3 - <<'PY'
           import json
           d = json.load(open("results/demo/demo_record.json"))
           v, g = d["video"], d["gif"]
           assert v["cited_box_drawn"], v
-          assert len(v["previews"]) == 2 and all(p["best"] for p in v["previews"]), v
+          # D79: previews during the typing, not only after it; the last is the whole question's
+          shown = v["previews"]
+          assert len(shown) >= 3 and all(p["best"] for p in shown), shown
+          assert shown[0]["at_s"] < v["typed_s"] and shown[-1]["q"] == d["question"], v
+          t = v["timeline_s"]
+          steps = [t[k] for k in ("enter", "request_received", "retrieval_done", "first_text",
+                                  "answer_shown", "box_drawn")]
+          assert None not in steps and steps == sorted(steps), t
+          app = v["app_reported"]
+          assert app["latency_ms"] >= app["retrieve_ms"] + app["generate_ms"] - 1, app
+          # what the app reports is what the visitor waits for
+          assert abs(v["enter_to_answer_s"] - app["latency_ms"] / 1000) < 1.0, v
+          # D80: Enter comes a second after the last key; the search has begun by then
+          assert 0.9 < t["enter"] - v["typed_s"] < 2.0, v
+          assert app["search"] in ("ready", "joined"), app
+          assert app["model"]["requests"] == 1 and app["model"]["first_token_ms"] is not None, app
+          u = d["unprepared"]
+          assert u["app_reported"]["search"] == "fresh" and u["same_context"] is True, u
           assert 0 < g["bytes"] <= 8_000_000, g
           assert d["warm_up_s"] is not None, d  # D78: the server retrieved once before ready
-          print(json.dumps({"gif": g, "previews": v["previews"], "meta": v["meta"]}, indent=1))
+          print(json.dumps({"gif": g, "video": v, "unprepared": u}, indent=1))
           PY
           mkdir -p rec
           cp results/demo/demo.gif results/demo/demo_record.json rec/

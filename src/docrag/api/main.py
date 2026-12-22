@@ -2,6 +2,7 @@
 
 * ``POST /query``                     - answer a question (JSON, or SSE stream with ``stream=true``)
 * ``GET  /retrieve?q=``               - search preview while typing: candidate pages, no model call
+* ``POST /prepare``                   - run a question's search ahead of its answer, no model call
 * ``GET  /docs/{doc_id}/thumb/{n}.webp`` - small page thumbnail (the preview's page cards)
 * ``GET  /health``                    - liveness: status, model + vector store, always 200
 * ``GET  /ready``                     - readiness: 200 once the pipeline is loaded, else 503
@@ -24,7 +25,7 @@ import time
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -40,6 +41,9 @@ from docrag.config import (
     load_config,
 )
 from docrag.utils.logging import configure_logging, get_logger, new_request_id, request_id_var
+
+if TYPE_CHECKING:
+    from docrag.api.search import ServedSearch
 
 log = get_logger("docrag.api")
 
@@ -86,6 +90,23 @@ class AppState:
         self.n_previews = 0
         self.started_at = time.time()
         self._lock = threading.Lock()
+        self._search: ServedSearch | None = None
+        self._search_lock = threading.Lock()
+
+    @property
+    def search(self) -> ServedSearch:
+        """The retriever as previews, preparation and answers share it (D80)."""
+        from docrag.api.search import ServedSearch
+
+        with self._search_lock:
+            if self._search is None or self._search.retriever is not self.retriever:
+                self._search = ServedSearch(self.retriever)
+            return self._search
+
+    def close(self) -> None:
+        with self._search_lock:
+            if self._search is not None:
+                self._search.close()
 
     def load(self) -> None:
         with self._lock:
@@ -184,6 +205,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     yield
     from docrag.index.store import reset_qdrant
 
+    state.close()  # before the store: a preparation may be reading it
     reset_qdrant()
     log.info("shutdown complete")
 

@@ -1,12 +1,14 @@
 """The README animation's recorder (``docrag demo-record``, D77) without a browser, a server
-or ffmpeg: the phrases it types, the requests it waits for, the GIF's size steps, and the
-recording session's definition."""
+or ffmpeg: the times it reads from the page (D79), the GIF's size steps, and the recording
+session's definition."""
 
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -19,36 +21,54 @@ from docrag.remote import runner
 from docrag.remote.sessions import load_remote_config
 
 
-def test_phrases_split_the_question_and_keep_its_spaces() -> None:
-    q = "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue"
-    ph = dr.phrases(q, words=5)
-    assert ph == [
-        "In Microsoft's fiscal 2025 Form",
-        " 10-K: What is the total",
-        " unearned revenue",
+def _mark(step: str, at_s: float, detail: Any = None) -> dict[str, Any]:
+    return {"name": f"docrag:{step}", "epoch_ms": (1000.0 + at_s) * 1000, "detail": detail}
+
+
+def test_the_pages_marks_become_times_in_the_video() -> None:
+    app = {"latency_ms": 7750.0, "retrieve_ms": 3050.0, "generate_ms": 4690.0, "search": "fresh"}
+    context = [["MSFT_2025:c1", 0.98], ["MSFT_2025:c2", 0.4]]
+    p1 = {"q": "a b c", "best": "X_2024 p1", "latency_ms": 360.0, "cached": False}
+    p2 = {"q": "a b c d", "best": "X_2024 p2", "latency_ms": 380.0, "cached": False}
+    marks = [
+        _mark("preview", 2.0, p1),
+        _mark("preview", 2.5, p2),
+        _mark("enter", 9.0),
+        _mark("request-received", 9.02),
+        _mark("retrieval-done", 12.07, {"search": "fresh", "context": context}),
+        _mark("first-text", 16.76),
+        _mark("answer-shown", 16.78, app),
+        _mark("box-drawn", 17.8),
     ]
-    assert "".join(ph) == q
-    with pytest.raises(ValueError, match="3 words"):
-        dr.phrases(q, words=2)
+    got = dr.on_video(marks, t0_epoch_s=1000.0)
+    assert got["previews"] == [{**p1, "at_s": 2.0}, {**p2, "at_s": 2.5}]
+    assert got["timeline_s"] == {
+        "enter": 9.0,
+        "request_received": 9.02,
+        "retrieval_done": 12.07,
+        "first_text": 16.76,
+        "answer_shown": 16.78,
+        "box_drawn": 17.8,
+    }
+    assert got["enter_to_answer_s"] == 7.78 and got["app_reported"] == app
+    assert got["enter_to_first_text_s"] == 7.76 and got["context"] == context
+    # an answer without a grounded citation draws no box
+    assert dr.on_video(marks[:-1], 1000.0)["timeline_s"]["box_drawn"] is None
+    empty = dr.on_video([], 1000.0)
+    assert empty["enter_to_answer_s"] is empty["enter_to_first_text_s"] is empty["context"] is None
 
 
-def test_given_phrases_are_typed_in_order() -> None:
-    assert dr.typed_phrases(None, ["a b c", "d e", " f "], "x") == ["a b c", " d e", " f"]
-    assert dr.typed_phrases(None, None, "one two three four five six") == [
-        "one two three four five",
-        " six",
-    ]
-    with pytest.raises(ValueError, match="not both"):
-        dr.typed_phrases("a b c", ["a b c"], "x")
-    with pytest.raises(ValueError, match="3 words"):
-        dr.typed_phrases(None, ["a b", "c d e"], "x")
-
-
-def test_only_retrieve_requests_are_previews() -> None:
-    url = "http://127.0.0.1:8765/retrieve?q=In%20Microsoft%27s%20fiscal&n=5"
-    assert dr.preview_query(url) == "In Microsoft's fiscal"
-    assert dr.preview_query("http://127.0.0.1:8765/query") is None
-    assert dr.preview_query("http://127.0.0.1:8765/docs/X/thumb/1.webp") is None
+def test_the_recorder_reads_the_marks_the_page_makes() -> None:
+    html = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(
+        encoding="utf-8"
+    )
+    steps = html.split("const STEPS = [", 1)[1].split("]", 1)[0]
+    assert [f"docrag:{x.strip().strip(chr(39))}" for x in steps.split(",")] == list(
+        dr.TIMELINE.values()
+    )
+    for step in dr.TIMELINE.values():
+        assert f"mark('{step.removeprefix('docrag:')}'" in html, step
+    assert f"performance.mark('{dr.PREVIEW_MARK}'" in html
 
 
 def _fake_ffmpeg(sizes: list[int], calls: list[list[str]]) -> Any:
@@ -144,16 +164,16 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
 
     monkeypatch.setattr(ds, "served", served)
     monkeypatch.setattr(pl, "measure", measure)
-    monkeypatch.setattr(dr, "record_video", lambda url, typed, webm: {**video, "typed": typed})
+    monkeypatch.setattr(dr, "record_video", lambda url, q, webm: {**video, "typed": q})
     monkeypatch.setattr(dr, "to_gif", to_gif)
     info = dr.record(
-        tmp_path, ["a b c", " d"], latency_questions=["a b c d"], latency_n=7, latency_label="L"
+        tmp_path, "a b c d", latency_questions=["a b c d"], latency_n=7, latency_label="L"
     )
     assert cut == pytest.approx({"start": 2.0 - dr.LEAD_S, "dur": 19.4 - 2.0 + dr.LEAD_S})
     saved = json.loads((tmp_path / "demo_record.json").read_text(encoding="utf-8"))
     assert saved == info
-    assert saved["question"] == "a b c d" and saved["phrases"] == ["a b c", "d"]
-    assert saved["run_hash"] == "abc123" and saved["video"]["typed"] == ["a b c", " d"]
+    assert saved["question"] == "a b c d" and saved["video"]["typed"] == "a b c d"
+    assert saved["run_hash"] == "abc123"
     assert saved["warm_up_s"] == 41.5
     assert saved["preview_latency"] == {
         "requests": 7,
@@ -167,6 +187,107 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     assert "Search preview latency (GET /retrieve; L)" in (
         tmp_path / "preview_latency.md"
     ).read_text(encoding="utf-8")
+
+
+CONTEXT = [["MSFT_2025:c1", 0.98], ["MSFT_2025:c2", 0.4]]
+PARTS = {
+    "latency_ms": 7700.0,
+    "retrieve_ms": 3000.0,
+    "search": "fresh",
+    "search_ms": 3000.0,
+    "generate_ms": 4700.0,
+    "model": {"output_tokens": 84, "first_token_ms": 600.0},
+}
+
+
+@contextmanager
+def _answering(events: list[tuple[str, dict[str, Any]]], asked: list[Any]) -> Iterator[str]:
+    """A server whose /query streams these events."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            asked.append(
+                (self.path, json.loads(self.rfile.read(int(self.headers["content-length"]))))
+            )
+            self.send_response(200)
+            self.end_headers()
+            for name, data in events:
+                self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_comparison_asks_the_same_words_as_a_text_the_server_has_not_seen() -> None:
+    context = [{"chunk_id": c, "score": s, "rank": i} for i, (c, s) in enumerate(CONTEXT)]
+    reply = {**PARTS, "answer": "$50,567 million", "citations": ["x"], "cost_usd": 0.0004}
+    events = [
+        ("status", {"stage": "retrieving"}),
+        ("retrieved", {"context": context}),
+        ("answer_delta", {"text": "", "reset": True}),
+        ("answer_delta", {"text": "$50,567 million"}),
+        ("answer", reply),
+        ("done", {}),
+    ]
+    asked: list[Any] = []
+    with _answering(events, asked) as url:
+        got = dr.ask_unprepared(url, "What is the total?", CONTEXT)
+        other = dr.ask_unprepared(url, "What is the total?", [*CONTEXT[:1], ["MSFT_2025:c2", 0.41]])
+        third = dr.ask_unprepared(url, "What is the total?", CONTEXT[::-1])
+    assert asked[0] == ("/query", {"question": "What  is the total?", "stream": True})
+    assert got["same_context"] is True and got["largest_score_difference"] == 0
+    assert other["same_context"] is third["same_context"] is False
+    assert other["largest_score_difference"] == pytest.approx(0.01)
+    assert third["largest_score_difference"] is None  # not the same items: nothing to compare
+    assert got["app_reported"] == PARTS
+    assert 0 <= got["request_to_first_text_s"] <= got["request_to_answer_s"] < 5
+    assert (got["answer"], got["citations"], got["cost_usd"]) == ("$50,567 million", ["x"], 0.0004)
+
+    failed = [("error", {"status": 502, "error": "the model call failed"}), ("done", {})]
+    with (
+        _answering(failed, asked) as url,
+        pytest.raises(RuntimeError, match="the model call failed"),
+    ):
+        dr.ask_unprepared(url, "What is the total?", CONTEXT)
+
+
+def test_a_failed_comparison_keeps_the_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @contextmanager
+    def served(
+        port: int, arm: str | None, ready_timeout_s: float, warm_up: bool = False
+    ) -> Iterator[Any]:
+        yield "http://127.0.0.1:1", {"ready": True, "run_hash": "abc123", "warm_up_s": 1.0}
+
+    calls: list[Any] = []
+
+    def ask(url: str, question: str, context: Any) -> dict[str, Any]:
+        calls.append((question, context))
+        if len(calls) == 1:
+            raise RuntimeError("no answer: the spend ceiling is reached")
+        return {"same_context": True}
+
+    video = {"start_s": 1.0, "end_s": 9.0, "context": CONTEXT}
+    gif = {"fps": 12, "width": 960, "bytes": 5, "tried": []}
+    monkeypatch.setattr(ds, "served", served)
+    monkeypatch.setattr(dr, "record_video", lambda url, q, webm: video)
+    monkeypatch.setattr(dr, "to_gif", lambda *a: gif)
+    monkeypatch.setattr(dr, "ask_unprepared", ask)
+    info = dr.record(tmp_path, "a b c", unprepared=True)
+    assert info["unprepared"] == {"error": "no answer: the spend ceiling is reached"}
+    assert info["gif"]["bytes"] == 5 and info["video"] == video
+    assert dr.record(tmp_path, "a b c", unprepared=True)["unprepared"] == {"same_context": True}
+    assert "unprepared" not in dr.record(tmp_path, "a b c")  # only when asked for: it is paid
+    assert calls == [("a b c", CONTEXT)] * 2
 
 
 def test_a_gif_that_does_not_fit_leaves_the_record(
@@ -183,27 +304,27 @@ def test_a_gif_that_does_not_fit_leaves_the_record(
 
     video = {"start_s": 1.0, "end_s": 9.0, "cited_box_drawn": True}
     monkeypatch.setattr(ds, "served", served)
-    monkeypatch.setattr(dr, "record_video", lambda url, typed, webm: video)
+    monkeypatch.setattr(dr, "record_video", lambda url, q, webm: video)
     monkeypatch.setattr(dr, "to_gif", to_gif)
     with pytest.raises(RuntimeError, match="no GIF"):
-        dr.record(tmp_path, ["a b c"])
+        dr.record(tmp_path, "a b c")
     saved = json.loads((tmp_path / "demo_record.json").read_text(encoding="utf-8"))
     assert saved["video"] == video and "gif" not in saved
 
 
 def test_the_recording_session_is_minimal_and_types_c0216() -> None:
     """Session R (D77): base's text index, the thumbnails, then one recording of the serving
-    default answering goldset c0216, typed in three phrases; one key, its own output."""
+    default answering goldset c0216, and one more answer to compare the times (D80); one key,
+    its own output."""
     cfg = load_remote_config()
     r = cfg.session("R")
     assert [s[0] for s in r.steps] == ["index", "thumbs", "demo-record"]
     rec = r.steps[2]
-    given = [rec[i + 1] for i, a in enumerate(rec) if a == "--phrase"]
-    assert len(given) == 3
     # the screenshot's question (Session D, D69), word for word
-    assert "".join(dr.typed_phrases(None, given, "")) == cfg.session("D").steps[1][3]
+    assert rec[rec.index("--question") + 1] == cfg.session("D").steps[1][3]
     assert rec[rec.index("--latency-goldset") + 1] == "data/eval/goldset.jsonl"
     assert int(rec[rec.index("--latency-n") + 1]) > 0 and "--install" in rec
+    assert "--unprepared" in rec and dr.RECORDING_ANSWERS == 2  # what `docrag gate --record` costs
     assert {"index", "thumbs"} <= runner.KEYLESS_COMMANDS  # those two steps get no key
     assert r.required_secrets == ["MISTRAL_API_KEY"] and r.gpu and r.scratch
     assert r.sources == ["A", "A2", "A3"] and not r.page_sources

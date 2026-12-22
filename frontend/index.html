@@ -38,20 +38,15 @@
   .examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .examples button { background: transparent; color: var(--ink-2); border: 1px solid var(--line); padding: 6px 10px; font-weight: 500; font-size: 12.5px; }
 
-  /* search preview: page cards that flip in, slide to their new rank, then settle */
+  /* search preview: page cards; their motion is in renderCards (MOVE_MS in total) */
   .preview { margin-top: 14px; }
   .preview-h { display: flex; align-items: baseline; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--ink-3); min-height: 16px; }
   .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 8px; perspective: 900px; }
   .card { position: relative; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-2);
-          font: 500 11px var(--mono); overflow: hidden; text-align: left; transform-origin: 50% 50%;
-          transition: transform .38s cubic-bezier(.2,.7,.2,1), box-shadow .25s, border-color .25s; }
+          font: 500 11px var(--mono); overflow: hidden; text-align: left; transform-origin: 50% 50%; }
   .card img { display: block; width: 100%; aspect-ratio: 612 / 792; object-fit: cover; object-position: top; background: #fff; }
   .card span { display: block; padding: 4px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .card.best { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); color: var(--ink); }
-  .card.enter { animation: flipin .45s cubic-bezier(.2,.7,.2,1) both; }
-  .card.best.settle { animation: settle .7s ease-out; }
-  @keyframes flipin { from { transform: rotateY(-90deg); opacity: 0; } to { transform: rotateY(0); opacity: 1; } }
-  @keyframes settle { 0% { box-shadow: 0 0 0 2px var(--accent); } 50% { box-shadow: 0 0 0 7px rgba(42,120,214,.22); } 100% { box-shadow: 0 0 0 2px var(--accent); } }
+  .card.best { z-index: 1; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); color: var(--ink); }
 
   .stage { font-family: var(--mono); font-size: 12px; color: var(--ink-3); margin: 14px 0 6px; min-height: 16px; }
   .answer { font-size: 17px; line-height: 1.55; white-space: pre-wrap; min-height: 28px; transition: opacity .2s; }
@@ -70,12 +65,10 @@
 
   /* page viewer: turns to a new page, draws the preview's dashed box or the answer's solid box */
   .viewnote { margin: 12px 16px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink-2); font-size: 13px; }
-  #viewerwrap { perspective: 1600px; }
+  #viewerwrap { position: relative; perspective: 1600px; }
   .viewer { position: relative; display: inline-block; max-width: 100%; transform-origin: 0 50%; }
-  .viewer.flip-out { animation: pageout .18s ease-in forwards; }
-  .viewer.flip-in { animation: pagein .32s cubic-bezier(.2,.7,.2,1); }
-  @keyframes pageout { to { transform: rotateY(70deg); opacity: .15; } }
-  @keyframes pagein { from { transform: rotateY(-70deg); opacity: .15; } to { transform: rotateY(0); opacity: 1; } }
+  /* the page being replaced lies under the new one while that turns in: never a blank between */
+  .viewer.under { position: absolute; left: 16px; max-width: calc(100% - 32px); }
   .viewer img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
   .viewer svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
   .viewer rect { fill: var(--hl); stroke: var(--hl-stroke); stroke-width: 3; rx: 4; }
@@ -140,7 +133,8 @@
   const $ = (id) => document.getElementById(id);
   const SVGNS = 'http://www.w3.org/2000/svg';
   const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const MIN_WORDS = 3, DEBOUNCE_MS = 300, N_PAGES = 5, FLIP_OUT_MS = 180;
+  const MIN_WORDS = 3, EVERY_MS = 250, PAUSE_MS = 400, N_PAGES = 5;
+  const MOVE_MS = 200, EASE = 'cubic-bezier(.2,.7,.2,1)';   // all of a preview's motion, together
   const LABEL_PREVIEW = 'best match so far (search only)', LABEL_CITED = 'cited by the answer';
   const EXAMPLES = [
     "What was Apple's total net sales in fiscal 2024?",
@@ -149,11 +143,18 @@
     "Which segment generated the most revenue for Alphabet in 2025?",
   ];
   const previewCache = new Map();          // normalized query -> /retrieve response
-  let previewTimer = null, previewCtl = null, latestKey = '';
   let mode = 'idle';                       // idle | preview | answering | answer
   let preview = null;                      // the last preview shown
+  let asked = '', askSeq = 0;              // the last question asked (its key), and how many so far
   let current = { elements: [], active: null, ctx: null };
-  let viewSeq = 0;
+  let viewSeq = 0, viewShown = 0, viewBusy = 0;
+
+  // When each step of the last question happened (User Timing): `docrag demo-record` reads them.
+  const STEPS = ['enter', 'request-received', 'retrieval-done', 'first-text', 'answer-shown', 'box-drawn'];
+  const mark = (step, detail) => {
+    const name = `docrag:${step}`;
+    if (!performance.getEntriesByName(name).length) performance.mark(name, { detail });
+  };
 
   async function refreshStatus() {
     try {
@@ -166,99 +167,155 @@
 
   for (const ex of EXAMPLES) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = ex;
-    b.onclick = () => { $('q').value = ex; runPreview(ex); ask(ex); };
+    b.onclick = () => { $('q').value = ex; ask(ex); };
     $('examples').appendChild(b);
   }
 
-  // ---- search preview while typing (GET /retrieve): debounced, stale requests cancelled ----
+  // ---- search preview while typing (GET /retrieve): a throttle, not a wait for a pause ----
+  // About one request per EVERY_MS, one at a time, always for the newest text; the text the typing
+  // ends on always gets its own. A request is never cancelled by the next key: its result shows
+  // even if the text has moved on, unless a newer one is already on the page.
+  let wanted = '', inFlight = false, timer = null, lastSent = -Infinity;
+  let sentSeq = 0, shownSeq = 0, shownKey = '';
+  let onlyKey = null;                      // after Enter: only the question's own preview may still show
   const words = (s) => s.trim().split(/\s+/).filter(Boolean).length;
   const keyOf = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
   $('q').addEventListener('input', () => {
     const q = $('q').value;
-    if (mode === 'answer') { mode = 'preview'; $('answer').classList.add('stale'); }
-    clearTimeout(previewTimer);
+    if (mode === 'answer') { mode = 'preview'; shownKey = ''; $('answer').classList.add('stale'); performance.clearMarks('docrag:preview'); }
+    onlyKey = null; clearTimeout(pause);
+    if (q.trim() !== prepared) prepared = '';              // the server may drop a text that was left
     if (words(q) < MIN_WORDS) {
-      if (previewCtl) previewCtl.abort();
-      latestKey = '';
+      wanted = ''; shownSeq = sentSeq; shownKey = '';      // what is still on its way is too late
       $('previewnote').textContent = q.trim() ? `type ${MIN_WORDS} words or more` : '';
+      quiet();
       return;
     }
-    previewTimer = setTimeout(() => runPreview(q), DEBOUNCE_MS);   // never answers: Enter does
+    wanted = q; pump(); quiet();           // never answers: Enter does
+    pause = setTimeout(prepare, PAUSE_MS);
   });
 
-  async function runPreview(q) {
-    const key = keyOf(q); latestKey = key;
-    if (previewCache.has(key)) { renderPreview(previewCache.get(key), true); return; }
-    if (previewCtl) previewCtl.abort();
-    const ctl = new AbortController(); previewCtl = ctl;
+  // ---- when the typing pauses, the server runs this text's full search ahead (POST /prepare) ----
+  // Reranking included, no model call. An answer to the same text then uses it; the server puts
+  // previews and answers first. If it fails, nothing is lost: the answer searches for itself.
+  let pause = null, prepared = '', canPrepare = true;
+  async function prepare() {
+    const question = $('q').value.trim();
+    if (!canPrepare || question === prepared) return;
+    prepared = question;
     try {
-      const res = await fetch(`/retrieve?q=${encodeURIComponent(q.trim())}&n=${N_PAGES}`, { signal: ctl.signal });
-      if (!res.ok) {
-        const t = await res.text(); let msg = t;
-        try { const d = JSON.parse(t).detail; msg = typeof d === 'string' ? d : JSON.stringify(d); } catch (_) {}
-        throw new Error(`${res.status}: ${msg}`);
-      }
-      const d = await res.json();
-      previewCache.set(key, d);
-      if (key === latestKey) renderPreview(d, false);
-    } catch (e) {
-      if (e.name !== 'AbortError' && key === latestKey) { $('previewwrap').hidden = false; $('previewnote').textContent = `preview unavailable (${e.message})`; }
-    } finally { if (previewCtl === ctl) previewCtl = null; }
+      const res = await fetch('/prepare', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question }) });
+      if (res.status === 409) canPrepare = false;          // this configuration would pay a model for it
+      else if (!res.ok && prepared === question) prepared = '';
+    } catch (_) { if (prepared === question) prepared = ''; }
   }
 
-  function renderPreview(d, cached) {
+  // a screen reader hears the preview the typing ends on, not every one on the way
+  const quiet = () => $('previewnote').setAttribute('aria-busy', String(inFlight || wanted !== ''));
+
+  function pump() {
+    clearTimeout(timer);
+    if (!wanted) return;
+    const q = wanted, key = keyOf(q);
+    if (previewCache.has(key)) { wanted = ''; showPreview(++sentSeq, key, previewCache.get(key), true); return; }
+    if (inFlight) return;                  // pump runs again when it returns
+    const wait = lastSent + EVERY_MS - performance.now();
+    if (wait > 0) { timer = setTimeout(pump, wait); return; }
+    wanted = ''; inFlight = true; lastSent = performance.now();
+    loadPreview(q, key, ++sentSeq).finally(() => { inFlight = false; pump(); quiet(); });
+  }
+
+  const stillNews = (seq, key) => seq > shownSeq && (onlyKey === null || key === onlyKey);
+
+  async function loadPreview(q, key, seq) {
+    try {
+      const res = await fetch(`/retrieve?q=${encodeURIComponent(q.trim())}&n=${N_PAGES}`);
+      if (!res.ok) throw new Error(await reason(res));
+      const d = await res.json();
+      previewCache.set(key, d);
+      showPreview(seq, key, d, false);
+    } catch (e) {
+      if (!stillNews(seq, key)) return;
+      shownSeq = seq; shownKey = '';
+      $('previewwrap').hidden = false; $('previewnote').textContent = `preview unavailable (${e.message})`;
+      if (mode === 'answering') emptyPage('There is no search preview for this question.');
+    }
+  }
+
+  // a request the server could not serve says why (D70): FastAPI puts it in "detail"
+  async function reason(res) {
+    const t = await res.text(); let msg = t;
+    try { const d = JSON.parse(t).detail; msg = typeof d === 'string' ? d : JSON.stringify(d || t); } catch (_) {}
+    return `${res.status}: ${msg}`;
+  }
+
+  function showPreview(seq, key, d, cached) {
+    if (!stillNews(seq, key)) return;      // a late result never replaces a newer one
+    shownSeq = seq;
+    if (key === shownKey) return;          // already on the page
+    shownKey = key;
+    renderPreview(key, d, cached);
+    const best = d.pages[0];
+    performance.mark('docrag:preview', { detail: { q: d.q, best: best ? `${best.doc_id} p${best.page}` : null, latency_ms: d.latency_ms, cached } });
+  }
+
+  function renderPreview(key, d, cached) {
     preview = d;
     $('previewwrap').hidden = false;
     $('previewnote').textContent = d.pages.length
-      ? `· ${d.pages.length} pages · ${cached ? 'cached' : Math.round(d.latency_ms) + ' ms'} · no answer yet`
+      ? `· ${d.pages.length} pages · ${cached ? 'cached' : Math.round(d.latency_ms) + ' ms'} · search only`
       : '· no matching page';
     renderCards(d.pages);
-    if (mode !== 'answering' && mode !== 'answer') {
-      mode = 'preview';
-      $('viewnote').hidden = true;
-      if (d.pages.length) showPreviewPage(d.pages[0]);
+    if (mode === 'answer') {               // after the answer: it changes nothing but the comparison
+      if (key === asked) compare();
+      return;
     }
+    if (mode === 'answering' && key !== asked) return;     // the next question, typed meanwhile
+    if (mode !== 'answering') mode = 'preview';
+    $('viewnote').hidden = true;
+    if (d.pages.length) showPreviewPage(d.pages[0]);
+    else emptyPage('No page matches these words.');
   }
 
+  // Cards that stay where they are are not touched, so updates that arrive close together do not
+  // flicker: only a new card flips in, only a card whose rank changed slides, from wherever it is
+  // now, and only a new best match settles.
   function renderCards(pages) {
-    const box = $('cards');
-    const before = new Map([...box.children].map((c) => [c.dataset.key, c.getBoundingClientRect()]));
-    const old = new Map([...box.children].map((c) => [c.dataset.key, c]));
+    const box = $('cards'), had = [...box.children];
+    const before = new Map(had.map((c) => [c.dataset.key, c.getBoundingClientRect()]));
+    const old = new Map(had.map((c) => [c.dataset.key, c]));
     const cards = pages.map((p, i) => {
-      const key = `${p.doc_id}:${p.page}`;
-      let c = old.get(key);
-      if (!c) {
-        c = makeCard(p);
-        if (!REDUCED) {                  // flip in, one after another; reduced motion: just appear
-          c.classList.add('enter'); c.style.animationDelay = `${i * 60}ms`;
-          c.addEventListener('animationend', () => { c.classList.remove('enter'); c.style.animationDelay = ''; }, { once: true });
-        }
-      }
+      const c = old.get(`${p.doc_id}:${p.page}`) || makeCard(p);
       c.classList.toggle('best', i === 0);
       c.querySelector('span').textContent = `${i + 1}. ${p.doc_id} p${p.page}`;
       c.title = `rank ${i + 1} of the search preview (score ${p.score})`;
       return c;
     });
-    box.replaceChildren(...cards);
-    if (!REDUCED) {
-      for (const c of cards) {           // FLIP: slide kept cards from their old place to the new one
-        const b = before.get(c.dataset.key);
-        if (!b || c.classList.contains('enter')) continue;
-        const a = c.getBoundingClientRect(), dx = b.left - a.left, dy = b.top - a.top;
-        if (!dx && !dy) continue;
-        c.style.transition = 'none'; c.style.transform = `translate(${dx}px, ${dy}px)`;
-        c.getBoundingClientRect();
-        requestAnimationFrame(() => { c.style.transition = ''; c.style.transform = ''; });
+    for (const c of had) if (!cards.includes(c)) c.remove();
+    cards.forEach((c, i) => { if (box.children[i] !== c) box.insertBefore(c, box.children[i] || null); });
+    if (REDUCED) return;
+    cards.forEach((c, i) => {
+      const b = before.get(c.dataset.key);
+      if (!b) {                            // flip in, each a little after the one before it
+        c.flip = c.animate([{ transform: 'rotateY(-90deg)', opacity: 0 }, { transform: 'none', opacity: 1 }],
+          { duration: MOVE_MS - 10 * (N_PAGES - 1), delay: 10 * i, easing: EASE, fill: 'backwards' });
+        return;
       }
-      const best = cards[0];
-      if (best && !best.classList.contains('enter')) { best.classList.remove('settle'); void best.offsetWidth; best.classList.add('settle'); }
-    }
+      if (c.flip && c.flip.playState === 'running') return;
+      if (c.slide) c.slide.cancel();       // measured above, so the new slide starts where it was
+      const a = c.getBoundingClientRect(), dx = b.left - a.left, dy = b.top - a.top;
+      if (dx || dy) c.slide = c.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: MOVE_MS, easing: EASE });
+      if (i === 0 && had[0] !== c) {
+        const ring = '0 0 0 2px var(--accent)';
+        c.animate([{ boxShadow: ring }, { boxShadow: '0 0 0 7px rgba(42,120,214,.22)' }, { boxShadow: ring }], { duration: MOVE_MS, easing: 'ease-out' });
+      }
+    });
   }
 
   function makeCard(p) {
     const c = document.createElement('button'); c.type = 'button'; c.className = 'card'; c.dataset.key = `${p.doc_id}:${p.page}`;
-    const img = document.createElement('img'); img.loading = 'lazy'; img.alt = `${p.doc_id} page ${p.page}`;
+    const img = document.createElement('img'); img.alt = `${p.doc_id} page ${p.page}`;
     img.src = `/docs/${encodeURIComponent(p.doc_id)}/thumb/${p.page}.webp`;
     c.append(img, document.createElement('span'));
     c.onclick = () => {
@@ -270,12 +327,14 @@
 
   function showPreviewPage(p) {
     $('pages').innerHTML = '';
-    const boxes = p.element ? [{ bbox: p.element.bbox, cls: 'preview', label: LABEL_PREVIEW }] : [];
+    const boxes = p.element ? [{ bbox: p.element.bbox, cls: 'preview', label: p.rank === 1 ? LABEL_PREVIEW : `match ${p.rank} (search only)` }] : [];
     showPage(p.doc_id, p.page, boxes, `${p.doc_id} · page ${p.page} · search preview`);
   }
 
   // ---- the answer (POST /query, streamed): only on Enter / Ask ----
   $('form').addEventListener('submit', (e) => { e.preventDefault(); const q = $('q').value.trim(); if (q) ask(q); });
+
+  const busyAsking = (on) => { $('go').disabled = on; for (const b of $('examples').children) b.disabled = on; };
 
   function resetAnswer() {
     $('answer').textContent = ''; $('answer').classList.remove('refusal', 'stale'); $('chips').innerHTML = '';
@@ -285,16 +344,35 @@
   }
 
   async function ask(question) {
-    clearTimeout(previewTimer);
-    resetAnswer(); mode = 'answering'; $('go').disabled = true; $('stage').textContent = 'sending…';
+    if ($('go').disabled) return;          // one at a time
+    clearTimeout(timer); clearTimeout(pause);
+    for (const s of STEPS) performance.clearMarks(`docrag:${s}`);
+    mark('enter'); resetAnswer(); mode = 'answering'; askSeq++; busyAsking(true); $('stage').textContent = 'sending…';
+    // Of the previews only the question's own still shows: the server's first search stage is the
+    // same for both, so asking for it costs the answer no time. The last answer's box goes now.
+    const key = asked = onlyKey = keyOf(question);
+    viewShown = ++viewSeq;                 // a page that is still loading was for an earlier text
+    clearBoxes();
+    if (question !== prepared) prepared = '';
+    if (words(question) < MIN_WORDS) {     // it gets no preview: nothing of the last one stays
+      wanted = ''; shownKey = ''; $('previewwrap').hidden = true; emptyPage('The cited page shows here.');
+    } else if (shownKey === key) {
+      wanted = ''; if (preview.pages.length) showPreviewPage(preview.pages[0]);
+    } else { wanted = question; lastSent = -Infinity; }
+    pump(); quiet();
     try {
       const res = await fetch('/query', { method: 'POST', headers: { 'content-type': 'application/json', 'accept': 'text/event-stream' }, body: JSON.stringify({ question, stream: true }) });
-      // a request the server could not serve says why (D70): FastAPI puts it in "detail"
-      if (!res.ok) { const t = await res.text(); let msg = t; try { msg = JSON.parse(t).detail || t; } catch (_) {} throw new Error(`${res.status}: ${msg}`); }
+      if (!res.ok) throw new Error(await reason(res));
       await readSSE(res, onEvent);
       if (!$('meta').textContent && !$('err').textContent) $('err').textContent = 'the answer stream ended without an answer';
     } catch (e) { $('err').textContent = String(e); }
-    finally { $('go').disabled = false; if (mode === 'answering') mode = 'answer'; }
+    finally {
+      busyAsking(false); $('stage').textContent = '';
+      if (mode === 'answering') {          // no answer came: what was written of it was never checked
+        mode = 'preview'; $('answer').textContent = '';
+        if (shownKey && preview.pages.length) showPreviewPage(preview.pages[0]);
+      }
+    }
   }
 
   async function readSSE(res, handler) {
@@ -316,9 +394,12 @@
   }
 
   function onEvent(ev, d) {
-    if (ev === 'status') $('stage').textContent = d.stage === 'retrieving' ? 'retrieving context…' : 'generating answer…';
-    else if (ev === 'retrieved') renderContext(d.context, []);
-    else if (ev === 'answer_delta') $('answer').textContent += d.text;
+    if (ev === 'status') { mark('request-received'); $('stage').textContent = d.stage === 'retrieving' ? 'retrieving context…' : 'generating answer…'; }
+    else if (ev === 'retrieved') { renderContext(d.context, []); mark('retrieval-done', { search: d.search, context: d.context.map((c) => [c.chunk_id, c.score]) }); }
+    else if (ev === 'answer_delta') {      // as the model writes it; reset: the reply broke off and starts again
+      $('answer').textContent = (d.reset ? '' : $('answer').textContent) + d.text;
+      if (d.text) mark('first-text');
+    }
     else if (ev === 'answer') finish(d);
     else if (ev === 'error') { $('err').textContent = d.error; $('stage').textContent = ''; }  // D70
     else if (ev === 'done') $('stage').textContent = '';
@@ -328,7 +409,7 @@
     mode = 'answer';
     $('answer').textContent = d.answer; if (d.is_refusal) $('answer').classList.add('refusal');
     current.elements = d.cited_elements;
-    $('meta').textContent = `${d.latency_ms} ms · $${d.cost_usd.toFixed(4)} · ${d.citations.length} citation(s), ${d.ungrounded_citations.length} ungrounded · run ${d.run_hash}`;
+    $('meta').textContent = `${took(d.latency_ms)} (${searchTime(d)}, model ${took(d.generate_ms)}) · $${d.cost_usd.toFixed(4)} · ${d.citations.length} citation(s), ${d.ungrounded_citations.length} ungrounded · run ${d.run_hash}`;
     const chips = $('chips'); chips.innerHTML = '';
     for (const el of d.cited_elements) {
       const c = document.createElement('span'); c.className = 'chip'; c.textContent = el.element_id; c.title = el.text_preview;
@@ -336,20 +417,32 @@
     }
     for (const u of d.ungrounded_citations) { const c = document.createElement('span'); c.className = 'chip ungrounded'; c.textContent = u; c.title = 'cited but not in the retrieved context'; chips.appendChild(c); }
     renderContext(null, d.citations);
-    const best = preview && preview.pages.length ? preview.pages[0] : null;
-    if (d.cited_elements.length) {
-      const el = d.cited_elements[0];
-      if (best && keyOf(preview.q) === keyOf($('q').value)) {
-        const same = best.doc_id === el.doc_id && best.page === el.page;
-        note(same
-          ? `The answer cites the search preview's best match, ${el.doc_id} page ${el.page}.`
-          : `The answer cites ${el.doc_id} page ${el.page}. The search preview's best match was ${best.doc_id} page ${best.page}: the answer reranks the candidates before it cites.`);
-      }
-      showElement(el);
+    const { latency_ms, retrieve_ms, search, search_ms, generate_ms, model } = d;
+    mark('answer-shown', { latency_ms, retrieve_ms, search, search_ms, generate_ms, model });
+    compare();
+    if (d.cited_elements.length) showElement(d.cited_elements[0]);
+  }
+
+  // what the answer waited for, and what had been done before the question was asked
+  function searchTime(d) {
+    if (d.search === 'ready') return `search done while typing, ${took(d.search_ms)}`;
+    if (d.search === 'joined') return `search ${took(d.retrieve_ms)} of ${took(d.search_ms)}, begun while typing`;
+    return `search ${took(d.retrieve_ms)}`;
+  }
+
+  // the answer's page against the best match of the question's own preview
+  function compare() {
+    const p = previewCache.get(asked), best = p && p.pages[0], el = current.elements[0];
+    if (!el) {
+      note(`The answer cites no page region.${best ? ` The search preview's best match was ${best.doc_id} page ${best.page}.` : ''}`);
     } else if (best) {
-      note('The answer has no grounded citation to draw; the page shown is still the search preview.');
+      note(best.doc_id === el.doc_id && best.page === el.page
+        ? `The answer cites the search preview's best match, ${el.doc_id} page ${el.page}.`
+        : `The answer cites ${el.doc_id} page ${el.page}. The search preview's best match was ${best.doc_id} page ${best.page}: the answer reranks the candidates before it cites.`);
     }
   }
+
+  function took(ms) { return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`; }
 
   function note(text) { $('viewnote').textContent = text; $('viewnote').hidden = false; }
 
@@ -384,28 +477,55 @@
     showPage(docId, page, boxes, `${docId} · page ${page}`);
   }
 
+  function emptyPage(text) {
+    const p = document.createElement('div'); p.className = 'empty'; p.textContent = text;
+    viewShown = ++viewSeq; $('viewerwrap').replaceChildren(p); $('pagetitle').textContent = 'Source page';
+  }
+
+  function clearBoxes() {
+    const cur = document.querySelector('.viewer:not(.under)');
+    if (cur) { cur.dataset.look = '[]'; drawBoxes(cur, []); }
+    $('pages').innerHTML = '';
+  }
+
   // ---- the page viewer: turns to a new page, or redraws the boxes on the same one ----
+  // The page on show stays until the new one's image is ready, then the new one turns in over it.
+  // aria-busy is true from the request for a page until it lies flat (docrag.demo_shot.PAGE_JS).
   function showPage(docId, page, boxes, title) {
-    const key = `${docId}:${page}`, seq = ++viewSeq, wrap = $('viewerwrap');
-    $('pagetitle').textContent = title;
-    const old = wrap.querySelector('.viewer');
-    if (old && old.dataset.key === key && !old.classList.contains('flip-out')) {
-      drawBoxes(old, boxes); scrollToBox(wrap, old.querySelector('img'), boxes); return;
-    }
-    const build = () => {
-      if (seq !== viewSeq) return;
-      const v = document.createElement('div'); v.className = 'viewer'; v.dataset.key = key;
-      const img = document.createElement('img'); img.alt = `${docId} page ${page}`;
-      img.src = `/docs/${encodeURIComponent(docId)}/page/${page}.png`;
-      const svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('viewBox', '0 0 1000 1000'); svg.setAttribute('preserveAspectRatio', 'none');
-      v.append(img, svg);
-      wrap.querySelectorAll('.viewer, .empty').forEach((n) => n.remove());
-      wrap.appendChild(v);
-      drawBoxes(v, boxes);
-      if (!REDUCED) { v.classList.add('flip-in'); v.addEventListener('animationend', (e) => { if (e.target === v) v.classList.remove('flip-in'); }); }
-      img.onload = () => scrollToBox(wrap, img, boxes);
+    const key = `${docId}:${page}`, seq = ++viewSeq, wrap = $('viewerwrap'), look = JSON.stringify(boxes);
+    const busy = (n) => { viewBusy += n; wrap.setAttribute('aria-busy', String(viewBusy > 0)); };
+    const onShow = () => wrap.querySelector('.viewer:not(.under)');
+    const redrawn = () => {                // true if this page is already the one on show
+      const cur = onShow();
+      if (!cur || cur.dataset.key !== key) return false;
+      viewShown = seq; $('pagetitle').textContent = title;
+      if (cur.dataset.look === look && !boxes.some((bx) => bx.draw)) return true;   // nothing new
+      cur.dataset.look = look; drawBoxes(cur, boxes); glide(wrap, boxTop(wrap, cur, boxes));
+      return true;
     };
-    if (old && !REDUCED) { old.classList.add('flip-out'); setTimeout(build, FLIP_OUT_MS); } else build();
+    if (redrawn()) return;
+    const v = document.createElement('div'); v.className = 'viewer'; v.dataset.key = key; v.dataset.look = look;
+    const img = document.createElement('img'); img.alt = `${docId} page ${page}`;
+    img.src = `/docs/${encodeURIComponent(docId)}/page/${page}.png`;
+    const svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('viewBox', '0 0 1000 1000'); svg.setAttribute('preserveAspectRatio', 'none');
+    v.append(img, svg);
+    busy(1);
+    img.decode().catch(() => {}).then(() => {
+      // a newer page is on show, or an earlier update has turned to this one meanwhile
+      if (seq < viewShown || redrawn()) { busy(-1); return; }
+      viewShown = seq; $('pagetitle').textContent = title;
+      const old = onShow(), from = wrap.scrollTop;
+      if (old) old.getAnimations().forEach((a) => a.finish());
+      wrap.querySelectorAll('.empty, .viewer.under').forEach((n) => n.remove());
+      if (old && REDUCED) old.remove();
+      else if (old) { drawBoxes(old, []); old.classList.add('under'); }
+      wrap.appendChild(v); drawBoxes(v, boxes);
+      scrollSeq++; wrap.scrollTop = boxTop(wrap, v, boxes);
+      if (REDUCED) { busy(-1); return; }
+      if (old) old.style.top = `${16 + wrap.scrollTop - from}px`;   // it stays where it was on screen
+      v.animate([{ transform: 'rotateY(-70deg)', opacity: .15 }, { transform: 'none', opacity: 1 }], { duration: MOVE_MS, easing: EASE })
+        .finished.then(() => { if (old) old.remove(); busy(-1); });
+    });
   }
 
   function drawBoxes(v, boxes) {
@@ -417,6 +537,10 @@
       r.setAttribute('width', (b.r - b.l) * 1000); r.setAttribute('height', (b.b - b.t) * 1000);
       r.setAttribute('class', bx.cls + (bx.draw && !REDUCED ? ' draw' : ''));
       r.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(r);
+      if (bx.cls.includes('active')) {
+        const mine = askSeq, drawn = () => { if (mine === askSeq) mark('box-drawn'); };
+        if (REDUCED) drawn(); else r.addEventListener('animationend', drawn, { once: true });
+      }
       if (bx.label) {
         const l = document.createElement('div'); l.className = `box-label ${bx.cls.split(' ')[0]}${b.t < 0.05 ? ' inside' : ''}`; l.textContent = bx.label;
         l.style.left = `${b.l * 100}%`; l.style.top = `${b.t * 100}%`; v.appendChild(l);
@@ -424,11 +548,25 @@
     }
   }
 
-  function scrollToBox(wrap, img, boxes) {
-    if (!boxes.length || !img || !img.clientHeight) return;
-    const target = boxes.find((bx) => bx.cls.includes('active')) || boxes[0];   // the cited one
-    const y = target.bbox.t * img.clientHeight;
-    wrap.scrollTo({ top: Math.max(0, y - 90), behavior: REDUCED ? 'auto' : 'smooth' });
+  // the scroll position that shows the box (the cited one first), as far as this page can scroll
+  function boxTop(wrap, v, boxes) {
+    const bx = boxes.find((b) => b.cls.includes('active')) || boxes[0];
+    if (!bx) return 0;
+    const most = v.offsetHeight + 32 - wrap.clientHeight;
+    return Math.max(0, Math.min(most, bx.bbox.t * v.offsetHeight - 90));
+  }
+
+  let scrollSeq = 0;
+  function glide(wrap, top) {              // on the same page: scroll there in MOVE_MS
+    const seq = ++scrollSeq, from = wrap.scrollTop, t0 = performance.now();
+    if (REDUCED || Math.abs(top - from) < 2) { wrap.scrollTop = top; return; }
+    const step = () => {
+      if (seq !== scrollSeq) return;
+      const x = Math.min(1, (performance.now() - t0) / MOVE_MS);
+      wrap.scrollTop = from + (top - from) * (1 - (1 - x) ** 3);
+      if (x < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 
   function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }

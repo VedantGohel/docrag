@@ -1441,8 +1441,8 @@ Profile name: `cpu_api` (see `results/env.json`).
       over. A provider that refuses to stream gets the plain request.
     - A streamed reply that reports no token usage is counted at its worst case.
     - The evaluation does not stream and does not prepare: its path is unchanged.
-  - **The model's 4.7 s.** That call read 2,419 tokens and wrote 84, in one request without a
-    retry. How long the first token took was not measured. The page and the record now report it
+  - **The model's 4.7 s.** That call read 5,189 tokens and wrote 104 (corrected in D83), in one
+    request without a retry. How long the first token took was not measured. The page and the record now report it
     (`model.first_token_ms`), so the next recording will show it.
   - **The reported times.** `retrieve_ms` is what the answer waited for the search, and `search`
     and `search_ms` say whether it was prepared and how long it took. The page's line says "search
@@ -1541,6 +1541,53 @@ Profile name: `cpu_api` (see `results/env.json`).
     appears in it only once the page says the answer is shown.
   - **Unchanged.** The steady typing, Enter one second after the last key, the times taken from
     the page, no cut and no speed-up (D79), the second, unprepared answer (D80), and the cost.
+
+- **D83 (the README animation, from Session R's third run; 2026-12-22)**
+  - **The run.** Started from the editor at about 10:20 UTC at `a67f225`, queued for a GPU, then
+    0.98 h on 2 x Tesla T4: index 5.5 min, thumbnails 5.5 min, `demo-record` 4.9 min. It spent
+    $0.0017 for two answers. The spend is now $5.1345 of $19 (Google $1.0014, Mistral $4.1330).
+  - **The recording** (26.0 s) typed goldset c0216 without a stop, in 10.8 s, and pressed Enter one
+    second later. It shows 16 previews. For the whole question the best match was MSFT_2023 page 87,
+    the same table two years earlier.
+  - **The answer** is "$50,567 million", which matches the goldset, with one citation,
+    `MSFT_2025:p78:table1`, a gold element, and none ungrounded. The cited box was drawn.
+  - **The times.** From the page, Enter to the first text was 10.0 s and to the answer 10.5 s. From
+    the app:
+
+    | | recorded | asked again, no prepared search |
+    |---|---|---|
+    | request to answer | 10,438 ms | 3,999 ms |
+    | waited for the search | 2,277 ms (of 2,554; begun while typing) | 3,011 ms |
+    | model | 8,161 ms | 988 ms |
+    | of that, to its first token | 7,673 ms | 568 ms |
+    | tokens read / written | 5,189 / 81 | 5,190 / 76 |
+
+    - Preparing saved 0.73 s of waiting for the search. Both searches gave the same 12 chunks in
+      the same order with the same scores.
+    - The recorded answer still took longer in total, because the provider needed 7.7 s to begin
+      its reply. Why is not known. The second call sent nearly the same prompt shortly after;
+      whether the provider reused anything is not known either.
+    - With the second run's 4.7 s that makes three live calls for this question: 1.0, 4.7 and
+      8.2 s for the model. In the official run of this configuration (150 questions) the longest
+      answer took 3.5 s in all, model included. The totals themselves are not comparable: a run
+      reads reranker scores an earlier run left in the content cache.
+  - **The GIF.** 20 frames per second at 1440 px came to 8.78 MB, over the 8 MB limit. 15 frames
+    per second came to 7.50 MB, and that one is kept.
+  - **Preview latency on the real index**: client p50 365 ms, p95 471 ms, max 522 ms over 300
+    previews, one at a time (the typed prefixes of the goldset's first 15 questions and most of the
+    16th's); server p50 360 ms, p95 465 ms. In the recording, while the browser
+    and the recorder shared the machine, the 16 previews took 543 to 789 ms on the server.
+  - **Correction to D80.** It said the second run's answer read 2,419 tokens and wrote 84. Those
+    are the counts of Session D's calls of 2026-12-20. The ledger has 5,189 and 104 for the second
+    run, as many tokens read as in this one.
+  - **The second run's recording** (`8d8a6e7`, 2026-12-22, $0.0008) showed the page before its
+    redesign and never reached main.
+  - **In the README.** The animation is at the top, with what it shows and how long it took. "The
+    demo page" has the still of its last view and both answers' times. Session D's screenshot of
+    the old page stays in `results/demo/`.
+  - **Committed** unchanged from the session's output: `demo.gif`, `demo_answered.png`,
+    `demo_record.json` and `preview_latency.{json,md}`. They are live answers, not results. The run
+    hash, `69f1d41182b637c2`, is the top_k_12 run's.
 
 ## Phase log
 

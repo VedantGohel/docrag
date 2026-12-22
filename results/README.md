@@ -109,10 +109,12 @@ Run-4-vs-base comparisons therefore carry cross-session answerer noise of about 
 - **The demo screenshot.** Run 4 did not take it (step 5 was not run). Session D took it
   separately (D66), at commit `d110f2b`: `demo/demo.png`, with its question, answer and run in
   `demo/demo.json`. It is one live answer, not a result.
-- **The demo animation.** Session R recorded it (D77-D79), at commit `8d8a6e7`:
-  `demo/demo.gif`, with its phrases, previews, answer and run in `demo/demo_record.json`, and
-  the search preview's latency on the real index in `demo/preview_latency.md` (300 previews).
-  Like the screenshot, it is one live answer, not a result.
+  It shows the demo page before its redesign (D81).
+- **The demo animation.** Session R recorded it (D83), at commit `a67f225`: `demo/demo.gif`, with
+  its last view in `demo/demo_answered.png`, its previews, times, answer and run in
+  `demo/demo_record.json`, and the search preview's latency on the real index in
+  `demo/preview_latency.md` (300 previews). The record also has the times of a second, unrecorded
+  answer to the same question. Like the screenshot, these are live answers, not results.
 
 ## Citation re-measure (Session D)
 

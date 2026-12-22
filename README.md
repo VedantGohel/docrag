@@ -19,21 +19,20 @@ by hand. Every number below links to the table it comes from.
   The author kept the pre-screen's suggested label on all 50
   ([how the labels were made](results/README.md#judge-validation-from-the-owners-labels)).
 
-![DocRAG demo: goldset question c0216 typed phrase by phrase, the search preview's pages, then the answer $50,567 million with its cited table outlined on page 78](results/demo/demo.gif)
+![DocRAG demo: a question about Microsoft's 10-K is typed, the closest filing pages follow the typing, then the answer $50,567 million appears with its source table outlined in red on page 78](results/demo/demo.gif)
 
-*A recording of the demo page in headless Chromium (22.7 s at 10 fps), made in Session R at
-commit `8d8a6e7` with the serving default (the top_k_12 arm) on Kaggle's 2 x T4. It types
-goldset question c0216 in three phrases.*
+*The demo page answering c0216, one of the 150 hand-checked questions, recorded live on Kaggle
+(2 x T4) at commit `a67f225`. Nothing between the first key and the answer is cut or sped up.*
 
-* *The dashed box is the search preview's best match: search only, with no reranker or model
-  call. For the whole question, that match is the same table in Microsoft's fiscal 2023
+* *While the question is typed, the page shows the closest pages so far, by search only. The
+  dashed box is the best match. For the whole question, that is the same table in the fiscal 2023
   filing.*
-* *On Enter, the full pipeline answers $50,567 million, which matches the goldset. It cites
-  `MSFT_2025:p78:table1` (grounded, a gold element), drawn as a solid box on page 78 of the
-  fiscal 2025 10-K. The answer took 4.7 s and cost $0.0008.*
-* *The server ran one warm-up retrieval before the recording, so nothing in it waits for a
-  model to load. How it was made, and the preview's latency, are in
-  [The demo page](#the-demo-page).*
+* *On Enter, the full pipeline answers $50,567 million, which matches the checked answer. The red
+  box is the table it cites, on page 78 of Microsoft's fiscal 2025 10-K.*
+* *The answer took 10.5 s from Enter: 2.3 s for the rest of the search, then 8.2 s for the answer
+  model, 7.7 s of it before its first token. Asked once more, off camera, the same question took
+  4.0 s, with 1.0 s for the model. One call each, not a benchmark
+  ([the times](#the-demo-page)).*
 
 DocRAG answers questions over SEC 10-K filings whose answers live in prose, tables, or charts,
 and ships with an ablation harness that measures which design choices actually matter.
@@ -126,7 +125,7 @@ transform, pipeline, page retriever, top-k, answer model).
 | 5 Vision-native | done: page indexes of ColSmol-256M (pipelines B and C) and ColQwen2.5 (the vision_colqwen arm), searched with exact MaxSim over float32 page files (PROGRESS.md D63) |
 | 6 Retrieval / fusion / generation | done: pipelines A, B and C ran in the sweep |
 | 7 Metrics, judge, ablations | done: 26 official runs (Session B runs 3 and 4), significance tests and judge validation; see "Headline results" |
-| 8 Deployment | API + demo page done; the API serves `configs/serve.yaml` (the top_k_12 arm) by default; the demo page shows a live search preview while you type (`/retrieve`, no model call) and answers on Enter; the Docker image is built and smoke-tested in CI (no key: stub models and the offline sample), and the demo page is tested end to end in headless Chromium; the demo screenshot comes from Session D and the README animation from Session R |
+| 8 Deployment | API + demo page done; the API serves `configs/serve.yaml` (the top_k_12 arm) by default; the demo page shows a live search preview while you type (`/retrieve`, no model call) and answers on Enter; the Docker image is built and smoke-tested in CI (no key: stub models and the offline sample), and the demo page is tested end to end in headless Chromium; the README animation and the screenshot come from Session R |
 
 Corpus numbers: `results/tables/corpus_stats.md` (`docrag corpus-stats`). API workload and
 calendar: `results/tables/quota_plan.md` (`docrag quota-plan`). CPU time and disk for the
@@ -352,6 +351,39 @@ filing page takes most of the window; the question, the answer and its sources s
   also puts `/retrieve`'s p50/p95 in stub mode in the job summary (`docrag preview-latency`);
   those are the offline sample's numbers, not the real index's.
 
+![DocRAG demo page: the answer $50,567 million on the left, the candidate pages beside it, and the cited table outlined in red on page 78 of Microsoft's fiscal 2025 10-K](results/demo/demo_answered.png)
+
+*The end of the recording: one live answer from the serving default to question c0216, which
+matches the checked answer. Its one citation, `MSFT_2025:p78:table1`, is grounded and one of the
+question's gold elements.*
+
+**The recording** at the top is Session R's (`docrag demo-record`, D83). The server ran one
+warm-up retrieval first, so nothing in it waits for a model to load. The recorder typed the
+question without a stop, in 10.8 s, and pressed Enter one second later. Then it asked the same
+question once more, off camera and without the search's head start. The record of both is
+`results/demo/demo_record.json`.
+
+| | Recorded: search begun while typing | Asked again: no head start |
+|---|---|---|
+| Request to answer | 10.4 s | 4.0 s |
+| Waited for the search | 2.3 s of its 2.6 s | 3.0 s |
+| Answer model | 8.2 s | 1.0 s |
+| ... before its first token | 7.7 s | 0.6 s |
+
+* **The head start** saved 0.7 s of waiting for the search. Both searches gave the model the same
+  passages in the same order with the same scores.
+* **The difference in total comes from the model's reply time**, which this project does not
+  control. The provider took 7.7 s to begin one reply and 0.6 s to begin the other. The first is
+  unusually long: in the official run of this configuration, the longest of the 150 answers took
+  3.5 s in all, model included.
+* These are two calls, not a benchmark.
+
+**Preview latency on the real index** (`results/demo/preview_latency.md`): p50 365 ms, p95 471 ms,
+max 522 ms over 300 previews, one at a time, of what is typed on the way to the goldset's first
+16 questions. It was timed on the Kaggle machine that served the demo, so there is no network time in
+it. In the recording, with the browser and the recorder on the same machine, the 16 previews took
+543 to 789 ms.
+
 ## Commands
 
 | Command | Purpose |
@@ -479,7 +511,7 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
 * Paid API tiers. Both providers billed every call (PROGRESS.md D38, D40).
   - The project's whole API spend so far is $5.13 of the $19 cap, from the merged spend ledger
     (`docrag spend`, 2026-12-22). The citation re-measure and the demo screenshot (Session D)
-    cost $0.45 of it, and the animation (Session R) $0.0008.
+    cost $0.45 of it, and the animation (three answers in two runs of Session R) $0.0025.
   - The "$0.4619" in `citation_remeasure.md` is the re-measure's cap accounting, not metered
     spend: it counts 11 answers replayed from the session's own cache at their original cost.
   - By provider: Google $1.00 and Mistral $4.13. Google's share includes an estimated $0.34 of

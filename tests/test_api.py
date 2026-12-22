@@ -512,6 +512,7 @@ def test_retrieve_previews_pages_without_any_model_call(
     for p in pages:
         el = p["element"]
         assert el is not None and el["element_id"].startswith(f"{p['doc_id']}:p{p['page']}:")
+        assert el["bbox"] == client.get(f"/elements/{el['element_id']}").json()["bbox"]
         b = el["bbox"]
         assert 0.0 <= b["l"] < b["r"] <= 1.0 and 0.0 <= b["t"] < b["b"] <= 1.0
 
@@ -522,12 +523,16 @@ def test_retrieve_follows_the_served_first_stage(client: TestClient) -> None:
 
     cands = routes.state.retriever._text_candidates([PREVIEW_Q])
     seen: list[tuple[str, int]] = []
+    elements: list[str] = []
     for it in cands:
         for pg in it.pages:
             if (it.doc_id, pg) not in seen:
                 seen.append((it.doc_id, pg))
+                elements.append(next(e for e in it.element_ids if f":p{pg}:" in e))
     got = client.get("/retrieve", params={"q": PREVIEW_Q, "n": 3}).json()["pages"]
     assert [(p["doc_id"], p["page"]) for p in got] == seen[:3]
+    # the element to outline is that candidate's first one on the page
+    assert [p["element"]["element_id"] for p in got] == elements[:3]
 
 
 def test_retrieve_validates_its_input(client: TestClient) -> None:

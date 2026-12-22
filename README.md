@@ -314,6 +314,9 @@ filing page takes most of the window; the question, the answer and its sources s
   PDF. Zoom with the buttons, with `+`, `-` and `0` when the page has the focus, with Ctrl and the
   wheel, or with a double click. A source the answer names but was not given is listed as such and
   never drawn.
+* **On a phone** (below 860 px) everything is in one column. The filing page comes right after the
+  answer and its sources, cut to the part with the box, so the source is in view without
+  scrolling. "Show the whole page", or a tap on it, unfolds the rest and the zoom.
 * **Details**, closed at first, has the time from the request to the answer, the time waited for
   the search and how much of it ran while you typed, the preview's and the model's time, the cost,
   the element ids, the run hash and the passages the model was given.

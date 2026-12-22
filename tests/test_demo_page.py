@@ -1010,19 +1010,117 @@ def test_zooming_keeps_the_middle_of_the_view(open_page: Open) -> None:
     assert p.page.evaluate(middle)[2] == width and p.text("#zoomreset") == "100%"
 
 
-def test_a_chosen_citation_comes_into_view_on_a_phone(open_page: Open) -> None:
+IN_VIEW = (
+    "() => { const r = document.querySelector('.box.active').getBoundingClientRect(),"
+    " w = document.getElementById('viewerwrap').getBoundingClientRect();"
+    " return r.top >= Math.max(0, w.top) && r.bottom <= Math.min(innerHeight, w.bottom); }"
+)
+
+
+@pytest.mark.parametrize("height", [844, 664])  # a phone, and one with the browser's bars
+def test_on_a_phone_the_source_follows_the_answer(open_page: Open, height: int) -> None:
+    p = open_page(motion="reduce", size=(390, height), images=tall)
+    bring_to(p, "answered")
+    # the cited box is there to see: no scrolling, no tap
+    assert p.page.evaluate("() => scrollY") == 0 and p.page.evaluate(IN_VIEW)
+    tops = p.page.evaluate(
+        "() => ['q', 'answer', 'cites', 'viewerwrap', 'unfold', 'viewnote', 'cards', 'details']"
+        ".map((i) => document.getElementById(i).getBoundingClientRect().top)"
+    )
+    assert tops == sorted(tops)
+    p.page.click(".cite >> nth=1")  # the other source: the same part of the screen shows it
+    assert p.shown_page() == "DOC_A:1" and p.page.evaluate(IN_VIEW)
+    p.page.click("summary")
+    above = p.page.evaluate(
+        "() => { document.getElementById('cards').scrollIntoView();"
+        " return document.getElementById('viewerwrap').getBoundingClientRect().top; }"
+    )
+    assert above < 0
+    p.page.click(".card[data-key='DOC_C:3']")  # below the page: it comes back into view
+    p.page.wait_for_selector(".viewer[data-key='DOC_C:3'] .box.preview")
+    top, bottom = p.page.evaluate(
+        "() => { const r = document.getElementById('viewerwrap').getBoundingClientRect();"
+        " return [r.top, innerHeight - r.bottom]; }"
+    )
+    assert top >= 0 and bottom >= 0
+    q = open_page(motion="reduce", size=(390, height), images=tall)
+    q.type("one two three")
+    q.enter()
+    q.finish(B)  # with no preview before it: its own box decides which part of the page shows
+    assert q.shown_page() == "DOC_B:2" and q.page.evaluate(IN_VIEW)
+
+
+def test_on_a_phone_the_whole_page_unfolds_around_the_box(open_page: Open) -> None:
+    p = open_page(motion="reduce", size=(390, 844), images=tall)
+    bring_to(p, "preview")
+    size = "() => { const w = document.getElementById('viewerwrap'); return [w.offsetHeight, w.scrollHeight]; }"
+    part, page = p.page.evaluate(size)
+    assert part < 0.7 * page and p.page.is_hidden("#zoomin")
+    p.enter()
+    p.finish(B, A)
+    assert p.shown_page() == "DOC_B:2" and p.page.evaluate(size)[0] == part  # nothing jumps
+    where = "() => document.querySelector('.box.active').getBoundingClientRect().top"
+    at = p.page.evaluate(where)
+    assert p.text("#unfold") == "Show the whole page"
+    p.page.click("#unfold")
+    assert p.page.get_attribute("#unfold", "aria-expanded") == "true"
+    assert p.page.evaluate(size)[0] == p.page.evaluate(size)[1] > part
+    assert p.page.evaluate(where) == pytest.approx(at, abs=1.5)  # it stays where one was reading
+    assert p.page.is_visible("#zoomin")
+    p.page.click("#zoomin")
+    assert p.text("#zoomreset") == "125%"
+    p.page.click("#unfold")  # and back: the part with the box, at its own size
+    assert p.page.evaluate(size)[0] == part and p.text("#zoomreset") == "100%"
+    assert p.page.evaluate(IN_VIEW)
+    p.page.click(".viewer")  # a tap on the page does it, too
+    assert p.page.get_attribute("#unfold", "aria-expanded") == "true"
+    p.type("another question entirely")
+    p.enter()  # the next answer has its source right below it again
+    assert p.page.evaluate(size)[0] == part
+
+
+def test_on_a_phone_the_keyboard_goes_down_the_page(open_page: Open) -> None:
     p = open_page(motion="reduce", size=(390, 844), images=tall)
     bring_to(p, "answered")
-    seen = (
-        "() => { const r = document.querySelector('.box.active').getBoundingClientRect();"
-        " return r.top >= 0 && r.bottom <= innerHeight; }"
+    p.page.focus("#q")
+    seen: list[str] = []
+    tops: list[float] = []
+    for _ in range(20):
+        p.page.keyboard.press("Tab")
+        what, top = p.page.evaluate(
+            "() => { const e = document.activeElement; return [e.id || e.className"
+            " || e.tagName.toLowerCase(), e.getBoundingClientRect().top + scrollY]; }"
+        )
+        if what == "body":
+            break
+        seen.append(what.split()[0])
+        tops.append(round(top))
+    assert seen == ["go", "cite", "cite", "viewerwrap", "unfold", *["card"] * 5, "summary"]
+    assert tops == sorted(tops)
+    p.page.focus("#viewerwrap")
+    p.page.keyboard.press("+")  # zooming needs the whole page
+    assert p.text("#zoomreset") == "125%" and p.page.is_visible("#zoomreset")
+
+
+@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+def test_a_box_lies_on_the_element_the_server_names(open_page: Open, size: tuple[int, int]) -> None:
+    """One page can have two tables: the box is the element's own, not the page's last or first."""
+    drawn = (
+        "(kind) => { const b = document.querySelector('.viewer:not(.under) .box.' + kind),"
+        " r = b.getBoundingClientRect(), s = getComputedStyle(b), px = (x) => parseFloat(s[x]),"
+        " v = b.parentElement.getBoundingClientRect();"
+        " return [(r.left + px('borderLeftWidth') + px('paddingLeft') - v.left) / v.width,"
+        " (r.top + px('borderTopWidth') + px('paddingTop') - v.top) / v.height,"
+        " (r.right - px('borderRightWidth') - px('paddingRight') - v.left) / v.width,"
+        " (r.bottom - px('borderBottomWidth') - px('paddingBottom') - v.top) / v.height]; }"
     )
-    assert (
-        p.page.evaluate("() => scrollY") == 0
-    )  # the answer comes first; nothing scrolls by itself
-    p.page.click(".cite >> nth=1")
-    p.page.wait_for_selector(".viewer[data-key='DOC_A:1'] .box.cited.active")
-    assert p.page.evaluate(seen)
+    p = open_page(motion="reduce", size=size, images=tall)
+    bring_to(p, "preview")
+    assert p.page.evaluate(drawn, "preview") == pytest.approx([0.1, 0.4, 0.9, 0.6], abs=0.003)
+    p.enter()
+    p.finish(A)  # the same page, another table
+    assert p.shown_page() == "DOC_A:1" and p.boxes() == ["cited active"]
+    assert p.page.evaluate(drawn, "cited") == pytest.approx([0.2, 0.5, 0.8, 0.7], abs=0.003)
 
 
 def test_the_outcome_is_announced_once(open_page: Open) -> None:
@@ -1277,7 +1375,7 @@ def tall(route: Any, path: str) -> None:
 
 
 def test_on_a_phone_the_box_is_drawn_when_it_is_seen(open_page: Open) -> None:
-    p = open_page(size=(390, 700), images=tall)
+    p = open_page(size=(390, 320), images=tall)  # held sideways, say: the page is below the screen
     bring_to(p, "preview")
     p.enter()
     p.finish(B)

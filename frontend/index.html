@@ -47,20 +47,20 @@
       <div class="answer" id="answer" aria-busy="false"></div>
       <p class="refused-note" id="refusednote" hidden>The model found no answer in the pages it was given. If the question does not name a company and a fiscal year, add them.</p>
       <ul class="cites" id="cites" aria-label="Sources"></ul>
-      <p class="viewnote" id="viewnote" hidden></p>
       <div class="failure" id="failure" hidden>
         <p class="failure-title">No answer this time</p>
         <p id="err"></p>
         <button type="button" id="retry">Ask again</button>
       </div>
-      <details id="details" hidden>
-        <summary>Details</summary>
-        <dl id="meta"></dl>
-        <p class="fine">Page numbers count the pages of the PDF, not the number printed at the foot of the page.</p>
-        <h3>Passages the model was given</h3>
-        <ol id="ctx"></ol>
-      </details>
     </section>
+    <p class="viewnote" id="viewnote" hidden></p>
+    <details id="details" hidden>
+      <summary>Details</summary>
+      <dl id="meta"></dl>
+      <p class="fine">Page numbers count the pages of the PDF, not the number printed at the foot of the page.</p>
+      <h3>Passages the model was given</h3>
+      <ol id="ctx"></ol>
+    </details>
   </div>
 
   <section class="strip" id="previewwrap" aria-label="Closest pages, search only" hidden>
@@ -77,6 +77,7 @@
       </div>
     </div>
     <div class="viewer-wrap" id="viewerwrap" tabindex="0" role="region" aria-labelledby="pagetitle" aria-busy="false"></div>
+    <button type="button" class="unfold" id="unfold" aria-expanded="false" aria-controls="viewerwrap">Show the whole page</button>
   </section>
 </main>
 

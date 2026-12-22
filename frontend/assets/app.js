@@ -8,6 +8,7 @@
   'use strict';
   const $ = (id) => document.getElementById(id);
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const desk = window.matchMedia('(min-width: 860px)');     // a desk; else one column
   const MIN_WORDS = 3, EVERY_MS = 250, PAUSE_MS = 400, N_PAGES = 5;
   const MOVE_MS = 200, EASE = 'cubic-bezier(.2,.7,.2,1)';   // all of a preview's motion, together
   const SETTLE_MS = 420, DRAW_MS = 560, LABEL_MS = 160;     // the cited page settles, then its box is drawn
@@ -356,7 +357,7 @@
       const cited = mode === 'answer' ? current.elements.filter((e) => pageKey(e) === c.dataset.key) : [];
       if (cited.length) { showElement(cited.find((e) => e.element_id === current.active) || cited[0], true); return; }
       const hit = (preview ? preview.pages : []).find((x) => pageKey(x) === c.dataset.key);
-      if (hit) showPreviewPage(hit);
+      if (hit) showPreviewPage(hit, true);
     };
     return c;
   }
@@ -371,10 +372,10 @@
     }
   }
 
-  function showPreviewPage(p) {
+  function showPreviewPage(p, chosen = false) {
     const boxes = p.element ? [{ bbox: p.element.bbox, cls: 'preview', label: p.rank === 1 ? LABEL_PREVIEW : `match ${p.rank} (search only)` }] : [];
     for (const b of $('cites').querySelectorAll('.cite')) b.setAttribute('aria-current', 'false');
-    showPage(p.doc_id, p.page, boxes, 'search preview');
+    showPage(p.doc_id, p.page, boxes, 'search preview', chosen);
   }
 
   // ---- the answer (POST /query, streamed): only on Enter / Ask ----
@@ -407,7 +408,7 @@
     for (const s of STEPS) performance.clearMarks(`docrag:${s}`);
     // the example, "Ask again" or Ask that was pressed goes away now: the focus moves on to the answer
     const pressed = document.activeElement.closest('#examples, #failure, #go');
-    mark('enter'); toDesk(); clearReply(); mode = 'answering'; askSeq++; askedText = question;
+    mark('enter'); toDesk(); clearReply(); fold(true); mode = 'answering'; askSeq++; askedText = question;
     if (pressed) $('reply').focus({ preventScroll: true });
     busyAsking(true); setState('searching'); $('stage').textContent = 'Searching the filings';
     $('answer').setAttribute('aria-busy', 'true');
@@ -567,9 +568,11 @@
     }));
     showPage(el.doc_id, el.page, boxes, 'cited page', chosen);
   }
-  function reach(v) {                      // on a small screen the window scrolls, not the page's frame
-    const box = v.querySelector('.box.active');
-    if (box && !scrolls()) box.scrollIntoView({ block: box.offsetHeight > window.innerHeight * .7 ? 'start' : 'center', behavior: calm.matches ? 'auto' : 'smooth' });
+  function reach(v) {                      // in one column the window scrolls to what was chosen
+    if (desk.matches) return;
+    const box = v.querySelector('.box.active, .box.preview'), behavior = calm.matches ? 'auto' : 'smooth';
+    if (folded || !box) wrap.scrollIntoView({ block: 'nearest', behavior });
+    else box.scrollIntoView({ block: box.offsetHeight > window.innerHeight * .7 ? 'start' : 'center', behavior });
   }
 
   function clearBoxes() {
@@ -586,7 +589,6 @@
   let pageOn = '';                         // the key of the page on show
   const wrap = $('viewerwrap');
   const onShow = () => wrap.querySelector('.viewer:not(.under)');
-  const scrolls = () => getComputedStyle(wrap).overflowY === 'auto';      // else the window does
   const busy = (n) => { viewBusy += n; wrap.setAttribute('aria-busy', String(viewBusy > 0)); };
 
   function titled(docId, page, what) {
@@ -676,7 +678,7 @@
           a.finished.then(() => { if (active) drawn(); }, () => {});
           moves.push(a);
         }
-        if (!scrolls()) whenSeen(box, moves);
+        if (!desk.matches) whenSeen(box, moves);
       } else {
         if (label) box.append(label);
         v.append(box);
@@ -690,7 +692,7 @@
     const watch = new IntersectionObserver((seen) => {
       if (!seen.some((e) => e.isIntersecting)) return;
       watch.disconnect(); for (const m of moves) m.play();
-    }, { threshold: .2 });
+    }, { rootMargin: '-10% 0px' });
     watch.observe(box);
   }
 
@@ -699,7 +701,7 @@
     const bx = boxes.find((b) => b.cls.includes('active')) || boxes[0];
     if (!bx) return { top: 0, left: 0 };
     const b = bx.bbox, high = (b.b - b.t) * v.offsetHeight;
-    const above = Math.max(64, (wrap.clientHeight - high) * .32);          // room over it, for its label
+    const above = Math.max(desk.matches ? 64 : 40, (wrap.clientHeight - high) * .32);          // room over it, for its label
     const most = v.offsetTop + v.offsetHeight + parseFloat(getComputedStyle(wrap).paddingBottom) - wrap.clientHeight;
     const fits = v.offsetTop + b.b * v.offsetHeight + 40 <= wrap.clientHeight;          // then the page's top edge stays
     const wide = (b.r - b.l) * v.offsetWidth > wrap.clientWidth - 48;    // zoomed in: to its right end, where the label is
@@ -721,11 +723,40 @@
     requestAnimationFrame(step);
   }
 
+  // ---- one column: the page comes right after the answer, cut to the part with the box ----
+  // The rest of it unfolds around the box, which stays where it is on the screen. On a desk the
+  // whole page is always there, and the frame round it scrolls.
+  let folded = true, unfoldedAt = -Infinity;
+  function fold(on) {
+    if (on === folded) return;
+    if (on) zoomTo(HUNDRED);
+    const v = onShow(), still = v && (v.querySelector('.box.active, .box') || v), y = still && still.getBoundingClientRect().top;
+    folded = on; if (!on) unfoldedAt = performance.now();
+    $('stagewrap').classList.toggle('unfolded', !on);
+    $('unfold').textContent = on ? 'Show the whole page' : 'Show less of the page'; $('unfold').setAttribute('aria-expanded', String(!on));
+    if (!v || desk.matches) return;
+    const to = boxAt(v, JSON.parse(v.dataset.look));
+    scrollSeq++; wrap.scrollTop = to.top; wrap.scrollLeft = to.left;
+    window.scrollBy(0, still.getBoundingClientRect().top - y);
+  }
+  $('unfold').onclick = () => { fold(!folded); if (folded) $('stagewrap').scrollIntoView({ block: 'nearest' }); };
+  wrap.addEventListener('click', () => { if (folded && !desk.matches && onShow()) fold(false); });
+
+  // question, answer, page, strip, details in one column; on a desk they stand side by side. The
+  // order in the document is the order on the screen, for the keyboard and for screen readers.
+  function arrange() {
+    const had = document.activeElement;
+    if (desk.matches) $('left').after($('previewwrap'), $('stagewrap'));
+    else { $('reply').after($('stagewrap')); $('viewnote').after($('previewwrap')); }
+    if (had !== document.activeElement) had.focus({ preventScroll: true });
+  }
+
   // ---- zoom: buttons, + - 0 with the page in focus, Ctrl and the wheel, a double click ----
   // (x, y), a point of the viewer, stays where it is; the middle of the view if none is given
   function zoomTo(i, x = wrap.clientWidth / 2, y = Math.min(wrap.clientHeight, window.innerHeight) / 2) {
     const next = Math.max(0, Math.min(ZOOMS.length - 1, i)), v = onShow();
     if (next === zoomAt) return;
+    if (!desk.matches) fold(false);        // there is no zooming into a part that cannot be moved
     const was = v && { w: v.offsetWidth, l: v.offsetLeft, t: v.offsetTop };
     zoomAt = next; scrollSeq++;
     wrap.style.setProperty('--zoom', ZOOMS[zoomAt]);
@@ -753,7 +784,7 @@
     e.preventDefault();
   });
   const inWrap = (e) => { const r = wrap.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  wrap.addEventListener('dblclick', (e) => zoomTo(zoomAt === HUNDRED ? ZOOMS.indexOf(2) : HUNDRED, ...inWrap(e)));
+  wrap.addEventListener('dblclick', (e) => performance.now() - unfoldedAt > 600 && zoomTo(zoomAt === HUNDRED ? ZOOMS.indexOf(2) : HUNDRED, ...inWrap(e)));
   let turned = 0;
   wrap.addEventListener('wheel', (e) => {
     if (!e.ctrlKey) return;                // a pinch on a trackpad arrives as this, too
@@ -762,13 +793,14 @@
   }, { passive: false });
 
   // between one column and the desk, a turned tablet for example, the page's scroll position is lost
-  window.matchMedia('(min-width: 860px)').addEventListener('change', () => {
-    fit();
+  desk.addEventListener('change', () => {
+    if (!desk.matches && zoomAt !== HUNDRED) fold(false);
+    arrange(); fit();
     const v = onShow(); if (!v) return;
     const to = boxAt(v, JSON.parse(v.dataset.look));
     scrollSeq++; wrap.scrollTop = to.top; wrap.scrollLeft = to.left;
   });
 
-  layPile(); fit(); $('q').focus({ preventScroll: true });
+  layPile(); arrange(); fit(); $('q').focus({ preventScroll: true });
   refreshStatus();
 })();

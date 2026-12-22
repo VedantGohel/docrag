@@ -164,7 +164,7 @@ button:disabled { cursor: default; }
 .stale .answer, .stale .cite { color: var(--ink-2); }
 .stale .cite { font-weight: 400; }
 .stale .cite::before { border-color: var(--line); }
-.stale .cite svg, .stale .viewnote, .stale .refused-note { display: none; }
+.stale .cite svg, .stale ~ .viewnote, .stale .refused-note { display: none; }
 .refused-note { margin-top: 14px; color: var(--ink-2); }
 
 .cites { margin-top: 20px; }
@@ -237,6 +237,7 @@ details h3 { margin-top: 20px; font: 600 13.5px/1.4 var(--sans); }
 .viewer.under { position: absolute; }
 .viewer img { display: block; width: 100%; height: auto; min-height: 200px; filter: brightness(var(--page-light)); }
 .empty { max-width: 34ch; color: var(--ink-2); }
+.unfold { display: none; }
 
 .box { position: absolute; pointer-events: none; scroll-margin: 56px 0; }
 .box.preview { margin: -5px; padding: 5px; box-sizing: content-box; border: 1.5px dashed rgb(23 28 24 / .75); }
@@ -296,18 +297,26 @@ details h3 { margin-top: 20px; font: 600 13.5px/1.4 var(--sans); }
   [data-view="desk"] { padding: 0 20px 48px; }
   [data-view="desk"] .top { padding: 18px 0 14px; }
   [data-view="desk"] .slip textarea { font-size: 16px; }
-  .strip { margin-top: 24px; }
+  .strip { margin-top: 26px; }
   .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
-  .stage { margin-top: 18px; }
+  .stage { margin-top: 20px; }
   .stage-bar h2 { white-space: normal; }
   .stage-bar h2 span { display: block; margin-left: 0; }
-  .viewer-wrap { margin: 0 -20px; padding: 36px 20px 40px; overflow: auto hidden; }
-  .cite svg { transform: rotate(90deg); }   /* the page is further down */
+  /* The page is cut to the part with the box; its cut edges fade. It has the same height whatever
+     it shows, so that nothing below it jumps. Unfolded, the window scrolls over the whole page. */
+  .viewer-wrap { margin: 0 -20px; padding: 36px 20px 30px; height: clamp(250px, 40vh, 440px); height: clamp(250px, 40svh, 440px); overflow: hidden; cursor: zoom-in; mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 30px), transparent); }
+  .unfolded .viewer-wrap { height: auto; overflow: auto hidden; cursor: auto; mask-image: none; }
+  .viewer-wrap:has(> .empty) { height: auto; cursor: auto; mask-image: none; }
+  .viewer-wrap:has(> .empty) + .unfold { display: none; }
+  .stage:not(.unfolded) .zoom { display: none; }
+  .unfold { display: block; width: 100%; min-height: 44px; padding: 10px 16px; border: 1px solid var(--field); background: none; font-size: 14px; font-weight: 600; }
+  .unfold:hover { background: var(--desk-deep); }
+  .cite svg { transform: rotate(90deg); }   /* the page is below it */
   .answer[data-size="figure"] { font-size: 44px; }
 }
 @media (max-width: 599px) {               /* the page is small here: so are its marks */
   .card { font-size: 11.5px; }
-  .viewer-wrap { padding: 24px 8px 40px; }
+  .viewer-wrap { padding: 24px 8px 30px; }
   .box-label { font: 600 11px/1.1 var(--sans); padding: 1px 5px; }
   .box.preview { margin: -2px; padding: 2px; border-width: 1px; }
   .box.cited { margin: -3px; padding: 3px; }

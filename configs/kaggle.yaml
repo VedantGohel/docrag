@@ -222,20 +222,20 @@ sessions:
   R:
     slug: docrag-sr-recording
     title: DocRAG SR Recording
-    what: The README animation (D77) - base's text index from Session A's cache, a 300-px WebP thumbnail of every page, then the demo served with the serving default (D70) - the search preview timed on the goldset's questions (no model call), and one recording of the page typing goldset question c0216, showing its previews and answering it on Enter (one answer call), converted to a GIF under 8 MB; nothing here replaces the official results
+    what: The README animation (D77) - base's text index from Session A's cache, a 300-px WebP thumbnail of every page, then the demo served with the serving default (D70) - the search preview timed on the goldset's questions (no model call), and one recording of the page typing goldset question c0216, showing its previews and answering it on Enter, converted to a GIF under 8 MB, then the same question once more without a prepared search to compare the times (D80; two answer calls in all); nothing here replaces the official results
     gpu: true
     datasets: [raw, state, eval]   # eval: the goldset, for the preview's latency
     # A3's output carries the parsed corpus and Session A's cache, with A2's and A's data
     # inside it: only A3's is copied, A and A2 are mounted (as in Session D)
     sources: ["A", "A2", "A3"]
-    required_secrets: [MISTRAL_API_KEY]  # the one answer; nothing else
+    required_secrets: [MISTRAL_API_KEY]  # the two answers; nothing else
     scratch: true
     steps:
       - [index]                    # base's text index only, from the cache; no API key
       - [thumbs]                   # every page's thumbnail for the preview's cards; no API key
       # goldset c0216 (D69), the screenshot's question, typed at a steady speed; the preview is
       # timed first on the goldset's first 20 questions as typed (300 requests, no model call)
-      - [demo-record, --install, --question, "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment as of June 30, 2025?", --latency-goldset, data/eval/goldset.jsonl, --latency-n, "300"]
+      - [demo-record, --install, --question, "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment as of June 30, 2025?", --latency-goldset, data/eval/goldset.jsonl, --latency-n, "300", --unprepared]
     summary_files: [summary.json, summary.md, ledgers.json, results/demo/demo.gif, results/demo/demo_record.json, results/demo/preview_latency.json, results/demo/preview_latency.md]
     expected_hours: 0.8
     time_budget_hours: 2.0

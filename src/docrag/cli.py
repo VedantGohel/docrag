@@ -605,8 +605,8 @@ def gate_cmd(
         bool,
         typer.Option(
             "--record",
-            help="Cost the recording session (R) instead: one demo answer with the serving "
-            "default (D77), worst case -> data/kaggle/gate_record.json",
+            help="Cost the recording session (R) instead: two demo answers with the serving "
+            "default (D77, D80), worst case -> data/kaggle/gate_record.json",
         ),
     ] = False,
 ) -> None:
@@ -614,13 +614,14 @@ def gate_cmd(
     from docrag.gate import run_gate
 
     if record:
+        from docrag.demo_record import RECORDING_ANSWERS
         from docrag.eval.quota_plan import demo_cost_by_family
 
-        # the recording asks one question with the serving default; its previews make no
-        # model call
-        worst = demo_cost_by_family(load_config(base, [SERVE_CONFIG]))
+        # the recording asks one question with the serving default, and once more to time it
+        # without a prepared search; its previews and that search make no model call
+        worst = demo_cost_by_family(load_config(base, [SERVE_CONFIG]), questions=RECORDING_ANSWERS)
         res = run_gate(base, vision_arm=False, sweep=worst, out_name="gate_record.json")
-        t = Table(title="Gate before Session R: the recording's one answer")
+        t = Table(title="Gate before Session R: the recording's two answers")
         for col in ("check", "ok", "detail"):
             t.add_column(col, overflow="fold")
         for c in res["checks"]:
@@ -1007,10 +1008,18 @@ def demo_record_cmd(
     install: Annotated[
         bool, typer.Option(help="Install Chromium for Playwright and ffmpeg first (Kaggle)")
     ] = False,
+    unprepared: Annotated[
+        bool,
+        typer.Option(
+            help="Then ask the question once more without a prepared search, not recorded, to "
+            "compare the times: a second generator call"
+        ),
+    ] = False,
 ) -> None:
     """Serve the demo, time its search preview, then record it while one question is typed and
     answered: a GIF for the README (results/demo/demo.gif) of at most --max-mb, and when each
-    step happened (demo_record.json; D77, D79). One generator call; the previews cost nothing."""
+    step happened (demo_record.json; D77, D79, D80). One generator call, two with --unprepared;
+    the previews and the search prepared while typing cost nothing."""
     from docrag.demo_record import find_ffmpeg, record
     from docrag.demo_shot import DEFAULT_QUESTION, install_browser
     from docrag.eval.runner import load_goldset
@@ -1036,6 +1045,7 @@ def demo_record_cmd(
         latency_label=latency_label,
         max_bytes=int(max_mb * 1e6),
         ffmpeg=ffmpeg,
+        unprepared=unprepared,
     )
     gif, video = info["gif"], info["video"]
     console.print(
@@ -1044,6 +1054,9 @@ def demo_record_cmd(
         f"Enter to answer {video['enter_to_answer_s']} s in the recording; {video['meta']}",
         markup=False,
     )
+    if "unprepared" in info:
+        console.print("the same question with no prepared search:", markup=False)
+        console.print_json(json.dumps(info["unprepared"]))
     if "preview_latency" in info:
         console.print_json(json.dumps(info["preview_latency"]))
 

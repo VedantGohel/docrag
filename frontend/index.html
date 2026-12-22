@@ -133,7 +133,7 @@
   const $ = (id) => document.getElementById(id);
   const SVGNS = 'http://www.w3.org/2000/svg';
   const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const MIN_WORDS = 3, EVERY_MS = 250, N_PAGES = 5;
+  const MIN_WORDS = 3, EVERY_MS = 250, PAUSE_MS = 400, N_PAGES = 5;
   const MOVE_MS = 200, EASE = 'cubic-bezier(.2,.7,.2,1)';   // all of a preview's motion, together
   const LABEL_PREVIEW = 'best match so far (search only)', LABEL_CITED = 'cited by the answer';
   const EXAMPLES = [
@@ -145,6 +145,7 @@
   const previewCache = new Map();          // normalized query -> /retrieve response
   let mode = 'idle';                       // idle | preview | answering | answer
   let preview = null;                      // the last preview shown
+  let asked = '', askSeq = 0;              // the last question asked (its key), and how many so far
   let current = { elements: [], active: null, ctx: null };
   let viewSeq = 0, viewShown = 0, viewBusy = 0;
 
@@ -166,7 +167,7 @@
 
   for (const ex of EXAMPLES) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = ex;
-    b.onclick = () => { $('q').value = ex; onlyKey = null; lastSent = -Infinity; wanted = ex; pump(); ask(ex); };
+    b.onclick = () => { $('q').value = ex; ask(ex); };
     $('examples').appendChild(b);
   }
 
@@ -175,7 +176,7 @@
   // ends on always gets its own. A request is never cancelled by the next key: its result shows
   // even if the text has moved on, unless a newer one is already on the page.
   let wanted = '', inFlight = false, timer = null, lastSent = -Infinity;
-  let sentSeq = 0, shownSeq = 0, shownKey = '';
+  let sentSeq = 0, shownSeq = 0, shownKey = '', flightKey = '';
   let onlyKey = null;                      // after Enter: only the question's own preview may still show
   const words = (s) => s.trim().split(/\s+/).filter(Boolean).length;
   const keyOf = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -183,14 +184,31 @@
   $('q').addEventListener('input', () => {
     const q = $('q').value;
     if (mode === 'answer') { mode = 'preview'; shownKey = ''; $('answer').classList.add('stale'); performance.clearMarks('docrag:preview'); }
-    onlyKey = null;
+    onlyKey = null; clearTimeout(pause);
     if (words(q) < MIN_WORDS) {
       wanted = ''; shownSeq = sentSeq; shownKey = '';      // what is still on its way is too late
       $('previewnote').textContent = q.trim() ? `type ${MIN_WORDS} words or more` : '';
+      quiet();
       return;
     }
     wanted = q; pump(); quiet();           // never answers: Enter does
+    pause = setTimeout(prepare, PAUSE_MS);
   });
+
+  // ---- when the typing pauses, the server runs this text's full search ahead (POST /prepare) ----
+  // Reranking included, no model call. An answer to the same text then uses it; the server puts
+  // previews and answers first. If it fails, nothing is lost: the answer searches for itself.
+  let pause = null, prepared = '', canPrepare = true;
+  async function prepare() {
+    const question = $('q').value.trim();
+    if (!canPrepare || question === prepared) return;
+    prepared = question;
+    try {
+      const res = await fetch('/prepare', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question }) });
+      if (res.status === 409) canPrepare = false;          // this configuration would pay a model for it
+      else if (!res.ok && prepared === question) prepared = '';
+    } catch (_) { if (prepared === question) prepared = ''; }
+  }
 
   // a screen reader hears the preview the typing ends on, not every one on the way
   const quiet = () => $('previewnote').setAttribute('aria-busy', String(inFlight || wanted !== ''));
@@ -203,8 +221,8 @@
     if (inFlight) return;                  // pump runs again when it returns
     const wait = lastSent + EVERY_MS - performance.now();
     if (wait > 0) { timer = setTimeout(pump, wait); return; }
-    wanted = ''; inFlight = true; lastSent = performance.now();
-    loadPreview(q, key, ++sentSeq).finally(() => { inFlight = false; pump(); quiet(); });
+    wanted = ''; inFlight = true; flightKey = key; lastSent = performance.now();
+    loadPreview(q, key, ++sentSeq).finally(() => { inFlight = false; flightKey = ''; pump(); quiet(); });
   }
 
   const stillNews = (seq, key) => seq > shownSeq && (onlyKey === null || key === onlyKey);
@@ -232,23 +250,26 @@
     shownSeq = seq;
     if (key === shownKey) return;          // already on the page
     shownKey = key;
-    renderPreview(d, cached);
+    renderPreview(key, d, cached);
     const best = d.pages[0];
     performance.mark('docrag:preview', { detail: { q: d.q, best: best ? `${best.doc_id} p${best.page}` : null, latency_ms: d.latency_ms, cached } });
   }
 
-  function renderPreview(d, cached) {
+  function renderPreview(key, d, cached) {
     preview = d;
     $('previewwrap').hidden = false;
     $('previewnote').textContent = d.pages.length
-      ? `· ${d.pages.length} pages · ${cached ? 'cached' : Math.round(d.latency_ms) + ' ms'} · no answer yet`
+      ? `· ${d.pages.length} pages · ${cached ? 'cached' : Math.round(d.latency_ms) + ' ms'} · search only`
       : '· no matching page';
     renderCards(d.pages);
-    if (mode !== 'answering' && mode !== 'answer') {
-      mode = 'preview';
-      $('viewnote').hidden = true;
-      if (d.pages.length) showPreviewPage(d.pages[0]);
+    if (mode === 'answer') {               // after the answer: it changes nothing but the comparison
+      if (key === asked) compare();
+      return;
     }
+    if (mode === 'answering' && key !== asked) return;     // the next question, typed meanwhile
+    if (mode !== 'answering') mode = 'preview';
+    $('viewnote').hidden = true;
+    if (d.pages.length) showPreviewPage(d.pages[0]);
   }
 
   // Cards that stay where they are are not touched, so updates that arrive close together do not
@@ -300,12 +321,14 @@
 
   function showPreviewPage(p) {
     $('pages').innerHTML = '';
-    const boxes = p.element ? [{ bbox: p.element.bbox, cls: 'preview', label: LABEL_PREVIEW }] : [];
+    const boxes = p.element ? [{ bbox: p.element.bbox, cls: 'preview', label: p.rank === 1 ? LABEL_PREVIEW : `match ${p.rank} (search only)` }] : [];
     showPage(p.doc_id, p.page, boxes, `${p.doc_id} · page ${p.page} · search preview`);
   }
 
   // ---- the answer (POST /query, streamed): only on Enter / Ask ----
   $('form').addEventListener('submit', (e) => { e.preventDefault(); const q = $('q').value.trim(); if (q) ask(q); });
+
+  const busyAsking = (on) => { $('go').disabled = on; for (const b of $('examples').children) b.disabled = on; };
 
   function resetAnswer() {
     $('answer').textContent = ''; $('answer').classList.remove('refusal', 'stale'); $('chips').innerHTML = '';
@@ -315,9 +338,18 @@
   }
 
   async function ask(question) {
-    clearTimeout(timer); wanted = ''; onlyKey = keyOf(question); quiet();   // the answer comes first now
+    if ($('go').disabled) return;          // one at a time
+    clearTimeout(timer); clearTimeout(pause);
     for (const s of STEPS) performance.clearMarks(`docrag:${s}`);
-    mark('enter'); resetAnswer(); mode = 'answering'; $('go').disabled = true; $('stage').textContent = 'sending…';
+    mark('enter'); resetAnswer(); mode = 'answering'; askSeq++; busyAsking(true); $('stage').textContent = 'sending…';
+    // Of the previews only the question's own still shows: the server's first search stage is the
+    // same for both, so asking for it costs the answer no time. The last answer's box goes now.
+    const key = asked = onlyKey = keyOf(question);
+    viewShown = ++viewSeq;                 // a page that is still loading was for an earlier text
+    if (shownKey === key && preview.pages.length) showPreviewPage(preview.pages[0]);
+    else clearBoxes();
+    wanted = words(question) >= MIN_WORDS && shownKey !== key && flightKey !== key ? question : '';
+    lastSent = -Infinity; pump(); quiet();
     try {
       const res = await fetch('/query', { method: 'POST', headers: { 'content-type': 'application/json', 'accept': 'text/event-stream' }, body: JSON.stringify({ question, stream: true }) });
       // a request the server could not serve says why (D70): FastAPI puts it in "detail"
@@ -325,7 +357,7 @@
       await readSSE(res, onEvent);
       if (!$('meta').textContent && !$('err').textContent) $('err').textContent = 'the answer stream ended without an answer';
     } catch (e) { $('err').textContent = String(e); }
-    finally { $('go').disabled = false; if (mode === 'answering') mode = 'answer'; }
+    finally { busyAsking(false); if (mode === 'answering') mode = 'preview'; }   // no answer came
   }
 
   async function readSSE(res, handler) {
@@ -348,8 +380,11 @@
 
   function onEvent(ev, d) {
     if (ev === 'status') { mark('request-received'); $('stage').textContent = d.stage === 'retrieving' ? 'retrieving context…' : 'generating answer…'; }
-    else if (ev === 'retrieved') { renderContext(d.context, []); mark('retrieval-done'); }
-    else if (ev === 'answer_delta') { $('answer').textContent += d.text; mark('first-text'); }
+    else if (ev === 'retrieved') { renderContext(d.context, []); mark('retrieval-done', { search: d.search, context: d.context.map((c) => [c.chunk_id, c.score]) }); }
+    else if (ev === 'answer_delta') {      // as the model writes it; reset: the reply broke off and starts again
+      $('answer').textContent = (d.reset ? '' : $('answer').textContent) + d.text;
+      if (d.text) mark('first-text');
+    }
     else if (ev === 'answer') finish(d);
     else if (ev === 'error') { $('err').textContent = d.error; $('stage').textContent = ''; }  // D70
     else if (ev === 'done') $('stage').textContent = '';
@@ -359,7 +394,7 @@
     mode = 'answer';
     $('answer').textContent = d.answer; if (d.is_refusal) $('answer').classList.add('refusal');
     current.elements = d.cited_elements;
-    $('meta').textContent = `${took(d.latency_ms)} (search ${took(d.retrieve_ms)}, model ${took(d.generate_ms)}) · $${d.cost_usd.toFixed(4)} · ${d.citations.length} citation(s), ${d.ungrounded_citations.length} ungrounded · run ${d.run_hash}`;
+    $('meta').textContent = `${took(d.latency_ms)} (${searchTime(d)}, model ${took(d.generate_ms)}) · $${d.cost_usd.toFixed(4)} · ${d.citations.length} citation(s), ${d.ungrounded_citations.length} ungrounded · run ${d.run_hash}`;
     const chips = $('chips'); chips.innerHTML = '';
     for (const el of d.cited_elements) {
       const c = document.createElement('span'); c.className = 'chip'; c.textContent = el.element_id; c.title = el.text_preview;
@@ -367,20 +402,29 @@
     }
     for (const u of d.ungrounded_citations) { const c = document.createElement('span'); c.className = 'chip ungrounded'; c.textContent = u; c.title = 'cited but not in the retrieved context'; chips.appendChild(c); }
     renderContext(null, d.citations);
-    const best = preview && preview.pages.length ? preview.pages[0] : null;
-    if (d.cited_elements.length) {
-      const el = d.cited_elements[0];
-      if (best && keyOf(preview.q) === keyOf($('q').value)) {
-        const same = best.doc_id === el.doc_id && best.page === el.page;
-        note(same
-          ? `The answer cites the search preview's best match, ${el.doc_id} page ${el.page}.`
-          : `The answer cites ${el.doc_id} page ${el.page}. The search preview's best match was ${best.doc_id} page ${best.page}: the answer reranks the candidates before it cites.`);
-      }
-      showElement(el);
+    const { latency_ms, retrieve_ms, search, search_ms, generate_ms, model } = d;
+    mark('answer-shown', { latency_ms, retrieve_ms, search, search_ms, generate_ms, model });
+    compare();
+    if (d.cited_elements.length) showElement(d.cited_elements[0]);
+  }
+
+  // what the answer waited for, and what had been done before the question was asked
+  function searchTime(d) {
+    if (d.search === 'ready') return `search done while typing, ${took(d.search_ms)}`;
+    if (d.search === 'joined') return `search ${took(d.retrieve_ms)} of ${took(d.search_ms)}, begun while typing`;
+    return `search ${took(d.retrieve_ms)}`;
+  }
+
+  // the answer's page against the best match of the question's own preview
+  function compare() {
+    const p = previewCache.get(asked), best = p && p.pages[0], el = current.elements[0];
+    if (!el) {
+      note(`The answer cites no page region.${best ? ` The search preview's best match was ${best.doc_id} page ${best.page}.` : ''}`);
     } else if (best) {
-      note('The answer has no grounded citation to draw; the page shown is still the search preview.');
+      note(best.doc_id === el.doc_id && best.page === el.page
+        ? `The answer cites the search preview's best match, ${el.doc_id} page ${el.page}.`
+        : `The answer cites ${el.doc_id} page ${el.page}. The search preview's best match was ${best.doc_id} page ${best.page}: the answer reranks the candidates before it cites.`);
     }
-    mark('answer-shown', { latency_ms: d.latency_ms, retrieve_ms: d.retrieve_ms, generate_ms: d.generate_ms });
   }
 
   function took(ms) { return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`; }
@@ -416,6 +460,12 @@
       b.className = (e.doc_id === docId && e.page === page) ? 'active' : ''; b.onclick = () => showCitedPage(e.doc_id, e.page); pagesBox.appendChild(b);
     }
     showPage(docId, page, boxes, `${docId} · page ${page}`);
+  }
+
+  function clearBoxes() {
+    const cur = document.querySelector('.viewer:not(.under)');
+    if (cur) { cur.dataset.look = '[]'; drawBoxes(cur, []); }
+    $('pages').innerHTML = '';
   }
 
   // ---- the page viewer: turns to a new page, or redraws the boxes on the same one ----
@@ -468,7 +518,8 @@
       r.setAttribute('class', bx.cls + (bx.draw && !REDUCED ? ' draw' : ''));
       r.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(r);
       if (bx.cls.includes('active')) {
-        if (REDUCED) mark('box-drawn'); else r.addEventListener('animationend', () => mark('box-drawn'), { once: true });
+        const mine = askSeq, drawn = () => { if (mine === askSeq) mark('box-drawn'); };
+        if (REDUCED) drawn(); else r.addEventListener('animationend', drawn, { once: true });
       }
       if (bx.label) {
         const l = document.createElement('div'); l.className = `box-label ${bx.cls.split(' ')[0]}${b.t < 0.05 ? ' inside' : ''}`; l.textContent = bx.label;

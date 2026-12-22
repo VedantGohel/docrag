@@ -5,8 +5,10 @@ session's definition."""
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +26,8 @@ def _mark(step: str, at_s: float, detail: Any = None) -> dict[str, Any]:
 
 
 def test_the_pages_marks_become_times_in_the_video() -> None:
-    app = {"latency_ms": 7750.0, "retrieve_ms": 3050.0, "generate_ms": 4690.0}
+    app = {"latency_ms": 7750.0, "retrieve_ms": 3050.0, "generate_ms": 4690.0, "search": "fresh"}
+    context = [["MSFT_2025:c1", 0.98], ["MSFT_2025:c2", 0.4]]
     p1 = {"q": "a b c", "best": "X_2024 p1", "latency_ms": 360.0, "cached": False}
     p2 = {"q": "a b c d", "best": "X_2024 p2", "latency_ms": 380.0, "cached": False}
     marks = [
@@ -32,7 +35,7 @@ def test_the_pages_marks_become_times_in_the_video() -> None:
         _mark("preview", 2.5, p2),
         _mark("enter", 9.0),
         _mark("request-received", 9.02),
-        _mark("retrieval-done", 12.07),
+        _mark("retrieval-done", 12.07, {"search": "fresh", "context": context}),
         _mark("first-text", 16.76),
         _mark("answer-shown", 16.78, app),
         _mark("box-drawn", 17.8),
@@ -48,9 +51,11 @@ def test_the_pages_marks_become_times_in_the_video() -> None:
         "box_drawn": 17.8,
     }
     assert got["enter_to_answer_s"] == 7.78 and got["app_reported"] == app
+    assert got["enter_to_first_text_s"] == 7.76 and got["context"] == context
     # an answer without a grounded citation draws no box
     assert dr.on_video(marks[:-1], 1000.0)["timeline_s"]["box_drawn"] is None
-    assert dr.on_video([], 1000.0)["enter_to_answer_s"] is None
+    empty = dr.on_video([], 1000.0)
+    assert empty["enter_to_answer_s"] is empty["enter_to_first_text_s"] is empty["context"] is None
 
 
 def test_the_recorder_reads_the_marks_the_page_makes() -> None:
@@ -184,6 +189,107 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     ).read_text(encoding="utf-8")
 
 
+CONTEXT = [["MSFT_2025:c1", 0.98], ["MSFT_2025:c2", 0.4]]
+PARTS = {
+    "latency_ms": 7700.0,
+    "retrieve_ms": 3000.0,
+    "search": "fresh",
+    "search_ms": 3000.0,
+    "generate_ms": 4700.0,
+    "model": {"output_tokens": 84, "first_token_ms": 600.0},
+}
+
+
+@contextmanager
+def _answering(events: list[tuple[str, dict[str, Any]]], asked: list[Any]) -> Iterator[str]:
+    """A server whose /query streams these events."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            asked.append(
+                (self.path, json.loads(self.rfile.read(int(self.headers["content-length"]))))
+            )
+            self.send_response(200)
+            self.end_headers()
+            for name, data in events:
+                self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_comparison_asks_the_same_words_as_a_text_the_server_has_not_seen() -> None:
+    context = [{"chunk_id": c, "score": s, "rank": i} for i, (c, s) in enumerate(CONTEXT)]
+    reply = {**PARTS, "answer": "$50,567 million", "citations": ["x"], "cost_usd": 0.0004}
+    events = [
+        ("status", {"stage": "retrieving"}),
+        ("retrieved", {"context": context}),
+        ("answer_delta", {"text": "", "reset": True}),
+        ("answer_delta", {"text": "$50,567 million"}),
+        ("answer", reply),
+        ("done", {}),
+    ]
+    asked: list[Any] = []
+    with _answering(events, asked) as url:
+        got = dr.ask_unprepared(url, "What is the total?", CONTEXT)
+        other = dr.ask_unprepared(url, "What is the total?", [*CONTEXT[:1], ["MSFT_2025:c2", 0.41]])
+        third = dr.ask_unprepared(url, "What is the total?", CONTEXT[::-1])
+    assert asked[0] == ("/query", {"question": "What  is the total?", "stream": True})
+    assert got["same_context"] is True and got["largest_score_difference"] == 0
+    assert other["same_context"] is third["same_context"] is False
+    assert other["largest_score_difference"] == pytest.approx(0.01)
+    assert third["largest_score_difference"] is None  # not the same items: nothing to compare
+    assert got["app_reported"] == PARTS
+    assert 0 <= got["request_to_first_text_s"] <= got["request_to_answer_s"] < 5
+    assert (got["answer"], got["citations"], got["cost_usd"]) == ("$50,567 million", ["x"], 0.0004)
+
+    failed = [("error", {"status": 502, "error": "the model call failed"}), ("done", {})]
+    with (
+        _answering(failed, asked) as url,
+        pytest.raises(RuntimeError, match="the model call failed"),
+    ):
+        dr.ask_unprepared(url, "What is the total?", CONTEXT)
+
+
+def test_a_failed_comparison_keeps_the_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @contextmanager
+    def served(
+        port: int, arm: str | None, ready_timeout_s: float, warm_up: bool = False
+    ) -> Iterator[Any]:
+        yield "http://127.0.0.1:1", {"ready": True, "run_hash": "abc123", "warm_up_s": 1.0}
+
+    calls: list[Any] = []
+
+    def ask(url: str, question: str, context: Any) -> dict[str, Any]:
+        calls.append((question, context))
+        if len(calls) == 1:
+            raise RuntimeError("no answer: the spend ceiling is reached")
+        return {"same_context": True}
+
+    video = {"start_s": 1.0, "end_s": 9.0, "context": CONTEXT}
+    gif = {"fps": 12, "width": 960, "bytes": 5, "tried": []}
+    monkeypatch.setattr(ds, "served", served)
+    monkeypatch.setattr(dr, "record_video", lambda url, q, webm: video)
+    monkeypatch.setattr(dr, "to_gif", lambda *a: gif)
+    monkeypatch.setattr(dr, "ask_unprepared", ask)
+    info = dr.record(tmp_path, "a b c", unprepared=True)
+    assert info["unprepared"] == {"error": "no answer: the spend ceiling is reached"}
+    assert info["gif"]["bytes"] == 5 and info["video"] == video
+    assert dr.record(tmp_path, "a b c", unprepared=True)["unprepared"] == {"same_context": True}
+    assert "unprepared" not in dr.record(tmp_path, "a b c")  # only when asked for: it is paid
+    assert calls == [("a b c", CONTEXT)] * 2
+
+
 def test_a_gif_that_does_not_fit_leaves_the_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -208,7 +314,8 @@ def test_a_gif_that_does_not_fit_leaves_the_record(
 
 def test_the_recording_session_is_minimal_and_types_c0216() -> None:
     """Session R (D77): base's text index, the thumbnails, then one recording of the serving
-    default answering goldset c0216; one key, its own output."""
+    default answering goldset c0216, and one more answer to compare the times (D80); one key,
+    its own output."""
     cfg = load_remote_config()
     r = cfg.session("R")
     assert [s[0] for s in r.steps] == ["index", "thumbs", "demo-record"]
@@ -217,6 +324,7 @@ def test_the_recording_session_is_minimal_and_types_c0216() -> None:
     assert rec[rec.index("--question") + 1] == cfg.session("D").steps[1][3]
     assert rec[rec.index("--latency-goldset") + 1] == "data/eval/goldset.jsonl"
     assert int(rec[rec.index("--latency-n") + 1]) > 0 and "--install" in rec
+    assert "--unprepared" in rec and dr.RECORDING_ANSWERS == 2  # what `docrag gate --record` costs
     assert {"index", "thumbs"} <= runner.KEYLESS_COMMANDS  # those two steps get no key
     assert r.required_secrets == ["MISTRAL_API_KEY"] and r.gpu and r.scratch
     assert r.sources == ["A", "A2", "A3"] and not r.page_sources

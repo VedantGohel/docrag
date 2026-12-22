@@ -6,39 +6,47 @@ given), then:
 1. times the search preview on the served index (``docrag.preview_latency``: the typing
    prefixes of the given questions; no model call) -> ``preview_latency.{json,md}``;
 2. records headless Chromium (Playwright's video) while it types the question at a steady speed,
-   without stops, as the page's previews follow it; it presses Enter once the whole question's
-   preview shows, and holds on the answer's cited region;
+   without stops, as the page's previews follow it; it presses Enter a fixed second after the last
+   key, whatever the server has done by then, and holds on the answer's cited region;
 3. trims the video's start and end to the typing and the answer and converts it with ffmpeg into
    a GIF under the size limit, lowering the frame rate and the width until it fits ->
    ``demo.gif``. Nothing in between is cut or sped up.
 
 ``demo_record.json`` says what was shown and when (D79): each preview, and the six steps of the
 answer the page marks (Enter, request received, retrieval done, first text, answer shown, box
-drawn), next to the time the app reported for the same answer.
+drawn), next to the times the app reported for the same answer: what it waited for the search,
+how much of that search ran while the question was typed (D80), and the model.
 
-One answer is generated, so it costs one generator call; the previews cost nothing.
+One answer is generated, so it costs one generator call; the previews and the prepared search cost
+nothing. With ``unprepared`` the same question is asked once more without a prepared search, not
+recorded, to compare the two times: a second generator call.
 """
 
 from __future__ import annotations
 
 import functools
+import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from docrag.demo_shot import PAGE_JS, READY_JS
+from docrag.utils.logging import get_logger
+
+log = get_logger(__name__)
 
 MAX_GIF_BYTES = 8_000_000  # the README's limit for the animation
 VIEWPORT = (1280, 800)
 # (frames per second, width in pixels), tried in order until the GIF fits
 GIF_STEPS: tuple[tuple[int, int], ...] = ((12, 960), (10, 960), (10, 800), (8, 800), (8, 640))
 TYPE_DELAY_MS = 60  # between keystrokes, steady: a fast typist
-PAUSE_MS = 500  # between the whole question's preview and Enter
+PAUSE_MS = 1000  # between the last key and Enter: a fixed glance at the page, never a wait
 HOLD_MS = 2000  # on the cited region once it is drawn
 LEAD_S = 0.4  # of the ready page kept before the first keystroke
 STATUS_READY_JS = "() => document.getElementById('status').textContent.includes('ready')"
@@ -48,19 +56,17 @@ TIMELINE = {
     "enter": "docrag:enter",
     "request_received": "docrag:request-received",  # the server's first event is on the page
     "retrieval_done": "docrag:retrieval-done",  # search and reranking
-    "first_text": "docrag:first-text",  # the model's reply comes whole, then shows in pieces
+    "first_text": "docrag:first-text",  # the reply streams: the answer's first words
     "answer_shown": "docrag:answer-shown",
     "box_drawn": "docrag:box-drawn",
 }
-PREVIEWED_JS = (
-    f"(q) => performance.getEntriesByName('{PREVIEW_MARK}').some((m) => m.detail.q === q.trim())"
-)
 BOX_DRAWN_JS = f"() => performance.getEntriesByName('{TIMELINE['box_drawn']}').length > 0"
 MARKS_JS = (
     "() => performance.getEntriesByType('mark').filter((m) => m.name.startsWith('docrag:'))"
     ".map((m) => ({ name: m.name, epoch_ms: performance.timeOrigin + m.startTime,"
     " detail: m.detail }))"
 )
+RECORDING_ANSWERS = 2  # generator calls of a recording with ``unprepared``, at most
 LATENCY_KEYS = ("requests", "client_p50_ms", "client_p95_ms", "server_p50_ms", "server_p95_ms")
 
 
@@ -130,12 +136,68 @@ def on_video(marks: list[dict[str, Any]], t0_epoch_s: float) -> dict[str, Any]:
     timeline = {
         key: at(by_name[name]) if name in by_name else None for key, name in TIMELINE.items()
     }
-    enter, shown = timeline["enter"], timeline["answer_shown"]
+    enter = timeline["enter"]
+
+    def since_enter(step: str) -> float | None:
+        t = timeline[step]
+        return None if enter is None or t is None else round(t - enter, 2)
+
+    retrieved = by_name.get(TIMELINE["retrieval_done"], {}).get("detail") or {}
     return {
         "previews": [{**m["detail"], "at_s": at(m)} for m in marks if m["name"] == PREVIEW_MARK],
         "timeline_s": timeline,
-        "enter_to_answer_s": None if enter is None or shown is None else round(shown - enter, 2),
+        "enter_to_first_text_s": since_enter("first_text"),
+        "enter_to_answer_s": since_enter("answer_shown"),
         "app_reported": by_name.get(TIMELINE["answer_shown"], {}).get("detail"),
+        "context": retrieved.get("context"),  # [chunk id, score] of each item, in order
+    }
+
+
+def ask_unprepared(
+    url: str, question: str, context: list[Any] | None, timeout_s: float = 300
+) -> dict[str, Any]:
+    """The streamed answer to ``question`` when nothing was prepared for it, timed from the request
+    (D80). A second space after the first word makes it a text the server has not seen: no kept
+    search and no cached reply, while the models read the same words. ``same_context`` says
+    whether its search gave what the recorded question's gave: ids, order and scores."""
+    first, rest = question.split(" ", 1)
+    body = json.dumps({"question": f"{first}  {rest}", "stream": True}).encode()
+    req = urllib.request.Request(
+        f"{url}/query", data=body, headers={"content-type": "application/json"}
+    )
+    at: dict[str, float] = {}
+    events: dict[str, Any] = {}
+    event = ""
+    t0 = time.perf_counter()
+    with urllib.request.urlopen(req, timeout=timeout_s) as reply:
+        for raw in reply:
+            line = raw.decode("utf-8").strip()
+            if line.startswith("event:"):
+                event = line[6:].strip()
+            elif line.startswith("data:"):
+                data = json.loads(line[5:])
+                if event == "answer_delta" and not data.get("text"):
+                    continue
+                at.setdefault(event, round(time.perf_counter() - t0, 2))
+                events[event] = data
+    if "answer" not in events:
+        raise RuntimeError(f"no answer: {events.get('error', {}).get('error', 'the stream ended')}")
+    answer = events["answer"]
+    found = [[c["chunk_id"], c["score"]] for c in events["retrieved"]["context"]]
+    pairs = list(zip(found, context or [], strict=False))
+    same_ids = context is not None and [c for c, _ in found] == [c for c, _ in context]
+    parts = ("latency_ms", "retrieve_ms", "search", "search_ms", "generate_ms", "model")
+    return {
+        "request_to_first_text_s": at.get("answer_delta"),
+        "request_to_answer_s": at["answer"],
+        "app_reported": {k: answer[k] for k in parts},
+        "answer": answer["answer"],
+        "citations": answer["citations"],
+        "cost_usd": answer["cost_usd"],
+        "same_context": found == context,
+        "largest_score_difference": max((abs(a[1] - b[1]) for a, b in pairs), default=0.0)
+        if same_ids
+        else None,
     }
 
 
@@ -149,9 +211,10 @@ def record_video(
     hold_ms: int = HOLD_MS,
     answer_timeout_s: float = 300,
 ) -> dict[str, Any]:
-    """Type ``question`` at a steady speed while the page previews it, press Enter once the
-    whole question's preview shows, and hold on the answer; the video goes to ``out_webm``.
-    Times are seconds into the video, which is never sped up or cut inside."""
+    """Type ``question`` at a steady speed while the page previews it, press Enter ``pause_ms``
+    after the last key, and hold on the answer; the video goes to ``out_webm``. Nothing is waited
+    for before Enter, so what the page had ready by then is what a visitor would have. Times are
+    seconds into the video, which is never sped up or cut inside."""
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from playwright.sync_api import ViewportSize, sync_playwright
 
@@ -168,7 +231,6 @@ def record_video(
         start = time.time() - t0
         page.locator("#q").press_sequentially(question, delay=type_delay_ms)
         typed = time.time() - t0
-        page.wait_for_function(PREVIEWED_JS, arg=question, timeout=30_000)
         page.wait_for_timeout(pause_ms)
         page.keyboard.press("Enter")
         page.wait_for_function(READY_JS, timeout=answer_timeout_s * 1000)
@@ -203,6 +265,7 @@ def record_video(
     return {
         "start_s": round(start, 2),
         "typed_s": round(typed, 2),
+        "pause_before_enter_s": pause_ms / 1000,
         "end_s": round(end, 2),
         **on_video(marks, t0),
         "cited_box_drawn": drawn,
@@ -221,9 +284,11 @@ def record(
     max_bytes: int = MAX_GIF_BYTES,
     ffmpeg: str = "ffmpeg",
     ready_timeout_s: float = 900,
+    unprepared: bool = False,
 ) -> dict[str, Any]:
-    """Serve, time the preview (if ``latency_n``), record, convert; writes ``demo.webm``,
-    ``demo.gif``, ``demo_record.json`` and ``preview_latency.{json,md}`` to ``out_dir``."""
+    """Serve, time the preview (if ``latency_n``), record, ask once more (if ``unprepared``),
+    convert; writes ``demo.webm``, ``demo.gif``, ``demo_record.json`` and
+    ``preview_latency.{json,md}`` to ``out_dir``."""
     from docrag.demo_shot import served
     from docrag.offload.common import write_json
     from docrag.preview_latency import get_json, markdown, measure
@@ -249,9 +314,16 @@ def record(
             info["preview_latency"] = {k: lat[k] for k in LATENCY_KEYS}
         webm = out_dir / "demo.webm"
         video = record_video(url, question, webm)
+        info["video"] = video
+        if unprepared:
+            write_json(out_dir / "demo_record.json", info)
+            try:
+                info["unprepared"] = ask_unprepared(url, question, video.get("context"))
+            except Exception as e:  # the recording is what matters: keep it, say what failed
+                log.warning("the unprepared comparison failed: %s", e)
+                info["unprepared"] = {"error": str(e)}
     start = max(0.0, video["start_s"] - LEAD_S)
     duration = video["end_s"] - start
-    info["video"] = video
     # written before the conversion too: if no GIF fits, the record and demo.webm remain
     write_json(out_dir / "demo_record.json", info)
     gif = to_gif(ffmpeg, webm, out_dir / "demo.gif", start, duration, max_bytes)

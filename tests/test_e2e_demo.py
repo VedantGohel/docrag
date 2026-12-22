@@ -112,6 +112,7 @@ def _type_preview_enter(page, url: str) -> dict[str, object]:  # type: ignore[no
         "asked_before_enter": asked_before_enter,
         "previews": previews,
         "while_typing": while_typing,
+        "prepared": [u for u in requests if u.endswith("/prepare")],
         "answer_before_enter": answer_before_enter,
         "asked": [u for u in requests if u.endswith("/query")],
         "error": (page.text_content("#err") or "").strip(),
@@ -157,6 +158,9 @@ def test_type_preview_then_enter_ends_on_a_drawn_citation(demo_url: str) -> None
 
                 assert got["error"] == "" and got["answer"], got
                 assert len(got["asked"]) == 1, got["asked"]
+                # the search ran once, in the pause, and the answer used it (D80)
+                assert len(got["prepared"]) == 1, got["prepared"]  # type: ignore[arg-type]
+                assert "search done while typing" in str(got["meta"]), got["meta"]
                 assert "0 ungrounded" in str(got["meta"]) and got["chips"], got
                 assert got["cited_label"] == "cited by the answer", got
                 assert got["preview_boxes_left"] == 0 and got["note_shown"] is True, got

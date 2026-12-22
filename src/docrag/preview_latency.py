@@ -74,7 +74,9 @@ def measure(
     for q in queries[:warmup]:
         one(q, warm_get or get)
     before = get(f"{url}/metrics")
-    client = [one(queries[i % len(queries)]) for i in range(n)]
+    # The server remembers the last 32 searches (D80). Going on from the untimed ones, through more
+    # distinct queries than that, no timed preview is a remembered one.
+    client = [one(queries[(warmup + i) % len(queries)]) for i in range(n)]
     after = get(f"{url}/metrics")
     counted = int(after["previews"]) - int(before["previews"])
     if counted < n:

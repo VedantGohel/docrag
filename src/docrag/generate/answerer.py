@@ -3,12 +3,14 @@ structured answer with mandatory element_id citations."""
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Sequence
 
 from pydantic import BaseModel, Field
 
 from docrag.config import PipelineConfig
-from docrag.generate.llm import ImagePart, LLMClient, Message, TextPart, get_llm
+from docrag.generate.llm import ImagePart, LiveReply, LLMClient, Message, TextPart, get_llm
 from docrag.generate.prompts import get_prompt
 from docrag.index.chunking import Tokenizer
 from docrag.ingest.figures import load_png
@@ -23,6 +25,50 @@ class AnswerSchema(BaseModel):
     citations: list[str] = Field(default_factory=list)
     refused: bool = False
     reasoning: str = ""
+
+
+class AnswerText:
+    """The ``answer`` string of a structured reply, decoded while the reply still arrives (D80).
+
+    ``answer`` is the schema's first field, so its text comes before the citations. A reply that
+    starts any other way yields nothing here; the complete reply is parsed as always."""
+
+    _START = re.compile(r'\s*(?:```(?:json)?\s*)?\{\s*"answer"\s*:\s*"')
+
+    def __init__(self) -> None:
+        self._raw = ""
+        self._at: int | None = None  # of the first character not decoded yet
+        self._ended = False
+
+    def feed(self, piece: str) -> str:
+        """The answer's text that this piece completes."""
+        self._raw += piece
+        if self._ended:
+            return ""
+        if self._at is None:
+            m = self._START.match(self._raw)
+            if m is None:
+                return ""
+            self._at = m.end()
+        raw, i = self._raw, self._at
+        while i < len(raw):
+            if raw[i] == '"':
+                self._ended = True
+                break
+            n = 1
+            if raw[i] == "\\":  # an escape is decoded whole, a surrogate pair as one
+                n = 6 if raw[i + 1 : i + 2] == "u" else 2
+                if n == 6 and raw[i + 2 : i + 4].lower() in ("d8", "d9", "da", "db"):
+                    n = 12
+            if i + n > len(raw):
+                break
+            i += n
+        done, self._at = raw[self._at : i], i
+        try:
+            return str(json.loads(f'"{done}"', strict=False))
+        except ValueError:  # not valid JSON: leave it to the complete reply
+            self._ended = True
+            return ""
 
 
 def context_tag(item: RetrievedItem) -> str:
@@ -98,8 +144,10 @@ class Answerer:
         return None
 
     def answer(
-        self, question: str, items: Sequence[RetrievedItem]
+        self, question: str, items: Sequence[RetrievedItem], live: LiveReply | None = None
     ) -> tuple[Answer, list[RetrievedItem]]:
+        """The answer and the context it was given. ``live`` hears the raw reply as the model
+        writes it; the answer and its citations are taken from the complete reply only."""
         context, used, images = self.build_context(items)
         if not used:
             return Answer(
@@ -120,6 +168,7 @@ class Answerer:
             max_tokens=self.cfg.generation.max_output_tokens,
             temperature=self.cfg.generation.temperature,
             namespace="answer",
+            live=live,
         )
         parsed: AnswerSchema = resp.parsed
         return (

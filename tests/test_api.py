@@ -164,9 +164,9 @@ def test_the_reported_time_includes_the_retrieval(
         time.sleep(0.3)
         return real_retrieve(question)
 
-    def answer(question: str, items):  # type: ignore[no-untyped-def]
+    def answer(question: str, items, **live):  # type: ignore[no-untyped-def]
         time.sleep(0.1)
-        return real_answer(question, items)
+        return real_answer(question, items, **live)
 
     monkeypatch.setattr(routes.state.retriever, "retrieve", retrieve)
     monkeypatch.setattr(routes.state.answerer, "answer", answer)
@@ -194,8 +194,8 @@ def test_a_copied_context_tag_is_cited_and_drawn(
 
     real = routes.state.answerer.answer
 
-    def tagged(question: str, items):  # type: ignore[no-untyped-def]
-        ans, used = real(question, items)
+    def tagged(question: str, items, **live):  # type: ignore[no-untyped-def]
+        ans, used = real(question, items, **live)
         first = next(e for it in used for e in it.element_ids)
         return Answer(
             answer=ans.answer,
@@ -273,7 +273,7 @@ def test_a_failed_model_call_is_a_clear_error(
         "ceiling": SpendCeilingExceeded("mistral ceiling $8.00 reached"),
     }
 
-    def fail(question: str, items):  # type: ignore[no-untyped-def]
+    def fail(question: str, items, **live):  # type: ignore[no-untyped-def]
         raise errors[exc]
 
     monkeypatch.setattr(routes.state.answerer, "answer", fail)
@@ -292,7 +292,7 @@ def test_a_model_that_does_not_answer_times_out(
 
     monkeypatch.setenv("DOCRAG_ANSWER_TIMEOUT_S", "0.3")
 
-    def slow(question: str, items):  # type: ignore[no-untyped-def]
+    def slow(question: str, items, **live):  # type: ignore[no-untyped-def]
         time.sleep(1.5)
         raise AssertionError("never reached in time")
 
@@ -310,13 +310,111 @@ def test_a_bug_in_the_stream_is_reported_not_silent(
 ) -> None:
     import docrag.api.routes as routes
 
-    def broken(question: str, items):  # type: ignore[no-untyped-def]
+    def broken(question: str, items, **live):  # type: ignore[no-untyped-def]
         raise ValueError("a bug")
 
     monkeypatch.setattr(routes.state.answerer, "answer", broken)
     err = [d for ev, d in _stream(client, "Who is Bolt's auditor?") if ev == "error"]
     assert err and err[0]["status"] == 500 and "internal error" in str(err[0]["error"])
     assert "a bug" not in str(err[0]["error"])  # no internals to the page
+
+
+def test_the_answers_text_streams_while_it_is_written(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D80: the deltas are the answer's text as the model writes it, not the finished answer cut
+    into words; the citations are checked on the complete reply, in ``answer``."""
+    import docrag.api.routes as routes
+
+    question = "How many manufacturing plants does Bolt operate?"
+    events = _stream(client, question)
+    names = [ev for ev, _ in events]
+    deltas = [d for ev, d in events if ev == "answer_delta"]
+    answer = next(d for ev, d in events if ev == "answer")
+    assert "".join(str(d["text"]) for d in deltas) == answer["answer"] and len(deltas) > 1
+    assert not any("reset" in d or "citations" in d for d in deltas)
+    assert names.index("answer") > max(i for i, ev in enumerate(names) if ev == "answer_delta")
+    model = answer["model"]
+    assert isinstance(model, dict)
+    assert model["requests"] == 1 and model["cached"] is False
+    assert 0 <= float(str(model["first_token_ms"])) <= float(str(answer["generate_ms"])) + 1
+
+    # the same question again: a cached reply arrives whole, in one delta
+    again = _stream(client, question)
+    assert [d["text"] for ev, d in again if ev == "answer_delta"] == [answer["answer"]]
+    cached = next(d for ev, d in again if ev == "answer")
+    assert cached["model"] == {**model, "cached": True, "requests": 0, "first_token_ms": None}
+    assert (cached["answer"], cached["citations"]) == (answer["answer"], answer["citations"])
+
+    # a reply that breaks off and is asked again: the page is told to start over
+    real = routes.state.answerer.answer
+
+    def breaks_off(q: str, items, live):  # type: ignore[no-untyped-def]
+        live.sent()
+        live.got('{"answer": "Bolt op')
+        return real("Who is Bolt's auditor?", items, live=live)
+
+    monkeypatch.setattr(routes.state.answerer, "answer", breaks_off)
+    events = _stream(client, "Who audits Bolt?")
+    deltas = [d for ev, d in events if ev == "answer_delta"]
+    at = next(i for i, d in enumerate(deltas) if d.get("reset"))
+    assert "".join(str(d["text"]) for d in deltas[:at]) == "Bolt op"
+    answer = next(d for ev, d in events if ev == "answer")
+    assert "".join(str(d["text"]) for d in deltas[at:]) == answer["answer"]
+
+
+def test_a_question_prepared_while_it_was_typed(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D80: POST /prepare runs the served search and nothing else; the answer to the same text
+    uses it, and its context is the one an unprepared search gives."""
+    import docrag.api.routes as routes
+
+    question = "Who is Bolt's auditor?"
+    unprepared = client.post("/query", json={"question": question}).json()
+    assert unprepared["search"] == "fresh"
+    routes.state._search = None  # forget it, as a restart would
+    real_retrieve, real_answer = routes.state.retriever.retrieve, routes.state.answerer.answer
+    searched: list[str] = []
+    answered: list[str] = []
+
+    def retrieve(q: str) -> object:
+        searched.append(q)
+        time.sleep(0.2)
+        return real_retrieve(q)
+
+    def answer(q: str, items, **live):  # type: ignore[no-untyped-def]
+        answered.append(q)
+        return real_answer(q, items, **live)
+
+    monkeypatch.setattr(routes.state.retriever, "retrieve", retrieve)
+    monkeypatch.setattr(routes.state.answerer, "answer", answer)
+    before = client.get("/metrics").json()
+    t0 = time.perf_counter()
+    r = client.post("/prepare", json={"question": question})
+    assert r.status_code == 202 and r.json() == {"preparing": True}
+    assert time.perf_counter() - t0 < 0.15  # it does not wait for the search
+    while question not in routes.state.search._kept:
+        time.sleep(0.01)
+    after = client.get("/metrics").json()
+    assert answered == [] and after["requests"] == before["requests"]
+    assert after["spend_usd_total"] == before["spend_usd_total"]
+
+    prepared = client.post("/query", json={"question": question}).json()
+    assert searched == [question] and answered == [question]
+    assert prepared["search"] == "ready"
+    assert prepared["search_ms"] >= 190 and prepared["retrieve_ms"] < 100
+    assert prepared["context"] == unprepared["context"] and prepared["context"]
+    for key in ("answer", "citations", "cited_elements", "queries", "run_hash"):
+        assert prepared[key] == unprepared[key]
+    events = _stream(client, question)
+    assert next(d for ev, d in events if ev == "retrieved")["search"] == "ready"
+    assert searched == [question]
+
+    assert client.post("/prepare", json={"question": "hi"}).status_code == 422
+    monkeypatch.setattr(routes.state.search, "can_prepare", False)
+    r = client.post("/prepare", json={"question": "What was revenue in 2024?"})
+    assert r.status_code == 409 and "calls a model" in r.json()["detail"]
 
 
 def test_page_png_and_elements(client: TestClient) -> None:

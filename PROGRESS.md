@@ -1410,6 +1410,56 @@ Profile name: `cpu_api` (see `results/env.json`).
     evaluation code, which has its own timer.
   - **Session R again** at this commit, for a new GIF: the same session, gate and cost (one
     answer call).
+- **D80 (the search is prepared while the question is typed, and the answer streams;
+  2026-12-22)**
+  - **Why.** D79 showed that an answer waits about 3.1 s for search and reranking and 4.7 s for
+    the model. Both waits can be shorter without changing an answer.
+  - **The search starts before Enter.** When the typing pauses for 400 ms (3 words or more), the
+    page sends the text to `POST /prepare`. The server then runs the served retrieval, reranker
+    included, in the background (`docrag/api/search.py`).
+    - An answer to the same text uses that result, or waits for the rest of it if it is still
+      running. Any other text is searched as before.
+    - It is the same call on the same text, run earlier: same ids, order and scores. The tests
+      compare it with a retriever this code never touched, for pipelines A and C.
+    - One text is prepared at a time and the newest wins. It starts only while no preview or
+      answer runs. When one arrives, the reranker stops between two of its layers until that is
+      done, and for good if the text has changed.
+    - The last 32 searches are kept. A preview, a preparation and an answer to one text also
+      share their first stage (dense and BM25), so it runs once.
+    - It makes no model call. With a query transform, which would be one, nothing is prepared
+      and `/prepare` answers 409.
+  - **What it saves** is the time between the pause and Enter, no more. Enter 1 s after the last
+    key saves about half a second. A visitor who reads for 3 to 4 s before Enter does not wait
+    for the search at all.
+  - **The answer streams.** The model's reply is structured JSON. The provider can stream it with
+    the same request, prompt, schema and settings, so the answer's text now shows as it is
+    written. Before, the page got the finished answer cut into words.
+    - The reply is parsed, cached, metered and checked against the spend caps only when it is
+      complete, as before. The citations are checked and the box is drawn only then.
+    - A reply that breaks off is asked again like any failed call, and the page starts its text
+      over. A provider that refuses to stream gets the plain request.
+    - A streamed reply that reports no token usage is counted at its worst case.
+    - The evaluation does not stream and does not prepare: its path is unchanged.
+  - **The model's 4.7 s.** That call read 2,419 tokens and wrote 84, in one request without a
+    retry. How long the first token took was not measured. The page and the record now report it
+    (`model.first_token_ms`), so the next recording will show it.
+  - **The reported times.** `retrieve_ms` is what the answer waited for the search, and `search`
+    and `search_ms` say whether it was prepared and how long it took. The page's line says "search
+    done while typing" or "begun while typing".
+  - **The recorder** presses Enter 1 s after the last key, whatever the server has done by then.
+    It no longer waits for the last preview. With `--unprepared` it then asks the same question
+    once more without a prepared search, off camera, and records both times and whether the two
+    searches gave the same ids and scores.
+  - **Page fixes** found in a review of D79:
+    - The last answer's box and page no longer stay while the next question is answered.
+    - A page image still loading at Enter no longer turns in afterwards.
+    - An example gets its own preview, and a second click cannot start a second answer.
+    - The note under the title compares the citation with the question's own preview, not with
+      text typed since.
+    - A lower-ranked card is no longer labelled the best match.
+  - **Unchanged.** Models, prompts, `top_k`, the reranker and its precision, `serve.yaml`, run
+    ids, the official results and the evaluation code.
+  - **Session R** now makes two answer calls at most, and `docrag gate --record` costs two.
 
 ## Phase log
 

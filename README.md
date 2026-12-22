@@ -295,51 +295,62 @@ question does not wait for the embedder and reranker to load. The warm-up calls 
 
 ### The demo page
 
-The page at `/` previews the search while you type and answers only when you press Enter.
+The page at `/` previews the search while you type and answers only when you press Enter. The
+filing page takes most of the window; the question, the answer and its sources stand beside it.
 
-* **While you type.** After 3 words and a 300 ms pause, the page asks `GET /retrieve?q=`.
-  That runs only the served configuration's first stage (dense + BM25 fused with RRF over the
-  text index). It makes no reranker or model call, so it costs nothing. The page shows the top
-  5 candidate pages as thumbnails and outlines the best element with a dashed box labelled
-  "best match so far (search only)". A newer keystroke cancels the older request, and repeated
-  queries come from a cache.
+* **While you type.** From the third word on, the page asks `GET /retrieve?q=` about every
+  250 ms, and once more for the text you stop at. That runs only the served configuration's
+  first stage (dense + BM25 fused with RRF over the text index). It makes no reranker or model
+  call, so it costs nothing. The page shows the top 5 candidate pages as a strip of sheets and
+  outlines the best element with a dashed box labelled "best match so far (search only)". It
+  sends one request at a time, always for the newest text. A late result never replaces a newer
+  one, and repeated queries come from a cache.
+* **When you pause.** After 400 ms without a key, the page sends the text to `POST /prepare`,
+  which runs its full search, reranker included, in the background. It makes no model call. If
+  you then ask that text, the answer uses the finished search or waits for the rest of it; the
+  result is the same as without it. Previews and answers always go first.
 * **On Enter.** The page asks `/query` (the whole pipeline: reranker and answerer) and streams
-  the answer. The viewer turns to the cited page and draws a solid box labelled "cited by the
-  answer". If the answer cites a different page from the preview's best match, the page says
-  so: the answer reranks the candidates before it cites. It never answers on a pause.
+  the answer as the model writes it. When the answer is complete, its citations are checked, the
+  cited page settles in the viewer and a red box labelled "cited by the answer" is drawn on it.
+  Red means that and nothing else on the page. If the answer cites a different page from the
+  preview's best match, the page says so, and that the full search reranks the candidates if the
+  served configuration does. It never answers on a pause.
+* **The next question.** The last answer stays, dimmed and under "You asked: ...", while you type
+  the next question and the preview follows it. Typing the old question again brings the answer
+  and its box back.
+* **Sources.** Each one reads like "Microsoft, fiscal 2025 10-K, page 78"; choosing it brings its
+  page and box into view, and so does its sheet in the strip. Page numbers count the pages of the
+  PDF. Zoom with the buttons, with `+`, `-` and `0` when the page has the focus, with Ctrl and the
+  wheel, or with a double click. A source the answer names but was not given is listed as such and
+  never drawn.
+* **On a phone** (below 860 px) everything is in one column. The filing page comes right after the
+  answer and its sources, cut to the part with the box. On an upright phone a short answer and its
+  source fit on one screen; after a longer answer the source is the next thing below it. "Show the
+  whole page", or a tap on it, unfolds the rest and the zoom.
+* **Details**, closed at first, has the time from the request to the answer, the time waited for
+  the search and how much of it ran while you typed, the preview's and the model's time, the cost,
+  the element ids, the run hash and the passages the model was given.
 * **Thumbnails.** `docrag thumbs` writes a 300-px WebP of every page to
   `data/page_images/thumbs_w300/`. The API makes a missing one on first request and serves it
   with a long cache lifetime.
-* **Motion.** The cards flip in and settle, and the viewer turns the page. With
-  `prefers-reduced-motion` set, the page skips the animation.
+* **Motion.** A preview's changes take 200 ms together, and what did not change does not move.
+  The one longer moment is the cited page settling and its box being drawn, about a second; on a
+  phone the box is drawn when it comes into view. Only transforms, opacity and the filing page's
+  scroll position move. With `prefers-reduced-motion` set, the page skips all of it.
+* **Look.** Light and dark follow the system. The page has no framework, no build step and no
+  call to another host: `frontend/index.html` with its style, script and two fonts in
+  `frontend/assets/`. The fonts are Newsreader and Public Sans under the SIL Open Font License;
+  their licences are next to them.
 * **Tests.** `tests/test_api.py` checks `/retrieve` in stub mode, including that it makes no
   model call. CI's `e2e` job runs `tests/test_e2e_demo.py` in headless Chromium on the offline
-  sample: type, preview, pause (no answer), Enter, a grounded drawn citation. It also puts
-  `/retrieve`'s p50/p95 in stub mode in the job summary (`docrag preview-latency`); those
-  are the offline sample's numbers, not the real index's.
-* **The animation** at the top (`results/demo/demo.gif`, D77-D79). `docrag demo-record`
-  served the default with the warm-up on (78 s, no model call). It typed c0216 in three
-  phrases and waited for each phrase's preview. The previews' best matches:
-  - "In Microsoft's fiscal 2025 Form 10-K:": page 3 of that 10-K (its index);
-  - "... What is the total unearned revenue": page 78, the unearned-revenue table;
-  - the whole question: page 87 of the fiscal 2023 10-K, the same table two years earlier.
-
-  On Enter, the answer cites page 78, and the page notes that this differs from the preview's
-  best match. The run's record is `results/demo/demo_record.json`.
-* **Preview latency on the real index** (`results/demo/preview_latency.md`).
-  - What was timed: 300 previews, one at a time, of what the page asks while the goldset's
-    questions are typed (every prefix of three or more words). They cover the first 15
-    questions and part of the 16th.
-  - Where: on the Kaggle machine that served the demo (2 x T4), so there is no network time
-    in it.
-  - Client: p50 360 ms, p95 474 ms, max 527 ms. Server: p50 353 ms, p95 468 ms.
-
-![DocRAG demo screenshot: the answer $50,567 million, its cited table outlined on page 78](results/demo/demo.png)
-
-*The screenshot before the animation: one live answer from the serving default to goldset
-question c0216, taken in Session D at commit `d110f2b`. The answer, $50,567 million, matches
-the goldset. Its one citation, `MSFT_2025:p78:table1` (a gold element), is grounded and drawn
-on page 78 of Microsoft's fiscal 2025 10-K.*
+  sample: type, preview, pause (no answer), Enter, a grounded drawn citation. In the same job
+  `tests/test_demo_page.py` checks the timing of the requests, late results, the streamed answer
+  and the motion with a clock the test controls. In 11 states, from loading to error, it checks
+  the text contrast (WCAG AA, both themes) and that nothing overflows at 1440, 1024 and 390 px. It
+  also checks the keyboard and what a screen reader hears. `tests/test_served_search.py` checks
+  that a prepared search equals an unprepared one and gives way to previews and answers. The job
+  also puts `/retrieve`'s p50/p95 in stub mode in the job summary (`docrag preview-latency`);
+  those are the offline sample's numbers, not the real index's.
 
 ## Commands
 
@@ -370,7 +381,7 @@ on page 78 of Microsoft's fiscal 2025 10-K.*
 | `docrag serve` | FastAPI service + demo (serves `configs/serve.yaml` by default) |
 | `docrag thumbs [--width 300] [--workers 4] [--limit N]` | 300-px WebP page thumbnails for the demo's search preview (made once; existing ones are kept) |
 | `docrag preview-latency [--url U] [--n 200] [--goldset G]` | time the search preview (`/retrieve`) on a running server as the page asks it while someone types; p50/p95/max, no model call |
-| `docrag demo-record [--phrase P ...] [--latency-n N] [--install]` | serve the demo, time its search preview, then record it typing a question phrase by phrase and answering it: `results/demo/demo.gif` of at most 8 MB (one answer call; ffmpeg) |
+| `docrag demo-record [--question Q] [--latency-n N] [--unprepared] [--install]` | serve the demo, time its search preview, then record it while a question is typed and answered: `results/demo/demo.gif` of at most 8 MB, made of the browser's exact frames at 1440 px, a still of the answer (`demo_answered.png`), and when each step happened in `demo_record.json` (one answer call; a second with `--unprepared`, which times the same question without a prepared search; ffmpeg) |
 | `docrag sample` | Offline sample: three synthetic filings, stub models, no key |
 
 ## Headline results
@@ -523,7 +534,7 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
 ```
 configs/            base.yaml (Gemini paid tier + Mistral), base_paid.yaml, ablations/ (one factor each), corpus.yaml
 src/docrag/         config, schemas, status, ingest/, index/, retrieve/, generate/, eval/, api/, utils/
-frontend/index.html single-page demo
+frontend/           the demo page: index.html, assets/ (style, script, fonts with their licences)
 scripts/            bootstrap.ps1, run_ablations.py, smoke_pipeline_a.py
 tests/              unit + integration (stub models, synthetic corpus)
 docs/               METHODOLOGY.md, FINDINGS.md, DATASHEET.md

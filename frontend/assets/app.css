@@ -1,0 +1,340 @@
+/* DocRAG's demo page: a reading room for filings.
+   Things made of paper are white and square: the question slip and the filing pages. All else is
+   ink on the desk. There is one accent, --mark, and it means "cited by the answer" and nothing
+   else. Errors, focus and the search preview are ink. Motion is transform and opacity only. */
+
+@font-face {
+  font-family: Newsreader;
+  src: url("/assets/fonts/newsreader-latin.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Public Sans";
+  src: url("/assets/fonts/public-sans-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --desk: #e2e5df;
+  --desk-deep: #d3d8cf;
+  --ink: #171c18;
+  --ink-2: #475049;
+  --line: #b3bab0;
+  --field: #727b73;      /* the edge of the question's field: 3:1 on the desk */
+  --paper: #ffffff;
+  --paper-ink: #171c18;
+  --paper-ink-2: #5a635c;
+  --mark: #b8231c;       /* on paper: the box drawn on a filing page, and its label */
+  --mark-text: #a31d17;  /* on the desk */
+  --page-light: 1;
+  --shadow: 0 1px 2px rgb(23 28 24 / .22), 0 14px 34px -16px rgb(23 28 24 / .42);
+  --shadow-small: 0 1px 2px rgb(23 28 24 / .28);
+  --serif: Newsreader, "Iowan Old Style", Georgia, "Times New Roman", serif;
+  --sans: "Public Sans", "Franklin Gothic Book", "Segoe UI", system-ui, sans-serif;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --desk: #161a17;
+    --desk-deep: #242a25;
+    --ink: #e9ece5;
+    --ink-2: #a9b2a9;
+    --line: #3d463f;
+    --field: #6f7a70;
+    --paper: #20261f;
+    --paper-ink: #e9ece5;
+    --paper-ink-2: #a3aca3;
+    --mark-text: #ff6f62;
+    --page-light: .93;
+    --shadow: 0 1px 2px rgb(0 0 0 / .6), 0 18px 40px -16px rgb(0 0 0 / .8);
+    --shadow-small: 0 1px 2px rgb(0 0 0 / .6);
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; min-height: 100dvh;
+  background: var(--desk); color: var(--ink);
+  font: 400 15px/1.5 var(--sans);
+  font-variant-numeric: lining-nums;
+}
+.answer, dl, #ctx, .zoom { font-variant-numeric: lining-nums tabular-nums; }
+h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+button, textarea { font: inherit; color: inherit; border-radius: 0; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2.5px solid var(--ink); outline-offset: 3px; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: absolute; left: 16px; top: -60px; z-index: 10; padding: 10px 14px; background: var(--ink); color: var(--desk); }
+.skip:focus { top: 12px; }
+.noscript { padding: 24px; }
+
+/* ---- the question ---- */
+.wordmark { padding: 6px 0; font: 500 21px/1 var(--serif); letter-spacing: -.01em; color: var(--ink); text-decoration: none; }
+.wordmark:hover { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+.status { font-size: 13px; color: var(--ink-2); }
+
+.slip {
+  position: relative; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end;
+  background: var(--paper); color: var(--paper-ink); box-shadow: 0 0 0 1px var(--field), var(--shadow-small);
+}
+.slip:focus-within { outline: 2.5px solid var(--ink); outline-offset: 0; }
+.slip button:focus-visible { outline: 2px solid var(--desk); outline-offset: -5px; }
+.slip textarea {
+  display: block; width: 100%; resize: none; overflow: auto; field-sizing: content;
+  border: 0; background: none; outline: none; line-height: 1.4;
+}
+.slip textarea::placeholder { color: var(--paper-ink-2); opacity: 1; }
+.slip button { align-self: stretch; border: 0; background: var(--ink); color: var(--desk); font-weight: 600; }
+.slip button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+.slip button:disabled { background: none; color: var(--paper-ink-2); }
+.hint { font-size: 13.5px; color: var(--ink-2); }
+
+/* ---- opening: the question is the focus ---- */
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 24px; }
+.status { text-align: right; text-wrap: balance; }
+[data-view="open"] .top { padding: 20px clamp(20px, 5vw, 72px) 20px max(20px, 9vw); }
+[data-view="open"] .desk-left { position: relative; z-index: 1; width: min(720px, 100% - 40px); margin-left: max(20px, 9vw); padding: clamp(28px, 9vh, 104px) 0 64px; }
+[data-view="open"] h1 { font: 400 clamp(46px, 7vw, 92px)/.98 var(--serif); font-variation-settings: "opsz" 72; letter-spacing: -.028em; }
+[data-view="open"] #lede { margin-top: 20px; max-width: 50ch; font-size: 18px; color: var(--ink-2); text-wrap: pretty; }
+[data-view="open"] .slip { margin-top: 34px; }
+[data-view="open"] .slip textarea { padding: 19px 8px 19px 22px; font-size: 20px; max-height: 40vh; }
+[data-view="open"] .slip button { padding: 0 30px; font-size: 16px; }
+[data-view="open"] .skip { display: none; }
+[data-view="open"] .hint { margin-top: 12px; }
+[data-view="open"] .reply { display: none; }
+.examples { margin-top: 46px; }
+.examples h2 { font: 600 13.5px/1.4 var(--sans); color: var(--ink-2); }
+.examples ul { margin-top: 8px; border-top: 1px solid var(--line); }
+.examples li { border-bottom: 1px solid var(--line); }
+.examples button {
+  display: grid; grid-template-columns: minmax(0, 1fr) 20px; gap: 16px; align-items: center; width: 100%;
+  padding: 13px 0; border: 0; background: none; text-align: left; font: 400 19px/1.35 var(--serif);
+}
+.examples button svg { width: 18px; height: 10px; opacity: .45; transition: transform .16s var(--ease), opacity .16s; }
+.examples button:hover svg, .examples button:focus-visible svg { transform: translateX(4px); opacity: 1; }
+.examples button:hover span { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+
+/* cover pages of the filings searched, lying on the desk behind the question */
+.pile { position: fixed; z-index: 0; right: 0; top: 68px; bottom: 0; width: 40vw; overflow: hidden; pointer-events: none; }
+.sheet { position: absolute; width: clamp(210px, 20vw, 300px); aspect-ratio: 612 / 792; background: #fff; box-shadow: var(--shadow); filter: brightness(var(--page-light)); }
+@media (prefers-color-scheme: dark) { .sheet { filter: brightness(.72); } }   /* the question outshines them */
+.sheet img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+[data-view="desk"] .pile { display: none; }
+
+/* ---- at work: question and answer on the left, the filing page takes the rest ---- */
+[data-view="desk"] .intro, [data-view="desk"] .examples { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+[data-view="desk"] .examples { display: none; }
+[data-view="desk"] .slip:focus-within { outline-width: 2px; }
+[data-view="desk"] .slip textarea { padding: 12px 12px 12px 14px; font-size: 15.5px; max-height: 12em; }
+[data-view="desk"] .slip button { align-self: end; margin: 6px 6px 6px 0; padding: 8px 14px; font-size: 14.5px; }
+[data-view="desk"] .slip button:focus-visible { outline-color: var(--ink); outline-offset: 2px; }
+[data-state="answered"] .slip button:not(:disabled), [data-state="refused"] .slip button:not(:disabled) { background: none; color: var(--paper-ink); }
+[data-view="desk"] .hint { margin-top: 14px; font-weight: 600; color: var(--ink); }
+[data-state="searching"] .hint, [data-state="writing"] .hint, [data-state="answered"] .hint, [data-state="refused"] .hint, [data-state="error"] .hint { display: none; }
+
+.reply { outline: none; }
+.preview-line { margin-top: 2px; font-size: 13.5px; color: var(--ink-2); min-height: 1.5em; }
+[data-state="searching"] .preview-line, [data-state="writing"] .preview-line, [data-state="answered"] .preview-line, [data-state="refused"] .preview-line, [data-state="error"] .preview-line { display: none; }
+
+.about { margin-top: 26px; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
+.stale .about { padding-top: 16px; border-top: 1px solid var(--line); }
+.about + .stage-line:empty + .answer { margin-top: 22px; }
+.about[hidden] + .stage-line:empty + .answer { margin-top: 32px; }
+
+.stage-line { font-size: 14.5px; font-weight: 600; }
+.stage-line:not(:empty) { margin-top: 26px; }
+.stage-line:not(:empty)::after { content: ""; display: block; width: 72px; height: 2px; margin-top: 10px; background: var(--ink); transform-origin: 0 50%; animation: pencil 1.5s var(--ease) infinite; }
+@keyframes pencil { 0% { transform: scaleX(0); opacity: 1; } 60% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+
+.answer { margin-top: 32px; font: 400 23px/1.36 var(--serif); font-variation-settings: "opsz" 28; white-space: pre-wrap; overflow-wrap: break-word; transform-origin: 0 0; }
+.answer:empty { display: none; }
+.answer[data-size="figure"] { font-size: clamp(36px, 3.3vw, 47px); line-height: 1.04; letter-spacing: -.022em; font-variation-settings: "opsz" 72; }
+.answer[data-size="phrase"] { font-size: 32px; line-height: 1.16; letter-spacing: -.012em; font-variation-settings: "opsz" 40; }
+.answer[data-size="text"] { font-size: 18.5px; line-height: 1.48; font-variation-settings: "opsz" 18; }
+[data-state="writing"] .answer { color: var(--ink-2); }
+/* the last answer, while the next question is typed: to be read, but not the matter at hand */
+.stale .answer, .stale .cite { color: var(--ink-2); }
+.stale .cite { font-weight: 400; }
+.stale .cite::before { border-color: var(--line); }
+.stale .cite svg, .stale ~ .viewnote, .stale .refused-note { display: none; }
+.refused-note { margin-top: 14px; color: var(--ink-2); }
+
+.cites { margin-top: 20px; }
+.cites li + li { margin-top: 2px; }
+.cite {
+  display: grid; grid-template-columns: 13px minmax(0, 1fr) 18px; gap: 11px; align-items: baseline; width: 100%;
+  padding: 6px 0; border: 0; background: none; text-align: left; font-size: 15.5px; font-weight: 600; line-height: 1.4;
+}
+.cite::before { content: ""; width: 13px; height: 9px; border: 2px solid var(--mark-text); }
+.cite[aria-current="true"]::before { background: var(--mark-text); }
+.cite svg { width: 18px; height: 10px; opacity: .6; transition: transform .16s var(--ease), opacity .16s; }
+.cite:hover svg, .cite:focus-visible svg, .cite[aria-current="true"] svg { opacity: 1; }
+.cite:hover span { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.cite small { font-size: inherit; font-weight: 400; color: var(--ink-2); }
+.uncited { display: block; overflow-wrap: anywhere; padding: 8px 0 8px 24px; font-size: 14px; color: var(--ink-2); }
+
+.viewnote { margin-top: 16px; font-size: 14px; color: var(--ink-2); text-wrap: pretty; }
+.failure { margin-top: 30px; }
+.failure-title { font: 400 28px/1.15 var(--serif); font-variation-settings: "opsz" 36; letter-spacing: -.01em; }
+.failure #err { margin-top: 10px; overflow-wrap: anywhere; }
+.failure button { margin-top: 16px; padding: 9px 16px; border: 1.5px solid var(--ink); background: none; font-weight: 600; }
+.failure button:hover { background: var(--ink); color: var(--desk); }
+
+details { margin-top: 18px; border-top: 1px solid var(--line); font-size: 13.5px; }
+summary { padding: 12px 0; font-weight: 600; color: var(--ink-2); cursor: pointer; width: fit-content; }
+summary:hover { color: var(--ink); }
+dl { display: grid; gap: 7px; }
+dl div { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 12px; }
+dt { color: var(--ink-2); }
+dd { overflow-wrap: anywhere; }
+.fine { margin-top: 12px; color: var(--ink-2); }
+details h3 { margin-top: 20px; font: 600 13.5px/1.4 var(--sans); }
+#ctx { padding-bottom: 28px; }
+#ctx li { margin-top: 12px; padding-left: 14px; border-left: 2px solid var(--line); color: var(--ink-2); }
+#ctx li.cited { border-left-color: var(--mark-text); }
+#ctx b { display: block; font-weight: 600; color: var(--ink); }
+#ctx p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+
+/* the closest pages: loose sheets while the search changes, squared up once the answer is there */
+.card { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; font-size: 12px; line-height: 1.32; color: var(--ink-2); }
+.card .thumb { position: relative; display: block; aspect-ratio: 612 / 792; background: #fff; box-shadow: var(--shadow-small); transform: rotate(var(--tilt, 0deg)); transition: transform .2s var(--ease); }
+.card img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; filter: brightness(var(--page-light)); }
+.card .thumb::after { content: ""; position: absolute; inset: -4px; border: 2px solid transparent; opacity: 0; transition: opacity .16s; }
+.card.best .thumb::after { border: 1.5px dashed var(--ink); opacity: 1; }
+.card.cited .thumb::after { border: 2.5px solid var(--mark-text); opacity: 1; }
+.card:hover .thumb { transform: translateY(-2px) rotate(var(--tilt, 0deg)); }
+.card .who { display: block; margin-top: 7px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .where { display: block; }
+.card[aria-current="true"] .who { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.card:nth-child(1) { --tilt: -1.1deg; }
+.card:nth-child(2) { --tilt: .9deg; }
+.card:nth-child(3) { --tilt: -.6deg; }
+.card:nth-child(4) { --tilt: 1.3deg; }
+.card:nth-child(5) { --tilt: -1deg; }
+[data-state="answered"] .card, [data-state="refused"] .card { --tilt: 0deg; }
+
+/* the filing page */
+.stage-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.stage-bar h2 { font: 600 14.5px/1.4 var(--sans); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stage-bar h2 span { margin-left: 8px; font-weight: 400; color: var(--ink-2); }
+.stage-bar h2 .is-cited { font-weight: 600; color: var(--mark-text); }
+.zoom { display: flex; flex: none; }
+.zoom button { min-width: 36px; height: 34px; padding: 0 8px; border: 0; background: none; color: var(--ink); font-weight: 600; font-size: 13.5px; }
+.zoom button:not(#zoomreset) { font-size: 19px; font-weight: 500; line-height: 1; }
+.zoom button:hover:not(:disabled) { background: var(--desk-deep); }
+.zoom button:disabled { color: var(--ink-2); opacity: .55; }
+.viewer-wrap { position: relative; }
+.viewer { position: relative; width: calc(min(100%, 1180px) * var(--zoom, 1)); margin-inline: auto; transform-origin: 50% 0; box-shadow: var(--shadow); background: #fff; color: #171c18; }
+.viewer.missing { aspect-ratio: 612 / 792; padding: 40px; filter: brightness(var(--page-light)); }
+.viewer.under { position: absolute; }
+.viewer img { display: block; width: 100%; height: auto; min-height: 200px; filter: brightness(var(--page-light)); }
+.empty { max-width: 34ch; color: var(--ink-2); }
+.unfold { display: none; }
+
+.box { position: absolute; pointer-events: none; scroll-margin: 56px 0; }
+.box.preview { margin: -5px; padding: 5px; box-sizing: content-box; border: 1.5px dashed rgb(23 28 24 / .75); }
+.box.cited { margin: -7px; padding: 7px; box-sizing: content-box; color: var(--mark); }
+.box.cited b { position: absolute; inset: 0; background: currentColor; opacity: .08; }
+.box.cited i { position: absolute; background: currentColor; }
+.box.cited i:nth-of-type(1) { left: 0; right: 0; top: 0; height: 3px; transform-origin: 0 50%; }
+.box.cited i:nth-of-type(2) { right: 0; top: 0; bottom: 0; width: 3px; transform-origin: 50% 0; }
+.box.cited i:nth-of-type(3) { left: 0; right: 0; bottom: 0; height: 3px; transform-origin: 100% 50%; }
+.box.cited i:nth-of-type(4) { left: 0; top: 0; bottom: 0; width: 3px; transform-origin: 50% 100%; }
+.box.cited:not(.active) i { opacity: .55; }
+/* at the right end: the line above a table or a paragraph usually stops short of it */
+/* an element that is the whole page: its lines stay on the paper, its label inside them */
+.box.whole.preview, .box.whole.cited { margin: 0; padding: 0; box-sizing: border-box; }
+.box-label { position: absolute; right: 0; bottom: 100%; padding: 4px 9px; font: 600 12.5px/1.35 var(--sans); white-space: nowrap; }
+.box.preview .box-label { right: -1.5px; bottom: calc(100% + 1.5px); background: #fff; color: #3d463f; font-weight: 500; filter: brightness(var(--page-light)); }
+.box.cited .box-label { background: var(--mark); color: #fff; }
+.box.to-left .box-label { left: 0; right: auto; }
+.box.whole .box-label { bottom: auto; top: 0; right: 0; }
+
+/* ---- wide enough for a desk ---- */
+@media (min-width: 860px) {
+  [data-view="desk"] {
+    display: grid; height: 100vh; height: 100dvh; overflow: hidden;
+    grid-template-columns: clamp(292px, 26.5vw, 404px) clamp(66px, 6.6vw, 96px) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr); column-gap: clamp(18px, 2vw, 32px);
+    padding-left: clamp(20px, 2vw, 32px);
+  }
+  [data-view="desk"] main { display: contents; }
+  [data-view="desk"] .top { grid-area: 1 / 1; padding: 16px 0 12px; }
+  [data-view="desk"] .desk-left { grid-area: 2 / 1; overflow: auto; margin: 0 -8px; padding: 6px 8px 28px; }
+  [data-view="desk"] .strip { grid-area: 1 / 2 / 3 / 3; padding: 67px 0 14px; }          /* level with the question */
+  .cards { display: grid; gap: clamp(8px, 1.6vh, 18px); }
+  .card .thumb { width: min(100%, calc((100vh - 372px) / 5 * 612 / 792)); }
+  /* 10 px to the left, so that the page's shadow is not cut off there */
+  [data-view="desk"] .stage { grid-area: 1 / 3 / 3 / 4; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; margin-left: -12px; }
+  .stage-bar { padding: 14px clamp(20px, 2.4vw, 40px) 10px 22px; border-bottom: 1px solid var(--line); }
+  /* the space over the page is for the label of a box at its top */
+  .viewer-wrap { overflow: auto; padding: 36px clamp(20px, 2.4vw, 40px) 56px 22px; outline-offset: -3px; }
+}
+@media (min-width: 860px) and (max-width: 1099px) {
+  .stage-bar h2 { white-space: normal; }
+  .stage-bar h2 span { display: block; margin-left: 0; }
+}
+
+@media (max-width: 1079px) { .pile { display: none; } }
+
+/* ---- one column ---- */
+@media (max-width: 859px) {
+  [data-view="open"] .desk-left { margin-inline: auto; padding-top: 5vh; }
+  [data-view="open"] #lede { font-size: 16.5px; }
+  [data-view="open"] .slip textarea { padding: 15px 6px 15px 16px; font-size: 17px; }
+  [data-view="open"] .slip button { padding: 0 20px; }
+  [data-view="open"] .top { padding-inline: 20px; }
+  .examples { margin-top: 34px; }
+  .examples button { font-size: 17.5px; }
+  [data-view="desk"] { padding: 0 20px 48px; }
+  [data-view="desk"] .top { padding: 18px 0 14px; }
+  [data-view="desk"] .slip textarea { font-size: 16px; }
+  .strip { margin-top: 26px; }
+  .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+  .stage { margin-top: 20px; }
+  .stage-bar h2 { white-space: normal; }
+  .stage-bar h2 span { display: block; margin-left: 0; }
+  /* The page is cut to the part with the box; its cut edges fade. It has the same height whatever
+     it shows, so that nothing below it jumps. Unfolded, the window scrolls over the whole page. */
+  .viewer-wrap { margin: 0 -20px; padding: 36px 20px 30px; height: clamp(250px, 40vh, 440px); height: clamp(250px, 40svh, 440px); overflow: hidden; cursor: zoom-in; mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 30px), transparent); }
+  .unfolded .viewer-wrap { height: auto; overflow: auto hidden; cursor: auto; mask-image: none; }
+  .viewer-wrap:has(> .empty) { height: auto; cursor: auto; mask-image: none; }
+  .viewer-wrap:has(> .empty) + .unfold { display: none; }
+  .viewer-wrap:empty + .unfold { visibility: hidden; }
+  .viewer-wrap:focus-visible { mask-image: none; }      /* it would cut off the focus ring */
+  .stale ~ #details { display: none; }                  /* here they would stand under the next question's pages */
+  .stage:not(.unfolded) .zoom { display: none; }
+  .unfold { display: block; width: 100%; min-height: 44px; padding: 10px 16px; border: 1px solid var(--field); background: none; font-size: 14px; font-weight: 600; }
+  .unfold:hover { background: var(--desk-deep); }
+  .cite svg { transform: rotate(90deg); }   /* the page is below it */
+  .answer[data-size="figure"] { font-size: 44px; }
+}
+@media (max-width: 599px) {               /* the page is small here: so are its marks */
+  .card { font-size: 11.5px; }
+  .viewer-wrap { padding: 24px 8px 30px; }
+  .box-label { font: 600 11px/1.1 var(--sans); padding: 1px 5px; }
+  .box.preview { margin: -2px; padding: 2px; border-width: 1px; }
+  .box.cited { margin: -3px; padding: 3px; }
+  .box.cited i:nth-of-type(odd) { height: 2px; }
+  .box.cited i:nth-of-type(even) { width: 2px; }
+}
+@media (max-width: 859px) and (min-width: 600px) {
+  [data-view="desk"] { padding-inline: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .card { --tilt: 0deg !important; }
+}
+@media (forced-colors: active) {
+  .slip { border: 1px solid; }
+  .box { forced-color-adjust: none; }
+}

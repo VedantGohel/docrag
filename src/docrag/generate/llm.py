@@ -24,7 +24,8 @@ import json
 import re
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -90,6 +91,48 @@ class LLMResponse:
     cached: bool = False
 
 
+class LiveReply:
+    """Follows one reply while the model writes it (``LLMClient.complete(live=...)``, D80).
+
+    ``text`` gets each piece of the raw reply as it arrives. ``restart`` is called when the pieces
+    so far are void, because the request is sent again after a failure in the middle. Nothing here
+    is final: the schema, the cache and the metering see only the complete reply, as without it.
+    A reply from the cache, or from a provider that is not streamed, brings no pieces."""
+
+    def __init__(
+        self, text: Callable[[str], None], restart: Callable[[], None] = lambda: None
+    ) -> None:
+        self._text = text
+        self._restart = restart
+        self._any = False
+        self._sent_at = 0.0
+        self.attempts = 0  # requests sent, the retries included
+        self.first_token_ms: float | None = None  # of the last request
+
+    def sent(self) -> None:
+        if self._any:
+            self._tell(self._restart)
+        self._any = False
+        self.first_token_ms = None
+        self.attempts += 1
+        self._sent_at = time.perf_counter()
+
+    def got(self, piece: str) -> None:
+        if not piece:
+            return
+        if self.first_token_ms is None:
+            self.first_token_ms = (time.perf_counter() - self._sent_at) * 1000.0
+        self._any = True
+        self._tell(self._text, piece)
+
+    @staticmethod
+    def _tell(listener: Callable[..., None], *args: str) -> None:
+        try:
+            listener(*args)
+        except Exception:  # a listener that went away never costs us a reply that is paid for
+            log.debug("a live reply's listener failed", exc_info=True)
+
+
 class LLMError(RuntimeError):
     pass
 
@@ -125,6 +168,10 @@ class ProviderHTTPError(LLMError):
     def __init__(self, message: str, status_code: int) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+class StreamRefused(LLMError):
+    """The endpoint refused a streamed request outright (HTTP 400 or 422, before any text)."""
 
 
 class ProviderUnavailable(LLMError):
@@ -182,6 +229,7 @@ class LLMClient:
         self._lock = threading.Lock()
         self._flights: dict[tuple[str, str], threading.Event] = {}
         self._flights_lock = threading.Lock()
+        self._streams = True  # until the endpoint refuses a streamed request (D80)
         self.rate_limit_headers: dict[
             str, str
         ] = {}  # of the latest reply, if the provider sends any
@@ -209,7 +257,10 @@ class LLMClient:
         temperature: float | None = None,
         namespace: str = "llm",
         use_cache: bool = True,
+        live: LiveReply | None = None,
     ) -> LLMResponse:
+        """One reply, from the cache or the provider. With ``live`` the request is streamed (the
+        same request otherwise) and ``live`` hears each piece; the result is the same."""
         max_tokens = max_tokens or self.cfg.max_tokens
         json_schema = _schema_dict(schema)
         messages = self._prepare_images(messages)
@@ -230,7 +281,15 @@ class LLMClient:
         )
         if not use_cache:
             return self._miss(
-                messages, system, schema, json_schema, max_tokens, temperature, namespace, None
+                messages,
+                system,
+                schema,
+                json_schema,
+                max_tokens,
+                temperature,
+                namespace,
+                None,
+                live,
             )
         # Single flight: identical requests in flight at the same time (parallel workers) are
         # sent once; the others wait and replay the reply from the cache, exactly like a
@@ -264,7 +323,15 @@ class LLMClient:
                     return self._replay(hit, schema, waited)
                 self.cache.count(namespace, hit=False)
                 resp = self._miss(
-                    messages, system, schema, json_schema, max_tokens, temperature, namespace, key
+                    messages,
+                    system,
+                    schema,
+                    json_schema,
+                    max_tokens,
+                    temperature,
+                    namespace,
+                    key,
+                    live,
                 )
                 resp.usage.wait_ms += waited * 1000.0
                 return resp
@@ -309,6 +376,7 @@ class LLMClient:
         temperature: float | None,
         namespace: str,
         key: str | None,
+        live: LiveReply | None = None,
     ) -> LLMResponse:
         """One paid request: reserve its worst-case cost, send it, cache it, settle the cost.
 
@@ -319,7 +387,9 @@ class LLMClient:
             what=f"{self.cfg.model} '{namespace}' request",
         )
         try:
-            resp = self._call_with_limits(messages, system, json_schema, max_tokens, temperature)
+            resp = self._call_with_limits(
+                messages, system, json_schema, max_tokens, temperature, live
+            )
         except BaseException:
             self.tracker.release(reservation)  # not served: nothing billed, nothing recorded
             raise
@@ -396,6 +466,7 @@ class LLMClient:
         json_schema: dict[str, Any] | None,
         max_tokens: int,
         temperature: float | None,
+        live: LiveReply | None = None,
     ) -> LLMResponse:
         """One provider call under the model's rate limits.
 
@@ -405,9 +476,11 @@ class LLMClient:
           ``limits.max_retries`` times, then ``RateLimitStop``;
         * exactly the configured model is used: there is no fallback to another model.
         """
+        request = (messages, system, json_schema, max_tokens, temperature)
         if self.cfg.provider == "stub":
-            return self._call(messages, system, json_schema, max_tokens, temperature)
+            return self._call(*request) if live is None else self._call_live(*request, live)
         limiter, lim, gate = self.limiter, self.cfg.limits, self.gate
+        refused: StreamRefused | None = None  # a streamed request was: this one goes without
         est = self._estimate_tokens(messages, system, max_tokens)
         waited = 0.0
         attempt = 0
@@ -423,7 +496,14 @@ class LLMClient:
             waited += w
             t0 = time.perf_counter()
             try:
-                resp = self._call(messages, system, json_schema, max_tokens, temperature)
+                if live is None:
+                    resp = self._call(*request)
+                else:
+                    resp = self._call_live(*request, live, stream=refused is None)
+            except StreamRefused as e:
+                gate.release(ok=False)  # refused before any text: nothing was served or billed
+                refused = e
+                continue
             except ProviderRateLimited as e:
                 gate.release(ok=False)
                 attempt += 1
@@ -455,6 +535,9 @@ class LLMClient:
                 gate.release(ok=False)
                 raise
             gate.release(ok=True)
+            if refused is not None:  # it was the streaming, not the question, that was refused
+                self._streams = False
+                log.warning("%s; asking without streaming from now on", refused)
             resp.usage.latency_ms = (time.perf_counter() - t0) * 1000.0
             resp.usage.wait_ms = waited * 1000.0
             limiter.settle(request_id, resp.usage.input_tokens, resp.usage.output_tokens)
@@ -467,7 +550,17 @@ class LLMClient:
         json_schema: dict[str, Any] | None,
         max_tokens: int,
     ) -> float:
-        """Upper bound of a request's cost, reserved against the spend ceilings before sending.
+        """Upper bound of a request's cost, reserved against the spend ceilings before sending."""
+        return price(self.cfg, *self._worst_case_tokens(messages, system, json_schema, max_tokens))
+
+    def _worst_case_tokens(
+        self,
+        messages: Sequence[Message],
+        system: str | None,
+        json_schema: dict[str, Any] | None,
+        max_tokens: int,
+    ) -> tuple[int, int]:
+        """The most input and output tokens a request can be billed for.
 
         Input: the UTF-8 bytes of every text (a token is at least one byte), the schema and
         the instruction that may carry it, a per-message allowance for the chat template, and
@@ -488,7 +581,7 @@ class LLMClient:
         output_tokens = max_tokens + self.cfg.reasoning_reserve_tokens
         if self.cfg.thinking == "budget" and self.cfg.thinking_budget:
             output_tokens = max(output_tokens, self.cfg.thinking_budget + 512)
-        return price(self.cfg, input_tokens, output_tokens)
+        return input_tokens, output_tokens
 
     def _note_rate_limit_headers(self, headers: Any) -> None:
         """Keep the provider's rate-limit headers of the latest reply (``rate_limit_headers``)
@@ -608,6 +701,26 @@ class LLMClient:
             return self._openai(messages, system, json_schema, max_tokens, temperature)
         raise LLMError(f"unknown provider {self.cfg.provider}")
 
+    def _call_live(
+        self,
+        messages: Sequence[Message],
+        system: str | None,
+        json_schema: dict[str, Any] | None,
+        max_tokens: int,
+        temperature: float | None,
+        live: LiveReply,
+        stream: bool = True,
+    ) -> LLMResponse:
+        """:meth:`_call`, streamed where the provider is; ``live`` hears each piece."""
+        live.sent()
+        if self.cfg.provider == "openai_compatible" and self._streams and stream:
+            return self._openai_stream(messages, system, json_schema, max_tokens, temperature, live)
+        resp = self._call(messages, system, json_schema, max_tokens, temperature)
+        if self.cfg.provider == "stub":  # in pieces, so the offline sample shows it too
+            for i in range(0, len(resp.text), 12):
+                live.got(resp.text[i : i + 12])
+        return resp
+
     def _anthropic(
         self,
         messages: Sequence[Message],
@@ -691,18 +804,88 @@ class LLMClient:
         max_tokens: int,
         temperature: float | None,
     ) -> LLMResponse:
+        client = self._get_openai_client()
+        kwargs = self._openai_request(messages, system, json_schema, max_tokens, temperature)
+        with self._openai_errors():
+            resp = self._openai_create(client, kwargs)
+        choice = resp.choices[0]
+        text = _content_text(choice.message.content)
+        return LLMResponse(
+            text=text, usage=_openai_usage(resp.usage), stop_reason=choice.finish_reason
+        )
+
+    def _openai_create(self, client: Any, kwargs: dict[str, Any]) -> Any:
+        """Send the request; the raw response also carries the provider's headers."""
+        raw_api = getattr(client.chat.completions, "with_raw_response", None)
+        if raw_api is None:  # test fakes
+            return client.chat.completions.create(**kwargs)
+        raw = raw_api.create(**kwargs)
+        self._note_rate_limit_headers(raw.headers)
+        return raw.parse()
+
+    def _openai_stream(
+        self,
+        messages: Sequence[Message],
+        system: str | None,
+        json_schema: dict[str, Any] | None,
+        max_tokens: int,
+        temperature: float | None,
+        live: LiveReply,
+    ) -> LLMResponse:
+        """The request of :meth:`_openai` plus ``stream: true``, read to its end (D80).
+
+        A reply that breaks off is a transient failure, retried like a lost connection, never a
+        short answer. One that ends in an error but was billed is returned and counted, as it is
+        without streaming. ``stream_options`` is not sent: Mistral puts the usage in the last chunk
+        anyway. Without any usage a complete reply is counted at the most it can have cost."""
+        import httpx
         import openai
 
         client = self._get_openai_client()
         kwargs = self._openai_request(messages, system, json_schema, max_tokens, temperature)
-        raw_api = getattr(client.chat.completions, "with_raw_response", None)
+        parts: list[str] = []
+        used: Any = None
+        finish: str | None = None
         try:
-            if raw_api is None:  # test fakes
-                resp = client.chat.completions.create(**kwargs)
-            else:  # same request; the raw response also carries the provider's headers
-                raw = raw_api.create(**kwargs)
-                self._note_rate_limit_headers(raw.headers)
-                resp = raw.parse()
+            with (
+                self._openai_errors(),
+                self._openai_create(client, {**kwargs, "stream": True}) as stream,
+            ):
+                for chunk in stream:
+                    used = getattr(chunk, "usage", None) or used
+                    for choice in chunk.choices[:1]:
+                        piece = _content_text(choice.delta.content)
+                        parts.append(piece)
+                        live.got(piece)
+                        finish = choice.finish_reason or finish
+        except ProviderHTTPError as e:
+            if e.status_code in (400, 422) and not parts:
+                raise StreamRefused(f"{e} (a streamed request)") from e
+            raise
+        except (httpx.HTTPError, openai.APIError, ValueError) as e:
+            # after the reply had begun; a ValueError is an event that is not JSON or not UTF-8
+            raise ProviderUnavailable(f"{self.cfg.model}: the reply broke off: {e}") from e
+        if finish is None or (finish == "error" and used is None):
+            raise ProviderUnavailable(f"{self.cfg.model}: the reply ended early ({finish})")
+        if used is None:
+            log.warning(
+                "%s sent no usage with a streamed reply: counted at its worst case", self.cfg.model
+            )
+            tokens_in, tokens_out = self._worst_case_tokens(
+                messages, system, json_schema, max_tokens
+            )
+            usage = Usage(input_tokens=tokens_in, output_tokens=tokens_out)
+        else:
+            usage = _openai_usage(used)
+        return LLMResponse(text="".join(parts), usage=usage, stop_reason=finish)
+
+    @contextmanager
+    def _openai_errors(self) -> Iterator[None]:
+        """The SDK's errors as this client's: what is retried, what stops the run."""
+        import openai
+
+        try:
+            yield
         except openai.RateLimitError as e:
             raise ProviderRateLimited(
                 f"{self.cfg.model} HTTP 429: {e.message}", _error_body(e), _retry_after(e)
@@ -719,18 +902,6 @@ class LLMClient:
             ) from e
         except openai.APIConnectionError as e:
             raise ProviderUnavailable(f"{self.cfg.model} connection error: {e}") from e
-        choice = resp.choices[0]
-        text = _content_text(choice.message.content)
-        u = resp.usage
-        cached = 0
-        if u is not None and getattr(u, "prompt_tokens_details", None) is not None:
-            cached = int(getattr(u.prompt_tokens_details, "cached_tokens", 0) or 0)
-        usage = Usage(
-            input_tokens=int(u.prompt_tokens or 0) if u else 0,
-            output_tokens=billed_output_tokens(u),
-            cache_read_tokens=cached,
-        )
-        return LLMResponse(text=text, usage=usage, stop_reason=choice.finish_reason)
 
     def _openai_request(
         self,
@@ -812,6 +983,17 @@ def _retry_after(e: Any) -> float | None:
     except (TypeError, ValueError):
         return None  # an HTTP-date form: fall back to the body hint / exponential backoff
     return None
+
+
+def _openai_usage(u: Any) -> Usage:
+    cached = 0
+    if u is not None and getattr(u, "prompt_tokens_details", None) is not None:
+        cached = int(getattr(u.prompt_tokens_details, "cached_tokens", 0) or 0)
+    return Usage(
+        input_tokens=int(u.prompt_tokens or 0) if u else 0,
+        output_tokens=billed_output_tokens(u),
+        cache_read_tokens=cached,
+    )
 
 
 def billed_output_tokens(u: Any) -> int:

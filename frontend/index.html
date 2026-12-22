@@ -3,436 +3,85 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>DocRAG Demo</title>
-<style>
-  :root {
-    --bg: #f6f5f1; --surface: #ffffff; --ink: #14130f; --ink-2: #5a584f; --ink-3: #8b8980;
-    --line: #e3e1d9; --accent: #2a78d6; --accent-ink: #ffffff; --warn: #eb6834; --good: #1baf7a;
-    --hl: rgba(42,120,214,.18); --hl-stroke: #2a78d6; --hl-active: rgba(235,104,52,.22); --hl-active-stroke: #eb6834;
-    --pv-fill: rgba(42,120,214,.07);
-    --radius: 12px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #171614; --surface: #1f1e1b; --ink: #f2f1ec; --ink-2: #c3c2b7; --ink-3: #8b8980; --line: #33322d;
-            --accent: #3987e5; --hl: rgba(57,135,229,.28); --hl-stroke: #3987e5; --pv-fill: rgba(57,135,229,.12); }
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; }
-  header { display: flex; align-items: baseline; gap: 14px; padding: 18px 24px 8px; }
-  header h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
-  header .sub { color: var(--ink-3); font-size: 13px; }
-  header .status { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
-  header .status b { color: var(--good); font-weight: 600; }
-  main { display: grid; grid-template-columns: minmax(360px, 5fr) minmax(360px, 6fr); gap: 18px; padding: 8px 24px 24px; height: calc(100% - 58px); }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } }
-  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; }
-  .panel-h { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
-  .panel-b { padding: 16px; overflow: auto; flex: 1; min-height: 0; }
-  form { display: flex; gap: 8px; }
-  input[type=text] { flex: 1; font: inherit; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); }
-  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
-  button { font: inherit; font-weight: 600; padding: 12px 18px; border-radius: 10px; border: none; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
-  button[disabled] { opacity: .5; cursor: wait; }
-  .hint { color: var(--ink-3); font-size: 12.5px; margin-top: 8px; }
-  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .examples button { background: transparent; color: var(--ink-2); border: 1px solid var(--line); padding: 6px 10px; font-weight: 500; font-size: 12.5px; }
-
-  /* search preview: page cards that flip in, slide to their new rank, then settle */
-  .preview { margin-top: 14px; }
-  .preview-h { display: flex; align-items: baseline; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--ink-3); min-height: 16px; }
-  .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 8px; perspective: 900px; }
-  .card { position: relative; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-2);
-          font: 500 11px var(--mono); overflow: hidden; text-align: left; transform-origin: 50% 50%;
-          transition: transform .38s cubic-bezier(.2,.7,.2,1), box-shadow .25s, border-color .25s; }
-  .card img { display: block; width: 100%; aspect-ratio: 612 / 792; object-fit: cover; object-position: top; background: #fff; }
-  .card span { display: block; padding: 4px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .card.best { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); color: var(--ink); }
-  .card.enter { animation: flipin .45s cubic-bezier(.2,.7,.2,1) both; }
-  .card.best.settle { animation: settle .7s ease-out; }
-  @keyframes flipin { from { transform: rotateY(-90deg); opacity: 0; } to { transform: rotateY(0); opacity: 1; } }
-  @keyframes settle { 0% { box-shadow: 0 0 0 2px var(--accent); } 50% { box-shadow: 0 0 0 7px rgba(42,120,214,.22); } 100% { box-shadow: 0 0 0 2px var(--accent); } }
-
-  .stage { font-family: var(--mono); font-size: 12px; color: var(--ink-3); margin: 14px 0 6px; min-height: 16px; }
-  .answer { font-size: 17px; line-height: 1.55; white-space: pre-wrap; min-height: 28px; transition: opacity .2s; }
-  .answer.refusal { color: var(--warn); }
-  .answer.stale { opacity: .45; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-  .chip { font-family: var(--mono); font-size: 12px; padding: 5px 9px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); background: transparent; cursor: pointer; }
-  .chip.active { background: var(--accent); color: var(--accent-ink); }
-  .chip.ungrounded { border-color: var(--warn); color: var(--warn); text-decoration: line-through; cursor: default; }
-  .meta { font-family: var(--mono); font-size: 12px; color: var(--ink-3); margin-top: 12px; }
-  details { margin-top: 16px; }
-  summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
-  .ctx { border-left: 3px solid var(--line); padding: 6px 10px; margin: 8px 0; font-size: 13px; color: var(--ink-2); }
-  .ctx b { color: var(--ink); font-family: var(--mono); font-size: 12px; }
-  .ctx.cited { border-left-color: var(--accent); }
-
-  /* page viewer: turns to a new page, draws the preview's dashed box or the answer's solid box */
-  .viewnote { margin: 12px 16px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink-2); font-size: 13px; }
-  #viewerwrap { perspective: 1600px; }
-  .viewer { position: relative; display: inline-block; max-width: 100%; transform-origin: 0 50%; }
-  .viewer.flip-out { animation: pageout .18s ease-in forwards; }
-  .viewer.flip-in { animation: pagein .32s cubic-bezier(.2,.7,.2,1); }
-  @keyframes pageout { to { transform: rotateY(70deg); opacity: .15; } }
-  @keyframes pagein { from { transform: rotateY(-70deg); opacity: .15; } to { transform: rotateY(0); opacity: 1; } }
-  .viewer img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
-  .viewer svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-  .viewer rect { fill: var(--hl); stroke: var(--hl-stroke); stroke-width: 3; rx: 4; }
-  .viewer rect.preview { fill: var(--pv-fill); stroke: var(--hl-stroke); stroke-width: 2.5; stroke-dasharray: 9 6; }
-  .viewer rect.cited.active { fill: var(--hl-active); stroke: var(--hl-active-stroke); }
-  .viewer rect.draw { stroke-dasharray: 5000; stroke-dashoffset: 5000; animation: draw .8s ease-out forwards; }
-  @keyframes draw { to { stroke-dashoffset: 0; } }
-  .box-label { position: absolute; transform: translateY(calc(-100% - 5px)); padding: 3px 8px; border-radius: 6px; font: 600 11.5px var(--sans); white-space: nowrap; pointer-events: none; }
-  .box-label.preview { background: var(--surface); color: var(--hl-stroke); border: 1.5px dashed var(--hl-stroke); }
-  .box-label.cited { background: var(--hl-active-stroke); color: #fff; }
-  /* a box at the very top of the page: its label goes inside it, where it cannot be clipped */
-  .box-label.inside { transform: translate(5px, 5px); }
-  .pages { display: flex; gap: 6px; align-items: center; margin-left: auto; }
-  .pages button { padding: 4px 9px; font-size: 12px; background: transparent; color: var(--ink-2); border: 1px solid var(--line); }
-  .pages button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-  .empty { color: var(--ink-3); font-size: 14px; }
-  .err { color: var(--warn); font-family: var(--mono); font-size: 12px; margin-top: 8px; }
-
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; }
-    .viewer rect.draw { stroke-dashoffset: 0; }
-    .viewer rect.preview.draw { stroke-dasharray: 9 6; }
-  }
-</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23fff' stroke='%23181d19' d='M3 1.5h10v13H3z'/%3E%3Cpath fill='none' stroke='%23b8231c' stroke-width='1.6' d='M5 7h6v4H5z'/%3E%3C/svg%3E">
+<link rel="preload" href="/assets/fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/public-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
 </head>
-<body>
-<header>
-  <h1>DocRAG</h1>
-  <span class="sub">ask a question about the 10-K corpus; every answer cites the exact page region it came from</span>
-  <span class="status" id="status">connecting…</span>
+<body data-view="open" data-state="idle" data-server="connecting">
+<a class="skip" href="#reply">Skip to the answer</a>
+
+<header class="top">
+  <a class="wordmark" href="/" aria-label="DocRAG, start again">DocRAG</a>
+  <p class="status" id="status" role="status">Connecting</p>
 </header>
+
 <main>
-  <section class="panel">
-    <div class="panel-h">Question</div>
-    <div class="panel-b">
-      <form id="form">
-        <input id="q" type="text" aria-label="Question" placeholder="e.g. What was Apple's total net sales in fiscal 2024?" autocomplete="off">
-        <button id="go" type="submit">Ask</button>
-      </form>
-      <div class="hint">The pages below follow your typing: a search preview, no answer model, no cost. Press Enter for the answer.</div>
-      <div class="preview" id="previewwrap" hidden>
-        <div class="preview-h"><span>search preview</span><span id="previewnote" aria-live="polite"></span></div>
-        <div class="cards" id="cards"></div>
-      </div>
-      <div class="examples" id="examples"></div>
-      <div class="stage" id="stage"></div>
-      <div class="answer" id="answer"></div>
-      <div class="chips" id="chips"></div>
-      <div class="meta" id="meta"></div>
-      <div class="err" id="err"></div>
-      <details id="ctxwrap"><summary>Retrieved context</summary><div id="ctx"></div></details>
+  <div class="desk-left" id="left">
+    <div class="intro">
+      <h1>Ask the filings</h1>
+      <p id="lede">Ask about a company’s 10-K and get the answer with its source marked on the filing page.</p>
     </div>
+
+    <form class="slip" id="form">
+      <label class="vh" for="q">Your question</label>
+      <textarea id="q" rows="1" maxlength="2000" autocomplete="off" spellcheck="false" enterkeyhint="go"
+        placeholder="Name a company and a fiscal year" aria-describedby="hint"></textarea>
+      <button id="go" type="submit" disabled>Ask</button>
+    </form>
+    <p class="hint" id="hint">The closest pages appear while you type. Press Enter or Ask for the answer.</p>
+
+    <section class="examples" id="examplewrap" aria-labelledby="exampletitle" hidden>
+      <h2 id="exampletitle">Or start with one of these</h2>
+      <ul id="examples"></ul>
+    </section>
+
+    <section class="reply" id="reply" aria-label="Answer" tabindex="-1">
+      <h2 class="vh">Answer</h2>
+      <p class="preview-line"><span id="previewnote"></span></p>
+      <p class="about" id="about" hidden></p>
+      <p class="stage-line" id="stage" role="status"></p>
+      <div class="answer" id="answer" aria-busy="false"></div>
+      <p class="refused-note" id="refusednote" hidden>The model found no answer in the pages it was given. If the question does not name a company and a fiscal year, add them.</p>
+      <ul class="cites" id="cites" aria-label="Sources"></ul>
+      <div class="failure" id="failure" hidden>
+        <p class="failure-title">No answer this time</p>
+        <p id="err"></p>
+        <button type="button" id="retry">Ask again</button>
+      </div>
+    </section>
+    <p class="viewnote" id="viewnote" hidden></p>
+    <details id="details" hidden>
+      <summary>Details</summary>
+      <dl id="meta"></dl>
+      <p class="fine">Page numbers count the pages of the PDF, not the number printed at the foot of the page.</p>
+      <h3>Passages the model was given</h3>
+      <ol id="ctx"></ol>
+    </details>
+  </div>
+
+  <section class="strip" id="previewwrap" aria-label="Closest pages, search only" hidden>
+    <div class="cards" id="cards"></div>
   </section>
-  <section class="panel">
-    <div class="panel-h"><span id="pagetitle">Source page</span><div class="pages" id="pages"></div></div>
-    <div class="viewnote" id="viewnote" hidden></div>
-    <div class="panel-b" id="viewerwrap"><div class="empty">Type a question: the best-matching page shows here, and the answer's cited region is drawn on its page.</div></div>
+
+  <section class="stage" id="stagewrap" aria-label="Filing page" hidden>
+    <div class="stage-bar">
+      <h2 id="pagetitle">Filing page</h2>
+      <div class="zoom" role="group" aria-label="Page zoom">
+        <button type="button" id="zoomout" aria-label="Zoom out">−</button>
+        <button type="button" id="zoomreset" aria-label="Page zoom 100%, reset">100%</button>
+        <button type="button" id="zoomin" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+    <div class="viewer-wrap" id="viewerwrap" tabindex="0" role="region" aria-labelledby="pagetitle" aria-busy="false"></div>
+    <button type="button" class="unfold" id="unfold" aria-expanded="false" aria-controls="viewerwrap">Show the whole page</button>
   </section>
 </main>
-<script>
-(() => {
-  const $ = (id) => document.getElementById(id);
-  const SVGNS = 'http://www.w3.org/2000/svg';
-  const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const MIN_WORDS = 3, DEBOUNCE_MS = 300, N_PAGES = 5, FLIP_OUT_MS = 180;
-  const LABEL_PREVIEW = 'best match so far (search only)', LABEL_CITED = 'cited by the answer';
-  const EXAMPLES = [
-    "What was Apple's total net sales in fiscal 2024?",
-    "How many employees did Microsoft have at the end of fiscal 2025?",
-    "What was Merck's effective tax rate in 2023?",
-    "Which segment generated the most revenue for Alphabet in 2025?",
-  ];
-  const previewCache = new Map();          // normalized query -> /retrieve response
-  let previewTimer = null, previewCtl = null, latestKey = '';
-  let mode = 'idle';                       // idle | preview | answering | answer
-  let preview = null;                      // the last preview shown
-  let current = { elements: [], active: null, ctx: null };
-  let viewSeq = 0;
 
-  async function refreshStatus() {
-    try {
-      const h = await (await fetch('/health')).json();
-      $('status').innerHTML = h.ready ? `<b>ready</b> · run ${h.run_hash}${h.stub ? ' · stub' : ''}` : (h.error ? `error: ${h.error}` : 'loading models…');
-      if (!h.ready && !h.error) setTimeout(refreshStatus, 2500);
-    } catch (e) { $('status').textContent = 'offline'; setTimeout(refreshStatus, 4000); }
-  }
-  refreshStatus();
-
-  for (const ex of EXAMPLES) {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = ex;
-    b.onclick = () => { $('q').value = ex; runPreview(ex); ask(ex); };
-    $('examples').appendChild(b);
-  }
-
-  // ---- search preview while typing (GET /retrieve): debounced, stale requests cancelled ----
-  const words = (s) => s.trim().split(/\s+/).filter(Boolean).length;
-  const keyOf = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
-
-  $('q').addEventListener('input', () => {
-    const q = $('q').value;
-    if (mode === 'answer') { mode = 'preview'; $('answer').classList.add('stale'); }
-    clearTimeout(previewTimer);
-    if (words(q) < MIN_WORDS) {
-      if (previewCtl) previewCtl.abort();
-      latestKey = '';
-      $('previewnote').textContent = q.trim() ? `type ${MIN_WORDS} words or more` : '';
-      return;
-    }
-    previewTimer = setTimeout(() => runPreview(q), DEBOUNCE_MS);   // never answers: Enter does
-  });
-
-  async function runPreview(q) {
-    const key = keyOf(q); latestKey = key;
-    if (previewCache.has(key)) { renderPreview(previewCache.get(key), true); return; }
-    if (previewCtl) previewCtl.abort();
-    const ctl = new AbortController(); previewCtl = ctl;
-    try {
-      const res = await fetch(`/retrieve?q=${encodeURIComponent(q.trim())}&n=${N_PAGES}`, { signal: ctl.signal });
-      if (!res.ok) {
-        const t = await res.text(); let msg = t;
-        try { const d = JSON.parse(t).detail; msg = typeof d === 'string' ? d : JSON.stringify(d); } catch (_) {}
-        throw new Error(`${res.status}: ${msg}`);
-      }
-      const d = await res.json();
-      previewCache.set(key, d);
-      if (key === latestKey) renderPreview(d, false);
-    } catch (e) {
-      if (e.name !== 'AbortError' && key === latestKey) { $('previewwrap').hidden = false; $('previewnote').textContent = `preview unavailable (${e.message})`; }
-    } finally { if (previewCtl === ctl) previewCtl = null; }
-  }
-
-  function renderPreview(d, cached) {
-    preview = d;
-    $('previewwrap').hidden = false;
-    $('previewnote').textContent = d.pages.length
-      ? `· ${d.pages.length} pages · ${cached ? 'cached' : Math.round(d.latency_ms) + ' ms'} · no answer yet`
-      : '· no matching page';
-    renderCards(d.pages);
-    if (mode !== 'answering' && mode !== 'answer') {
-      mode = 'preview';
-      $('viewnote').hidden = true;
-      if (d.pages.length) showPreviewPage(d.pages[0]);
-    }
-  }
-
-  function renderCards(pages) {
-    const box = $('cards');
-    const before = new Map([...box.children].map((c) => [c.dataset.key, c.getBoundingClientRect()]));
-    const old = new Map([...box.children].map((c) => [c.dataset.key, c]));
-    const cards = pages.map((p, i) => {
-      const key = `${p.doc_id}:${p.page}`;
-      let c = old.get(key);
-      if (!c) {
-        c = makeCard(p);
-        if (!REDUCED) {                  // flip in, one after another; reduced motion: just appear
-          c.classList.add('enter'); c.style.animationDelay = `${i * 60}ms`;
-          c.addEventListener('animationend', () => { c.classList.remove('enter'); c.style.animationDelay = ''; }, { once: true });
-        }
-      }
-      c.classList.toggle('best', i === 0);
-      c.querySelector('span').textContent = `${i + 1}. ${p.doc_id} p${p.page}`;
-      c.title = `rank ${i + 1} of the search preview (score ${p.score})`;
-      return c;
-    });
-    box.replaceChildren(...cards);
-    if (!REDUCED) {
-      for (const c of cards) {           // FLIP: slide kept cards from their old place to the new one
-        const b = before.get(c.dataset.key);
-        if (!b || c.classList.contains('enter')) continue;
-        const a = c.getBoundingClientRect(), dx = b.left - a.left, dy = b.top - a.top;
-        if (!dx && !dy) continue;
-        c.style.transition = 'none'; c.style.transform = `translate(${dx}px, ${dy}px)`;
-        c.getBoundingClientRect();
-        requestAnimationFrame(() => { c.style.transition = ''; c.style.transform = ''; });
-      }
-      const best = cards[0];
-      if (best && !best.classList.contains('enter')) { best.classList.remove('settle'); void best.offsetWidth; best.classList.add('settle'); }
-    }
-  }
-
-  function makeCard(p) {
-    const c = document.createElement('button'); c.type = 'button'; c.className = 'card'; c.dataset.key = `${p.doc_id}:${p.page}`;
-    const img = document.createElement('img'); img.loading = 'lazy'; img.alt = `${p.doc_id} page ${p.page}`;
-    img.src = `/docs/${encodeURIComponent(p.doc_id)}/thumb/${p.page}.webp`;
-    c.append(img, document.createElement('span'));
-    c.onclick = () => {
-      const hit = (preview ? preview.pages : []).find((x) => `${x.doc_id}:${x.page}` === c.dataset.key);
-      if (hit) showPreviewPage(hit);
-    };
-    return c;
-  }
-
-  function showPreviewPage(p) {
-    $('pages').innerHTML = '';
-    const boxes = p.element ? [{ bbox: p.element.bbox, cls: 'preview', label: LABEL_PREVIEW }] : [];
-    showPage(p.doc_id, p.page, boxes, `${p.doc_id} · page ${p.page} · search preview`);
-  }
-
-  // ---- the answer (POST /query, streamed): only on Enter / Ask ----
-  $('form').addEventListener('submit', (e) => { e.preventDefault(); const q = $('q').value.trim(); if (q) ask(q); });
-
-  function resetAnswer() {
-    $('answer').textContent = ''; $('answer').classList.remove('refusal', 'stale'); $('chips').innerHTML = '';
-    $('meta').textContent = ''; $('err').textContent = ''; $('ctx').innerHTML = ''; $('stage').textContent = '';
-    $('viewnote').hidden = true;
-    current = { elements: [], active: null, ctx: null };
-  }
-
-  async function ask(question) {
-    clearTimeout(previewTimer);
-    resetAnswer(); mode = 'answering'; $('go').disabled = true; $('stage').textContent = 'sending…';
-    try {
-      const res = await fetch('/query', { method: 'POST', headers: { 'content-type': 'application/json', 'accept': 'text/event-stream' }, body: JSON.stringify({ question, stream: true }) });
-      // a request the server could not serve says why (D70): FastAPI puts it in "detail"
-      if (!res.ok) { const t = await res.text(); let msg = t; try { msg = JSON.parse(t).detail || t; } catch (_) {} throw new Error(`${res.status}: ${msg}`); }
-      await readSSE(res, onEvent);
-      if (!$('meta').textContent && !$('err').textContent) $('err').textContent = 'the answer stream ended without an answer';
-    } catch (e) { $('err').textContent = String(e); }
-    finally { $('go').disabled = false; if (mode === 'answering') mode = 'answer'; }
-  }
-
-  async function readSSE(res, handler) {
-    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
-    while (true) {
-      const { value, done } = await reader.read(); if (done) break;
-      buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, '\n');
-      let idx;
-      while ((idx = buf.indexOf('\n\n')) >= 0) {
-        const raw = buf.slice(0, idx); buf = buf.slice(idx + 2);
-        let ev = 'message', data = '';
-        for (const line of raw.split('\n')) {
-          if (line.startsWith('event:')) ev = line.slice(6).trim();
-          else if (line.startsWith('data:')) data += line.slice(5).trim();
-        }
-        if (data) handler(ev, JSON.parse(data));
-      }
-    }
-  }
-
-  function onEvent(ev, d) {
-    if (ev === 'status') $('stage').textContent = d.stage === 'retrieving' ? 'retrieving context…' : 'generating answer…';
-    else if (ev === 'retrieved') renderContext(d.context, []);
-    else if (ev === 'answer_delta') $('answer').textContent += d.text;
-    else if (ev === 'answer') finish(d);
-    else if (ev === 'error') { $('err').textContent = d.error; $('stage').textContent = ''; }  // D70
-    else if (ev === 'done') $('stage').textContent = '';
-  }
-
-  function finish(d) {
-    mode = 'answer';
-    $('answer').textContent = d.answer; if (d.is_refusal) $('answer').classList.add('refusal');
-    current.elements = d.cited_elements;
-    $('meta').textContent = `${d.latency_ms} ms · $${d.cost_usd.toFixed(4)} · ${d.citations.length} citation(s), ${d.ungrounded_citations.length} ungrounded · run ${d.run_hash}`;
-    const chips = $('chips'); chips.innerHTML = '';
-    for (const el of d.cited_elements) {
-      const c = document.createElement('span'); c.className = 'chip'; c.textContent = el.element_id; c.title = el.text_preview;
-      c.onclick = () => showElement(el); chips.appendChild(c);
-    }
-    for (const u of d.ungrounded_citations) { const c = document.createElement('span'); c.className = 'chip ungrounded'; c.textContent = u; c.title = 'cited but not in the retrieved context'; chips.appendChild(c); }
-    renderContext(null, d.citations);
-    const best = preview && preview.pages.length ? preview.pages[0] : null;
-    if (d.cited_elements.length) {
-      const el = d.cited_elements[0];
-      if (best && keyOf(preview.q) === keyOf($('q').value)) {
-        const same = best.doc_id === el.doc_id && best.page === el.page;
-        note(same
-          ? `The answer cites the search preview's best match, ${el.doc_id} page ${el.page}.`
-          : `The answer cites ${el.doc_id} page ${el.page}. The search preview's best match was ${best.doc_id} page ${best.page}: the answer reranks the candidates before it cites.`);
-      }
-      showElement(el);
-    } else if (best) {
-      note('The answer has no grounded citation to draw; the page shown is still the search preview.');
-    }
-  }
-
-  function note(text) { $('viewnote').textContent = text; $('viewnote').hidden = false; }
-
-  function renderContext(ctx, citations) {
-    if (ctx) current.ctx = ctx;
-    const box = $('ctx'); box.innerHTML = '';
-    for (const c of (current.ctx || [])) {
-      const div = document.createElement('div'); div.className = 'ctx' + (c.element_ids.some((e) => citations.includes(e)) ? ' cited' : '');
-      div.innerHTML = `<b>#${c.rank} ${c.doc_id} p${c.pages.join(',')} · ${c.kind} · ${c.score.toFixed(3)}</b><br>${escapeHtml(c.text_preview)}`;
-      box.appendChild(div);
-    }
-  }
-
-  function showElement(el) {
-    current.active = el.element_id;
-    document.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.textContent === el.element_id));
-    showCitedPage(el.doc_id, el.page);
-  }
-
-  function showCitedPage(docId, page) {
-    const els = current.elements.filter((e) => e.doc_id === docId && e.page === page);
-    const boxes = els.map((e) => ({
-      bbox: e.bbox, cls: e.element_id === current.active ? 'cited active' : 'cited',
-      label: e.element_id === current.active ? LABEL_CITED : '', draw: true,
-    }));
-    const pagesBox = $('pages'); pagesBox.innerHTML = '';
-    const uniq = [...new Map(current.elements.map((e) => [`${e.doc_id}:${e.page}`, e])).values()];
-    for (const e of uniq) {
-      const b = document.createElement('button'); b.textContent = `${e.doc_id} p${e.page}`;
-      b.className = (e.doc_id === docId && e.page === page) ? 'active' : ''; b.onclick = () => showCitedPage(e.doc_id, e.page); pagesBox.appendChild(b);
-    }
-    showPage(docId, page, boxes, `${docId} · page ${page}`);
-  }
-
-  // ---- the page viewer: turns to a new page, or redraws the boxes on the same one ----
-  function showPage(docId, page, boxes, title) {
-    const key = `${docId}:${page}`, seq = ++viewSeq, wrap = $('viewerwrap');
-    $('pagetitle').textContent = title;
-    const old = wrap.querySelector('.viewer');
-    if (old && old.dataset.key === key && !old.classList.contains('flip-out')) {
-      drawBoxes(old, boxes); scrollToBox(wrap, old.querySelector('img'), boxes); return;
-    }
-    const build = () => {
-      if (seq !== viewSeq) return;
-      const v = document.createElement('div'); v.className = 'viewer'; v.dataset.key = key;
-      const img = document.createElement('img'); img.alt = `${docId} page ${page}`;
-      img.src = `/docs/${encodeURIComponent(docId)}/page/${page}.png`;
-      const svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('viewBox', '0 0 1000 1000'); svg.setAttribute('preserveAspectRatio', 'none');
-      v.append(img, svg);
-      wrap.querySelectorAll('.viewer, .empty').forEach((n) => n.remove());
-      wrap.appendChild(v);
-      drawBoxes(v, boxes);
-      if (!REDUCED) { v.classList.add('flip-in'); v.addEventListener('animationend', (e) => { if (e.target === v) v.classList.remove('flip-in'); }); }
-      img.onload = () => scrollToBox(wrap, img, boxes);
-    };
-    if (old && !REDUCED) { old.classList.add('flip-out'); setTimeout(build, FLIP_OUT_MS); } else build();
-  }
-
-  function drawBoxes(v, boxes) {
-    const svg = v.querySelector('svg'); svg.replaceChildren();
-    v.querySelectorAll('.box-label').forEach((n) => n.remove());
-    for (const bx of boxes) {
-      const b = bx.bbox, r = document.createElementNS(SVGNS, 'rect');
-      r.setAttribute('x', b.l * 1000); r.setAttribute('y', b.t * 1000);
-      r.setAttribute('width', (b.r - b.l) * 1000); r.setAttribute('height', (b.b - b.t) * 1000);
-      r.setAttribute('class', bx.cls + (bx.draw && !REDUCED ? ' draw' : ''));
-      r.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(r);
-      if (bx.label) {
-        const l = document.createElement('div'); l.className = `box-label ${bx.cls.split(' ')[0]}${b.t < 0.05 ? ' inside' : ''}`; l.textContent = bx.label;
-        l.style.left = `${b.l * 100}%`; l.style.top = `${b.t * 100}%`; v.appendChild(l);
-      }
-    }
-  }
-
-  function scrollToBox(wrap, img, boxes) {
-    if (!boxes.length || !img || !img.clientHeight) return;
-    const target = boxes.find((bx) => bx.cls.includes('active')) || boxes[0];   // the cited one
-    const y = target.bbox.t * img.clientHeight;
-    wrap.scrollTo({ top: Math.max(0, y - 90), behavior: REDUCED ? 'auto' : 'smooth' });
-  }
-
-  function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-})();
-</script>
+<p class="vh" id="say" aria-live="polite" aria-atomic="true"></p>
+<noscript><p class="noscript">This page needs JavaScript. The same answers are available from <code>POST /query</code>.</p></noscript>
 </body>
 </html>

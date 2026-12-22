@@ -59,7 +59,7 @@ def measure(
 
     The untimed ones go through ``warm_get`` (default ``get``): give it a long timeout, since
     on a server started without its warm-up the first preview loads the embedder (D78)."""
-    queries = typing_queries(questions)
+    queries = list(dict.fromkeys(typing_queries(questions)))  # questions can start alike
     if not queries or n < 1:
         raise ValueError("nothing to time: no question with three or more words, or n < 1")
 
@@ -74,7 +74,9 @@ def measure(
     for q in queries[:warmup]:
         one(q, warm_get or get)
     before = get(f"{url}/metrics")
-    client = [one(queries[i % len(queries)]) for i in range(n)]
+    # The server remembers the last 32 searches (D80). Going on from the untimed ones, through more
+    # distinct queries than that, no timed preview is a remembered one.
+    client = [one(queries[(warmup + i) % len(queries)]) for i in range(n)]
     after = get(f"{url}/metrics")
     counted = int(after["previews"]) - int(before["previews"])
     if counted < n:

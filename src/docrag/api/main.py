@@ -2,6 +2,7 @@
 
 * ``POST /query``                     - answer a question (JSON, or SSE stream with ``stream=true``)
 * ``GET  /retrieve?q=``               - search preview while typing: candidate pages, no model call
+* ``POST /prepare``                   - run a question's search ahead of its answer, no model call
 * ``GET  /docs/{doc_id}/thumb/{n}.webp`` - small page thumbnail (the preview's page cards)
 * ``GET  /health``                    - liveness: status, model + vector store, always 200
 * ``GET  /ready``                     - readiness: 200 once the pipeline is loaded, else 503
@@ -9,7 +10,7 @@
 * ``GET  /config``                    - resolved pipeline config + run hash
 * ``GET  /metrics``                   - latency percentiles, counts, spend, cache stats
 * ``GET  /elements/{element_id}``     - element metadata (page, bbox, type)
-* ``GET  /``                          - the single-page demo
+* ``GET  /``                          - the single-page demo; its files are under ``/assets``
 
 Structured JSON logging with request ids; graceful shutdown closes the vector store. With
 ``DOCRAG_WARM_UP=1`` the service runs one retrieval before it reports ready, so the first
@@ -24,11 +25,13 @@ import time
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response
 
 from docrag.config import (
     ABLATIONS_DIR,
@@ -40,6 +43,9 @@ from docrag.config import (
     load_config,
 )
 from docrag.utils.logging import configure_logging, get_logger, new_request_id, request_id_var
+
+if TYPE_CHECKING:
+    from docrag.api.search import ServedSearch
 
 log = get_logger("docrag.api")
 
@@ -86,11 +92,36 @@ class AppState:
         self.n_previews = 0
         self.started_at = time.time()
         self._lock = threading.Lock()
+        self._search: ServedSearch | None = None
+        self._search_lock = threading.Lock()
+
+    @property
+    def search(self) -> ServedSearch:
+        """The retriever as previews, preparation and answers share it (D80)."""
+        from docrag.api.search import ServedSearch
+
+        with self._search_lock:
+            if self._search is None or self._search.retriever is not self.retriever:
+                self._search = ServedSearch(self.retriever)
+            return self._search
+
+    def close(self) -> None:
+        with self._search_lock:
+            if self._search is not None:
+                self._search.close()
+
+    def start_loading(self) -> None:
+        """Load in the background unless it is done or under way. Opening the demo page does this
+        (D81): the page only watches ``/health`` until the service is ready, so with
+        ``DOCRAG_EAGER_LOAD=false``, or after a failed start, nothing else would begin a load."""
+        if not self.ready and not self._lock.locked():
+            threading.Thread(target=self.load, name="pipeline-loader", daemon=True).start()
 
     def load(self) -> None:
         with self._lock:
             if self.ready:
                 return
+            self.error = None  # of an earlier try
             try:
                 served, overrides = serving_overrides()
                 self.cfg = load_config(DEFAULT_BASE_CONFIG, overrides)
@@ -184,11 +215,24 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     yield
     from docrag.index.store import reset_qdrant
 
+    state.close()  # before the store: a preparation may be reading it
     reset_qdrant()
     log.info("shutdown complete")
 
 
 FRONTEND = REPO_ROOT / "frontend" / "index.html"
+
+
+class Assets(StaticFiles):
+    """The demo page's stylesheet, script and fonts. The fonts keep for a year; the browser asks
+    whether the others changed, so a new release never runs with an old script."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        font = str(args[0]).endswith(".woff2")
+        response.headers["cache-control"] = "public, max-age=31536000" if font else "no-cache"
+        return response
+
 
 app = FastAPI(title="DocRAG", version="0.1.0", lifespan=lifespan)
 app.add_middleware(RequestIdMiddleware)
@@ -196,3 +240,4 @@ app.add_middleware(RequestIdMiddleware)
 from docrag.api.routes import router  # noqa: E402
 
 app.include_router(router)
+app.mount("/assets", Assets(directory=FRONTEND.parent / "assets"), name="assets")

@@ -24,9 +24,10 @@ READY_JS = (
     "() => document.getElementById('meta').textContent.length > 0"
     " || document.getElementById('err').textContent.length > 0"
 )
+# the viewer is aria-busy from the request for a page until that page lies flat (D79)
 PAGE_JS = (
-    "() => { const i = document.querySelector('#viewerwrap img');"
-    " return !i || (i.complete && i.naturalWidth > 0); }"
+    "() => { const w = document.getElementById('viewerwrap'), i = w.querySelector('img');"
+    " return w.getAttribute('aria-busy') !== 'true' && (!i || (i.complete && i.naturalWidth > 0)); }"
 )
 
 
@@ -89,7 +90,10 @@ def capture(
 
     with served(port, arm, ready_timeout_s) as (url, health), sync_playwright() as pw:
         browser = pw.chromium.launch()
-        page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
+        # reduced motion: nothing is half drawn when the picture is taken
+        page = browser.new_page(
+            viewport={"width": viewport[0], "height": viewport[1]}, reduced_motion="reduce"
+        )
         page.goto(url)
         page.fill("#q", question)
         page.click("#go")

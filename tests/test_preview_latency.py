@@ -7,7 +7,8 @@ from typing import Any
 
 import pytest
 
-from docrag.preview_latency import markdown, measure, typing_queries
+from docrag.api.search import KEEP
+from docrag.preview_latency import SAMPLE_QUESTIONS, markdown, measure, typing_queries
 
 
 def test_typing_queries_are_the_prefixes_the_page_would_ask() -> None:
@@ -88,3 +89,22 @@ def test_the_untimed_previews_go_through_their_own_fetch() -> None:
         "a b c d",
     ]
     assert len(srv.asked) == 6
+
+
+def test_no_timed_preview_is_one_the_server_remembers() -> None:
+    """D80: the server keeps the last searches, so the timed queries must be more than it keeps,
+    and must not start with the untimed ones."""
+    assert len(set(typing_queries(SAMPLE_QUESTIONS))) > KEEP
+    asked: list[str] = []
+
+    def get(url: str) -> dict[str, Any]:
+        if url.endswith("/metrics"):
+            return {"previews": len(asked), "preview_p50_ms": 1.0, "preview_p95_ms": 1.0}
+        asked.append(urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["q"][0])
+        return {"search_only": True, "pages": []}
+
+    alike = "What share of Core Health's revenue is generated in Europe?"  # starts like another
+    got = measure("http://x", [*SAMPLE_QUESTIONS, alike], n=100, get=get)
+    assert got["distinct_queries"] == len(set(asked))
+    for i, q in enumerate(asked):
+        assert q not in asked[max(0, i - KEEP) : i]

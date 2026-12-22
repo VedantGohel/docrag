@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -12,6 +15,9 @@ from fastapi.testclient import TestClient
 from docrag.eval.runner import ensure_indexes
 from docrag.ingest.pipeline import ingest_corpus
 from tests.test_integration import _cfg, corpus  # noqa: F401  (fixture re-export)
+
+FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
+PAGE_JS = FRONTEND / "assets" / "app.js"
 
 pytestmark = pytest.mark.integration
 
@@ -142,11 +148,42 @@ def test_the_demo_page_parses_every_streamed_event(client: TestClient) -> None:
     answer = next(d for ev, d in events if ev == "answer")
     assert answer["answer"] and "latency_ms" in answer and "cited_elements" in answer
     # the page also repairs CRLF itself, and says so when a stream ends without an answer
-    html = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(
-        encoding="utf-8"
-    )
-    assert ".replace(/\\r\\n/g, '\\n')" in html
-    assert "the answer stream ended without an answer" in html
+    script = PAGE_JS.read_text(encoding="utf-8")
+    assert ".replace(/\\r\\n/g, '\\n')" in script
+    assert "the answer stream ended without an answer" in script
+
+
+def test_the_reported_time_includes_the_retrieval(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Session R's second recording took 7.78 s from Enter to the answer while the page said
+    4.69 s (D79): the streamed answer's clock started after the retrieval. Both ways of asking
+    now report the whole time and its two parts, and /metrics counts the whole time."""
+    import docrag.api.routes as routes
+
+    real_retrieve, real_answer = routes.state.retriever.retrieve, routes.state.answerer.answer
+
+    def retrieve(question: str) -> object:
+        time.sleep(0.3)
+        return real_retrieve(question)
+
+    def answer(question: str, items, **live):  # type: ignore[no-untyped-def]
+        time.sleep(0.1)
+        return real_answer(question, items, **live)
+
+    monkeypatch.setattr(routes.state.retriever, "retrieve", retrieve)
+    monkeypatch.setattr(routes.state.answerer, "answer", answer)
+    routes.state.latencies.clear()
+    question = "Who is Bolt's auditor?"
+    streamed = next(d for ev, d in _stream(client, question) if ev == "answer")
+    plain = client.post("/query", json={"question": question}).json()
+    for d in (streamed, plain):
+        search, model, whole = (
+            float(str(d[k])) for k in ("retrieve_ms", "generate_ms", "latency_ms")
+        )
+        assert search >= 290 and 90 <= model < search
+        assert whole >= search + model - 0.2
+    assert len(routes.state.latencies) == 2 and min(routes.state.latencies) >= 390
 
 
 def test_a_copied_context_tag_is_cited_and_drawn(
@@ -160,8 +197,8 @@ def test_a_copied_context_tag_is_cited_and_drawn(
 
     real = routes.state.answerer.answer
 
-    def tagged(question: str, items):  # type: ignore[no-untyped-def]
-        ans, used = real(question, items)
+    def tagged(question: str, items, **live):  # type: ignore[no-untyped-def]
+        ans, used = real(question, items, **live)
         first = next(e for it in used for e in it.element_ids)
         return Answer(
             answer=ans.answer,
@@ -211,10 +248,8 @@ def test_a_missing_key_is_a_clear_error_not_a_hang(client: TestClient) -> None:
     assert names[-2:] == ["error", "done"] and "answer" not in names
     err = events[-2][1]
     assert err["status"] == 503 and key in str(err["error"])
-    html = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(
-        encoding="utf-8"
-    )
-    assert "ev === 'error'" in html and "JSON.parse(t).detail" in html
+    script = PAGE_JS.read_text(encoding="utf-8")
+    assert "ev === 'error'" in script and "JSON.parse(t).detail" in script
 
 
 @pytest.mark.parametrize(
@@ -239,7 +274,7 @@ def test_a_failed_model_call_is_a_clear_error(
         "ceiling": SpendCeilingExceeded("mistral ceiling $8.00 reached"),
     }
 
-    def fail(question: str, items):  # type: ignore[no-untyped-def]
+    def fail(question: str, items, **live):  # type: ignore[no-untyped-def]
         raise errors[exc]
 
     monkeypatch.setattr(routes.state.answerer, "answer", fail)
@@ -258,7 +293,7 @@ def test_a_model_that_does_not_answer_times_out(
 
     monkeypatch.setenv("DOCRAG_ANSWER_TIMEOUT_S", "0.3")
 
-    def slow(question: str, items):  # type: ignore[no-untyped-def]
+    def slow(question: str, items, **live):  # type: ignore[no-untyped-def]
         time.sleep(1.5)
         raise AssertionError("never reached in time")
 
@@ -276,13 +311,154 @@ def test_a_bug_in_the_stream_is_reported_not_silent(
 ) -> None:
     import docrag.api.routes as routes
 
-    def broken(question: str, items):  # type: ignore[no-untyped-def]
+    def broken(question: str, items, **live):  # type: ignore[no-untyped-def]
         raise ValueError("a bug")
 
     monkeypatch.setattr(routes.state.answerer, "answer", broken)
     err = [d for ev, d in _stream(client, "Who is Bolt's auditor?") if ev == "error"]
     assert err and err[0]["status"] == 500 and "internal error" in str(err[0]["error"])
     assert "a bug" not in str(err[0]["error"])  # no internals to the page
+
+
+def test_the_answers_text_streams_while_it_is_written(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D80: the deltas are the answer's text as the model writes it, not the finished answer cut
+    into words; the citations are checked on the complete reply, in ``answer``."""
+    import docrag.api.routes as routes
+
+    question = "How many manufacturing plants does Bolt operate?"
+    events = _stream(client, question)
+    names = [ev for ev, _ in events]
+    deltas = [d for ev, d in events if ev == "answer_delta"]
+    answer = next(d for ev, d in events if ev == "answer")
+    assert "".join(str(d["text"]) for d in deltas) == answer["answer"] and len(deltas) > 1
+    assert not any("reset" in d or "citations" in d for d in deltas)
+    assert names.index("answer") > max(i for i, ev in enumerate(names) if ev == "answer_delta")
+    model = answer["model"]
+    assert isinstance(model, dict)
+    assert model["requests"] == 1 and model["cached"] is False
+    assert 0 <= float(str(model["first_token_ms"])) <= float(str(answer["generate_ms"])) + 1
+
+    # the same question again: a cached reply arrives whole, in one delta
+    again = _stream(client, question)
+    assert [d["text"] for ev, d in again if ev == "answer_delta"] == [answer["answer"]]
+    cached = next(d for ev, d in again if ev == "answer")
+    assert cached["model"] == {**model, "cached": True, "requests": 0, "first_token_ms": None}
+    assert (cached["answer"], cached["citations"]) == (answer["answer"], answer["citations"])
+
+    # a reply that breaks off and is asked again: the page is told to start over
+    real = routes.state.answerer.answer
+
+    def breaks_off(q: str, items, live):  # type: ignore[no-untyped-def]
+        live.sent()
+        live.got('{"answer": "Bolt op')
+        return real("Who is Bolt's auditor?", items, live=live)
+
+    monkeypatch.setattr(routes.state.answerer, "answer", breaks_off)
+    events = _stream(client, "Who audits Bolt?")
+    deltas = [d for ev, d in events if ev == "answer_delta"]
+    at = next(i for i, d in enumerate(deltas) if d.get("reset"))
+    assert "".join(str(d["text"]) for d in deltas[:at]) == "Bolt op"
+    answer = next(d for ev, d in events if ev == "answer")
+    assert "".join(str(d["text"]) for d in deltas[at:]) == answer["answer"]
+
+
+def test_an_answer_whose_visitor_left_keeps_its_thread_until_it_ends(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its thread cannot be stopped. Freed early, its place would go to the next request, and
+    visitors who leave could pile up threads and paid calls without a limit."""
+    import asyncio
+    import threading
+
+    from anyio.to_thread import current_default_thread_limiter
+
+    import docrag.api.routes as routes
+
+    writing, go_on, ended = threading.Event(), threading.Event(), threading.Event()
+
+    def slow(question: str, items, **live):  # type: ignore[no-untyped-def]
+        writing.set()
+        assert go_on.wait(5)
+        ended.set()
+        raise RuntimeError("nobody reads this")
+
+    monkeypatch.setattr(routes.state.answerer, "answer", slow)
+
+    async def leave_early() -> tuple[int, int]:
+        events = routes.answer_events("Who is Bolt's auditor?")
+        async for ev in events:
+            if ev["event"] == "status" and "generating" in ev["data"]:
+                break
+        reading = asyncio.ensure_future(anext(events))
+        while not writing.is_set():
+            await asyncio.sleep(0.005)
+        reading.cancel()  # the visitor closes the page
+        await asyncio.gather(reading, return_exceptions=True)
+        await events.aclose()
+        held = current_default_thread_limiter().borrowed_tokens
+        go_on.set()
+        while routes._left_running:
+            await asyncio.sleep(0.005)
+        return held, current_default_thread_limiter().borrowed_tokens
+
+    assert asyncio.run(leave_early()) == (1, 0)
+    assert ended.is_set() and routes.state.search._answers == 0
+
+
+def test_a_question_prepared_while_it_was_typed(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D80: POST /prepare runs the served search and nothing else; the answer to the same text
+    uses it, and its context is the one an unprepared search gives."""
+    import docrag.api.routes as routes
+
+    question = "Who is Bolt's auditor?"
+    unprepared = client.post("/query", json={"question": question}).json()
+    assert unprepared["search"] == "fresh"
+    routes.state._search = None  # forget it, as a restart would
+    real_retrieve, real_answer = routes.state.retriever.retrieve, routes.state.answerer.answer
+    searched: list[str] = []
+    answered: list[str] = []
+
+    def retrieve(q: str) -> object:
+        searched.append(q)
+        time.sleep(0.2)
+        return real_retrieve(q)
+
+    def answer(q: str, items, **live):  # type: ignore[no-untyped-def]
+        answered.append(q)
+        return real_answer(q, items, **live)
+
+    monkeypatch.setattr(routes.state.retriever, "retrieve", retrieve)
+    monkeypatch.setattr(routes.state.answerer, "answer", answer)
+    before = client.get("/metrics").json()
+    t0 = time.perf_counter()
+    r = client.post("/prepare", json={"question": question})
+    assert r.status_code == 202 and r.json() == {"preparing": True}
+    assert time.perf_counter() - t0 < 0.15  # it does not wait for the search
+    while question not in routes.state.search._kept:
+        time.sleep(0.01)
+    after = client.get("/metrics").json()
+    assert answered == [] and after["requests"] == before["requests"]
+    assert after["spend_usd_total"] == before["spend_usd_total"]
+
+    prepared = client.post("/query", json={"question": question}).json()
+    assert searched == [question] and answered == [question]
+    assert prepared["search"] == "ready"
+    assert prepared["search_ms"] >= 190 and prepared["retrieve_ms"] < 100
+    assert prepared["context"] == unprepared["context"] and prepared["context"]
+    for key in ("answer", "citations", "cited_elements", "queries", "run_hash"):
+        assert prepared[key] == unprepared[key]
+    events = _stream(client, question)
+    assert next(d for ev, d in events if ev == "retrieved")["search"] == "ready"
+    assert searched == [question]
+
+    assert client.post("/prepare", json={"question": "hi"}).status_code == 422
+    monkeypatch.setattr(routes.state.search, "can_prepare", False)
+    r = client.post("/prepare", json={"question": "What was revenue in 2024?"})
+    assert r.status_code == 409 and "calls a model" in r.json()["detail"]
 
 
 def test_page_png_and_elements(client: TestClient) -> None:
@@ -300,7 +476,7 @@ def test_metrics_and_index_page(client: TestClient) -> None:
     assert m["requests"] >= 1 and m["latency_p50_ms"] is not None
     assert "spend_ceiling_usd" in m and m["cache"]["hits"] >= 0
     html = client.get("/").text
-    assert "<title>DocRAG Demo</title>" in html and "/query" in html
+    assert "<title>DocRAG Demo</title>" in html and 'src="/assets/app.js"' in html
     docs = client.get("/documents").json()
     assert {d["doc_id"] for d in docs} == {"ACME_2024", "BOLT_2024", "CORE_2024"}
     assert os.environ.get("DOCRAG_STUB") == "1"
@@ -336,6 +512,7 @@ def test_retrieve_previews_pages_without_any_model_call(
     for p in pages:
         el = p["element"]
         assert el is not None and el["element_id"].startswith(f"{p['doc_id']}:p{p['page']}:")
+        assert el["bbox"] == client.get(f"/elements/{el['element_id']}").json()["bbox"]
         b = el["bbox"]
         assert 0.0 <= b["l"] < b["r"] <= 1.0 and 0.0 <= b["t"] < b["b"] <= 1.0
 
@@ -346,12 +523,16 @@ def test_retrieve_follows_the_served_first_stage(client: TestClient) -> None:
 
     cands = routes.state.retriever._text_candidates([PREVIEW_Q])
     seen: list[tuple[str, int]] = []
+    elements: list[str] = []
     for it in cands:
         for pg in it.pages:
             if (it.doc_id, pg) not in seen:
                 seen.append((it.doc_id, pg))
+                elements.append(next(e for e in it.element_ids if f":p{pg}:" in e))
     got = client.get("/retrieve", params={"q": PREVIEW_Q, "n": 3}).json()["pages"]
     assert [(p["doc_id"], p["page"]) for p in got] == seen[:3]
+    # the element to outline is that candidate's first one on the page
+    assert [p["element"]["element_id"] for p in got] == elements[:3]
 
 
 def test_retrieve_validates_its_input(client: TestClient) -> None:
@@ -400,15 +581,62 @@ def test_page_thumbnails(client: TestClient) -> None:
     assert client.get("/docs/BOLT_2024/thumb/99.webp").status_code == 404
 
 
+def test_opening_the_page_starts_the_load_if_nothing_has(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page only watches /health until the service is ready. With DOCRAG_EAGER_LOAD=false, or
+    after a failed start, no other request comes that would begin a load (D81)."""
+    import docrag.api.main as main
+
+    state = main.state
+    loads = threading.Event()
+    monkeypatch.setattr(state, "load", loads.set)
+    client.get("/")
+    assert not loads.wait(0.2)  # it is loaded
+    state.ready = False
+    client.get("/health")
+    assert not loads.wait(0.2)  # a health check does not ask for it
+    with state._lock:
+        client.get("/")
+        assert not loads.wait(0.2)  # it is under way
+    client.get("/")
+    assert loads.wait(5)
+
+
+def test_the_page_brings_its_own_fonts_and_calls_no_one_else(client: TestClient) -> None:
+    """No CDN: the page, its style and its script name no other host, and the two fonts are
+    served from here together with their licences (D81)."""
+    page = client.get("/").text
+    css, js = client.get("/assets/app.css"), client.get("/assets/app.js")
+    assert css.headers["content-type"].startswith("text/css")
+    assert css.headers["cache-control"] == js.headers["cache-control"] == "no-cache"
+    for text in (page, css.text, js.text):
+        assert "https://" not in text
+        assert set(re.findall(r"http://[^/'\"]+", text)) <= {
+            "http://www.w3.org"
+        }  # the SVG namespace
+    fonts = re.findall(r'url\("(/assets/fonts/[^"]+)"\)', css.text)
+    assert len(fonts) == 2 and all(f'href="{f}"' in page for f in fonts)
+    for f in fonts:
+        r = client.get(f)
+        assert r.status_code == 200 and r.content[:4] == b"wOF2", f
+        assert "max-age=31536000" in r.headers["cache-control"]
+    for name in ("Newsreader-OFL.txt", "PublicSans-OFL.txt"):
+        licence = client.get(f"/assets/fonts/{name}").text
+        assert "licensed under the SIL Open Font License, Version 1.1" in licence, name
+
+
 def test_the_demo_page_previews_and_never_answers_on_a_pause(client: TestClient) -> None:
-    """The page calls /retrieve while typing (debounced, at least 3 words) and /query only on
-    submit; it labels the dashed preview box and the solid cited box."""
-    html = client.get("/").text
-    assert "/retrieve?q=" in html and "/thumb/" in html
-    assert "best match so far (search only)" in html and "cited by the answer" in html
-    assert "prefers-reduced-motion" in html and "AbortController" in html
-    assert "MIN_WORDS = 3, DEBOUNCE_MS = 300" in html
-    # /query is posted from ask() only, which runs on submit or an example click
-    assert html.count("fetch('/query'") == 1
-    timer = html.split("previewTimer = setTimeout(", 1)[1].split(";", 1)[0]
-    assert "runPreview" in timer and "ask" not in timer
+    """The page calls /retrieve while typing (at least 3 words, about one request per 250 ms;
+    tests/test_demo_page.py runs that in a browser) and /query only on submit; it labels the
+    dashed preview box and the solid cited box."""
+    script = client.get("/assets/app.js").text
+    assert "/retrieve?q=" in script and "/thumb/" in script
+    assert "best match so far (search only)" in script and "cited by the answer" in script
+    assert "prefers-reduced-motion" in script and "AbortController" not in script
+    assert "MIN_WORDS = 3, EVERY_MS = 250" in script and "MOVE_MS = 200" in script
+    # /query is posted from ask() only, which runs on submit, "Ask again" or an example click
+    assert script.count("fetch('/query'") == 1
+    typing = script.split("$('q').addEventListener('input'", 1)[1]
+    typing = typing.split("function showPreview", 1)[0]
+    assert "pump()" in typing and "ask(" not in typing

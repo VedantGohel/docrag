@@ -1359,36 +1359,188 @@ Profile name: `cpu_api` (see `results/env.json`).
     asserts `warm_up_s`.
   - **Session R again** at this commit: the same session, gate and cost (one answer call).
     The index and the thumbnails are built again, since the session keeps no scratch output.
-- **D79 (the README animation, from Session R's second run; 2026-12-22)**
-  - **The run.** Started from the editor at about 03:55 UTC at `8d8a6e7`, on 2 x Tesla T4,
-    and complete at 04:55 UTC (0.97 h): index 5.2 min, thumbnails 5.4 min, `demo-record`
-    4.6 min. It spent $0.0008, the one answer call. The spend is now $5.1328 of $19
-    (Google $1.0014, Mistral $4.1314).
-  - **The warm-up** took 78.4 s before the server reported ready (D78).
-  - **The recording** (22.7 s) typed goldset c0216 in three phrases. The server timed their
-    previews at 434, 495 and 632 ms. Their best matches were MSFT_2025 page 3 (the 10-K's
-    index), MSFT_2025 page 78 (the unearned-revenue table) and, for the whole question,
-    MSFT_2023 page 87 (the same table in the fiscal 2023 filing).
-  - **The answer.** "$50,567 million", which matches the goldset. It has one citation,
-    `MSFT_2025:p78:table1`, with none ungrounded, and took 4,691 ms on the server for $0.0008.
-    The cited box was drawn. The page's note says that the answer's page differs from the
-    preview's best match, since the answer reranks the candidates before it cites.
-  - **The GIF.** 12 fps at 960 px came to 8.42 MB, over the 8 MB limit. 10 fps at 960 px came
-    to 7.80 MB, and that one is kept.
-  - **Preview latency on the real index** (`results/demo/preview_latency.md`).
-    - What was timed: 300 previews after 3 untimed ones. The pool is the 410 typed prefixes
-      of the goldset's first 20 questions, and the first 300 of them cover the first 15
-      questions and 5 prefixes of the 16th.
-    - Client: p50 360.0 ms, p95 474.1 ms, max 526.5 ms. Server: p50 353.2 ms, p95 467.8 ms,
-      over 303 previews including the untimed ones.
-    - It was timed on the same machine as the server, so it has no network time in it.
-  - **In the README.** The animation replaces the screenshot at the top, and the screenshot
-    moves to "The demo page". The caption says what the dashed and the solid box are, that
-    the whole question's preview lands on the fiscal 2023 table, what the answer cites, and
-    that the server warmed up first. It links the latency.
-  - **Committed** from `data/kaggle/outputs/R/`: `results/demo/demo.gif`,
-    `demo_record.json` and `preview_latency.{json,md}`. They are one live answer, not a
-    result. The run hash, `69f1d41182b637c2`, is the top_k_12 run's, as in the screenshot.
+- **D79 (the preview follows the typing, and the reported answer time includes the search;
+  2026-12-22)**
+  - **Why.** In Session R's second run (at `8d8a6e7`) the preview appeared only after a pause
+    in the typing, and its animations took up to 0.7 s, so the search looked slow. And the
+    answer took 7.78 s from Enter in the recording while the page said 4.69 s.
+  - **A throttle instead of a pause.** The page asks for a preview about every 250 ms while the
+    text changes, from the third word on.
+    - One request is in flight at a time. When it returns, only the newest text is sent, so a
+      server slower than 250 ms sets the pace itself. The text the typing ends on always gets
+      its own request.
+    - A keystroke no longer cancels the request before it: with steady typing, none would
+      finish. A result shows even if the text has moved on, but never over a newer one.
+    - Enter drops a request that is still waiting to be sent. After it, only the question's own
+      preview may still arrive.
+    - Unchanged: 3 words at least, the cache per query, the dashed box's label, and an answer
+      only on Enter.
+  - **The motion takes 200 ms in total.** Cards, the best card's ring and the page turn start
+    together. Parts that did not change are not redrawn, so updates close together do not
+    flicker. The old page stays until the new one's image is ready, and the new one turns in
+    over it. Nothing moves with `prefers-reduced-motion`. The solid box around the cited region
+    still takes 0.8 s to draw.
+  - **Where the other 3 s went.** The streamed answer started its clock after the retrieval, so
+    `latency_ms` was the answer model's time only. By the session's console and the recording's
+    times:
+    - The last preview had ended 0.8 s before Enter, and the server received the request about
+      0.02 s after it.
+    - The search and the reranking of its 20 candidates on a T4 took about 3.1 s, then the
+      answer model 4.69 s. The answer was on the page about 0.02 s after the model's reply.
+    - So it was not a running preview, a queue, the event stream or the recording.
+  - **The fix.** `latency_ms` now runs from the request to the answer for streamed answers too,
+    as it always did for JSON ones. Both also give `retrieve_ms` and `generate_ms`, and the page
+    shows the parts. `/metrics` used the same short time for streamed answers and is fixed with
+    it. The wait itself is as long as before: only the number was wrong.
+  - **The recorder** types the whole question at a steady 60 ms a key, without stops. It presses
+    Enter 0.5 s after the whole question's preview shows, and holds 2 s on the drawn box. Only
+    the video's start and end are trimmed. `--phrase` is gone; `--question` gives the text.
+  - **Times in `demo_record.json`.** The page marks Enter, request received, retrieval done,
+    first text, answer shown and box drawn (User Timing), and each preview it shows. The record
+    has them in seconds of the video, with the Enter-to-answer time next to the time the app
+    reported. "First text" is not a first token: the model's reply arrives whole, and the page
+    then shows it in pieces.
+  - **Checked.** `tests/test_demo_page.py` runs the page in headless Chromium with a clock the
+    test moves and previews it answers by hand: the request timing, one request at a time, the
+    final text, late results, late page images, Enter, a failed preview, the motion's length and
+    reduced motion. The API tests check that both kinds of answer report the search. CI's stub
+    recording checks that previews show during the typing, that the six times are in order, and
+    that the reported time matches the wait.
+  - **Unchanged.** Retrieval results, `serve.yaml`, run ids, the official results and the
+    evaluation code, which has its own timer.
+  - **Session R again** at this commit, for a new GIF: the same session, gate and cost (one
+    answer call).
+- **D80 (the search is prepared while the question is typed, and the answer streams;
+  2026-12-22)**
+  - **Why.** D79 showed that an answer waits about 3.1 s for search and reranking and 4.7 s for
+    the model. Both waits can be shorter without changing an answer.
+  - **The search starts before Enter.** When the typing pauses for 400 ms (3 words or more), the
+    page sends the text to `POST /prepare`. The server then runs the served retrieval, reranker
+    included, in the background (`docrag/api/search.py`).
+    - An answer to the same text uses that result, or waits for the rest of it if it is still
+      running. Any other text is searched as before.
+    - It is the same call on the same text, run earlier: same ids, order and scores. The tests
+      compare it with a retriever this code never touched, for pipelines A and C.
+    - One text is prepared at a time and the newest wins. It starts only while no preview or
+      answer runs. When one arrives, the reranker stops between two of its layers until that is
+      done. If that is for another text, the preparation ends there, and starts over once the
+      previews have rested for 0.4 s, unless a newer text has taken its place.
+    - The last 32 searches are kept. A preview, a preparation and an answer to one text also
+      share their first stage (dense and BM25), so it runs once.
+    - It makes no model call. With a query transform, which would be one, nothing is prepared
+      and `/prepare` answers 409.
+  - **What it saves** is the time between the pause and Enter, no more. Enter 1 s after the last
+    key saves about half a second. A visitor who reads for 3 to 4 s before Enter does not wait
+    for the search at all.
+  - **The answer streams.** The model's reply is structured JSON. The provider can stream it with
+    the same request, prompt, schema and settings, so the answer's text now shows as it is
+    written. Before, the page got the finished answer cut into words.
+    - The reply is parsed, cached, metered and checked against the spend caps only when it is
+      complete, as before. The citations are checked and the box is drawn only then.
+    - A reply that breaks off is asked again like any failed call, and the page starts its text
+      over. A provider that refuses to stream gets the plain request.
+    - A streamed reply that reports no token usage is counted at its worst case.
+    - The evaluation does not stream and does not prepare: its path is unchanged.
+  - **The model's 4.7 s.** That call read 2,419 tokens and wrote 84, in one request without a
+    retry. How long the first token took was not measured. The page and the record now report it
+    (`model.first_token_ms`), so the next recording will show it.
+  - **The reported times.** `retrieve_ms` is what the answer waited for the search, and `search`
+    and `search_ms` say whether it was prepared and how long it took. The page's line says "search
+    done while typing" or "begun while typing".
+  - **The recorder** presses Enter 1 s after the last key, whatever the server has done by then.
+    It no longer waits for the last preview. With `--unprepared` it then asks the same question
+    once more without a prepared search, off camera, and records both times and whether the two
+    searches gave the same ids and scores.
+  - **Page fixes** found in a review of D79:
+    - The last answer's box goes at once when the next question is asked, and its page as soon
+      as the new question's preview is there. A question too short for a preview clears both.
+    - An answer that fails halfway leaves no unchecked text behind.
+    - A page image still loading at Enter no longer turns in afterwards.
+    - An example gets its own preview, and a second click cannot start a second answer.
+    - The note under the title compares the citation with the question's own preview, not with
+      text typed since.
+    - A lower-ranked card is no longer labelled the best match.
+  - **Unchanged.** Models, prompts, `top_k`, the reranker and its precision, `serve.yaml`, run
+    ids, the official results and the evaluation code.
+  - **Session R** now makes two answer calls at most, and `docrag gate --record` costs two.
+- **D81 (the demo page is redesigned around the filing page; 2026-12-22)**
+  - **Why.** The page worked but looked like a form with a picture under it. What this project has
+    to show is the source: the filing page with the cited table marked on it. So that page is now
+    the main thing on screen, and the controls stay quiet beside it.
+  - **Layout.**
+    - It opens on the question alone, with one sentence about what the page does and example
+      questions whose filings are really served. The sheets behind it are the first pages of
+      served filings, blank until the models have loaded.
+    - With the first preview the question moves to a narrow column on the left. The candidate
+      pages stand beside it as a strip of loose sheets, which square up once the answer is there.
+      The filing page takes the rest.
+    - The answer is the largest text in its column. Its sources read "Microsoft, fiscal 2025 10-K,
+      page 78". Element ids, run hash, cost, times and the passages are in a closed "Details".
+    - While the next question is typed, the last answer stays, dimmed and under "You asked: ...".
+      Before, the first key after an answer wiped it. Its box goes at once, because the page then
+      follows the new text. The same question typed again brings all of it back.
+    - Below 860 px it is one column: question, answer, sources, page, strip, Details. The page is
+      cut to the part with the box, at one height for preview and answer. On an upright phone a
+      short answer and its source fit on one screen; after a longer answer the source is the next
+      thing below it. A button or a tap unfolds the whole page around the box. The document has
+      the same order, so the keyboard goes down the page.
+  - **Look.** Newsreader for the title and the answer, Public Sans for the rest, tabular figures
+    in the answer and the details. Grey-green desk, white paper, ink. One accent, red, and it only
+    ever means "cited by the answer". Errors, focus and the preview are ink; the preview's box
+    stays dashed. The box's label stands at the right end, because the line above a table or a
+    paragraph usually stops short of it. A box over most of a page gets no tint.
+  - **Motion.** One longer moment: the cited page settles (420 ms), then its box is drawn as if by
+    a pencil going round the table at one speed, and its label appears; about a second in all. In
+    one column the box is drawn when it comes into view. A preview still takes 200 ms. Only
+    transforms, opacity and the filing page's scroll position move, and nothing moves with
+    reduced motion.
+  - **States.** Loading, searching, writing, answered, refused, a source that was not in the
+    context, an error with "Ask again", no match, and a server that does not answer. A refusal
+    says that no page is cited and that the page on show is only the search's best match. The note
+    that the full search reranks the candidates appears only if `/config` says that it does.
+  - **No framework, no build step, no other host.** `index.html`, `assets/app.css` and
+    `assets/app.js`, served under `/assets`. The browser checks for a new version of both each
+    time; the fonts are kept for a year. Both fonts are under the SIL Open Font License, with
+    their licences next to them.
+  - **API.** `/documents` and `/docs/{id}/page/{n}.png` read the served configuration's manifest.
+    They read `data/raw`'s before, so the offline sample could list filings it did not serve.
+    `/documents` now answers 503 until the service is ready, like the other endpoints. Opening the
+    page starts the load if none has run or the last one failed: the page only watches `/health`,
+    so with `DOCRAG_EAGER_LOAD=false` it would have waited for ever.
+  - **Kept.** Everything D76, D79 and D80 say about when the page asks, prepares and answers, the
+    two labels, the note when preview and answer differ, and the marks `demo-record` reads.
+  - **Checked.** The page tests now also run 11 states, from loading to error, for text contrast
+    (WCAG AA, light and dark, opacity included) and for sideways overflow at 1440, 1024 and
+    390 px. Contrast is also checked for each length of answer, and once it is dimmed. New tests
+    cover keyboard use with a visible focus, where the focus goes when a pressed button
+    disappears, what a screen reader hears, zoom, and an empty browser console after every test.
+  - **Unchanged.** Retrieval, prompts, models, `serve.yaml`, run ids, the official results and the
+    evaluation code.
+- **D82 (the recorder keeps the browser's exact frames; 2026-12-22)**
+  - **Why.** The new page (D81) shows its full layout at 1440 px, and GitHub shows a README image
+    at about 880 px. Recorded as before, that GIF was 10.5 MB at 960 px and the filing's small
+    text was blurred: Playwright's video has a low bit rate, and its noise is what fills a GIF.
+  - **What.** `demo-record` now takes the frames the browser paints, as PNG with their times
+    (DevTools `Page.startScreencast`), and joins them into a lossless `demo.mov` that shows at
+    each sixtieth of a second what was on screen then. Its encoder (`qtrle`) is part of ffmpeg
+    itself, so Kaggle's build need not have x264. The GIF comes from that video, without
+    dithering: 1440 px at 20 frames per second if it is at most 8 MB, else fewer frames, then a
+    smaller width.
+  - **Nothing paid for is lost.** The answer costs money, so a small trial of both conversions runs
+    before anything is served. The frames and their times stay on disk until the video exists, and
+    the record is written before the conversion, so a failed conversion needs no new run.
+  - **Measured on the laptop** with real filing pages and staged replies, about 21 s each. At
+    1200 px and 12 frames per second: 15.5 MB as recorded before, with dithering; 4.3 MB from the
+    exact frames without it. With 64 colours and no dithering for both: 11.5 against 3.7 MB. At
+    1440 px and 20 frames per second: 6.5 to 7.3 MB in four recordings. Typing the question took
+    as long as before (9.8 to 10.1 s against 9.8 s). The first run against the real index and
+    models is still to come.
+  - **Also.** A still of the answered page, `demo_answered.png`, from the same recording. Session
+    D's `demo.png` stays as it is.
+  - **Checked in CI** on the offline sample: the GIF's width and length, and that the accent colour
+    appears in it only once the page says the answer is shown.
+  - **Unchanged.** The steady typing, Enter one second after the last key, the times taken from
+    the page, no cut and no speed-up (D79), the second, unprepared answer (D80), and the cost.
 
 ## Phase log
 

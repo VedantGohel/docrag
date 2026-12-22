@@ -1530,11 +1530,11 @@ Profile name: `cpu_api` (see `results/env.json`).
     before anything is served. The frames and their times stay on disk until the video exists, and
     the record is written before the conversion, so a failed conversion needs no new run.
   - **Measured on the laptop** with real filing pages and staged replies, about 21 s each. At
-    1200 px and 12 frames per second: 15.5 MB as recorded before, 4.3 MB from the exact frames
-    without dithering; with the same GIF settings for both, 11.5 and 3.7 MB. At 1440 px and 20
-    frames per second: 6.5 to 7.3 MB in four recordings. Typing the question took as long as
-    before (9.8 to 10.1 s against 9.8 s). The first run against the real index and models is still
-    to come.
+    1200 px and 12 frames per second: 15.5 MB as recorded before, with dithering; 4.3 MB from the
+    exact frames without it. With 64 colours and no dithering for both: 11.5 against 3.7 MB. At
+    1440 px and 20 frames per second: 6.5 to 7.3 MB in four recordings. Typing the question took
+    as long as before (9.8 to 10.1 s against 9.8 s). The first run against the real index and
+    models is still to come.
   - **Also.** A still of the answered page, `demo_answered.png`, from the same recording. Session
     D's `demo.png` stays as it is.
   - **Checked in CI** on the offline sample: the GIF's width and length, and that the accent colour

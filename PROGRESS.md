@@ -1543,7 +1543,7 @@ Profile name: `cpu_api` (see `results/env.json`).
     the page, no cut and no speed-up (D79), the second, unprepared answer (D80), and the cost.
 
 - **D83 (the README animation, from Session R's third run; 2026-12-22)**
-  - **The run.** Started from the editor at about 10:20 UTC at `a67f225`, queued for a GPU, then
+  - **The run.** Started from the editor at `a67f225`, queued for a GPU from 10:20 UTC, then
     0.98 h on 2 x Tesla T4: index 5.5 min, thumbnails 5.5 min, `demo-record` 4.9 min. It spent
     $0.0017 for two answers. The spend is now $5.1345 of $19 (Google $1.0014, Mistral $4.1330).
   - **The recording** (26.0 s) typed goldset c0216 without a stop, in 10.8 s, and pressed Enter one
@@ -1562,15 +1562,20 @@ Profile name: `cpu_api` (see `results/env.json`).
     | of that, to its first token | 7,673 ms | 568 ms |
     | tokens read / written | 5,189 / 81 | 5,190 / 76 |
 
-    - Preparing saved 0.73 s of waiting for the search. Both searches gave the same 12 chunks in
-      the same order with the same scores.
-    - The recorded answer still took longer in total, because the provider needed 7.7 s to begin
-      its reply. Why is not known. The second call sent nearly the same prompt shortly after;
-      whether the provider reused anything is not known either.
-    - With the second run's 4.7 s that makes three live calls for this question: 1.0, 4.7 and
-      8.2 s for the model. In the official run of this configuration (150 questions) the longest
-      answer took 3.5 s in all, model included. The totals themselves are not comparable: a run
-      reads reranker scores an earlier run left in the content cache.
+    - The second question has one extra space, so that no kept search or cached reply is used.
+      That is its one extra token.
+    - The wait for the search was 0.73 s shorter: 0.28 s of the search ran before the request, and
+      the search itself took 0.45 s less, probably because the question's preview had already done
+      its first stage (D80). Both searches gave the same 12 chunks in the same order with the same
+      scores.
+    - The recorded answer still took longer in total, because its first token took 7.7 s. That
+      clock starts before the app imports the `openai` package, creates its client and opens the
+      connection, which it does at the first model call; the warm-up (D78) does not. So the 7.7 s
+      are the app's own start and the provider's time together, and the run does not tell them
+      apart. On the laptop, importing the package and creating the client take about 3 s.
+    - Every first answer after a server start was slow on the model's side: 4.6 s in Session D,
+      4.7 s in the second run, 8.2 s here. The one answer that was not the first took 1.0 s.
+    - Open: the client could be loaded during the warm-up, which needs no API call.
   - **The GIF.** 20 frames per second at 1440 px came to 8.78 MB, over the 8 MB limit. 15 frames
     per second came to 7.50 MB, and that one is kept.
   - **Preview latency on the real index**: client p50 365 ms, p95 471 ms, max 522 ms over 300

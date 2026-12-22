@@ -30,9 +30,9 @@ by hand. Every number below links to the table it comes from.
 * *On Enter, the full pipeline answers $50,567 million, which matches the checked answer. The red
   box is the table it cites, on page 78 of Microsoft's fiscal 2025 10-K.*
 * *The answer took 10.5 s from Enter: 2.3 s for the rest of the search, then 8.2 s for the answer
-  model, 7.7 s of it before its first token. Asked once more, off camera, the same question took
-  4.0 s, with 1.0 s for the model. One call each, not a benchmark
-  ([the times](#the-demo-page)).*
+  model. It was the server's first model call, so that includes loading the API client. Asked once
+  more, off camera, the question took 4.0 s, with 1.0 s for the model. One call each, not a
+  benchmark ([the times](#the-demo-page)).*
 
 DocRAG answers questions over SEC 10-K filings whose answers live in prose, tables, or charts,
 and ships with an ablation harness that measures which design choices actually matter.
@@ -358,10 +358,10 @@ matches the checked answer. Its one citation, `MSFT_2025:p78:table1`, is grounde
 question's gold elements.*
 
 **The recording** at the top is Session R's (`docrag demo-record`, D83). The server ran one
-warm-up retrieval first, so nothing in it waits for a model to load. The recorder typed the
+warm-up retrieval first, so the embedder and the reranker were loaded. The recorder typed the
 question without a stop, in 10.8 s, and pressed Enter one second later. Then it asked the same
-question once more, off camera and without the search's head start. The record of both is
-`results/demo/demo_record.json`.
+question once more, off camera and without the search's head start (with one extra space in it, so
+that nothing came from a cache). The record of both is `results/demo/demo_record.json`.
 
 | | Recorded: search begun while typing | Asked again: no head start |
 |---|---|---|
@@ -370,19 +370,22 @@ question once more, off camera and without the search's head start. The record o
 | Answer model | 8.2 s | 1.0 s |
 | ... before its first token | 7.7 s | 0.6 s |
 
-* **The head start** saved 0.7 s of waiting for the search. Both searches gave the model the same
-  passages in the same order with the same scores.
-* **The difference in total comes from the model's reply time**, which this project does not
-  control. The provider took 7.7 s to begin one reply and 0.6 s to begin the other. The first is
-  unusually long: in the official run of this configuration, the longest of the 150 answers took
-  3.5 s in all, model included.
-* These are two calls, not a benchmark.
+* **The wait for the search** was 0.7 s shorter in the recording. 0.3 s of the search ran before
+  Enter, and the search itself took 0.5 s less, probably because the preview had already done its
+  first stage. Both searches gave the model the same passages in the same order with the same
+  scores.
+* **The first answer after a server start was slow each time.** The recorded one was the server's
+  first model call. Its 7.7 s before the first token include the app's own one-time work, which is
+  loading the API client and opening the connection, as well as the provider's time. The two were
+  not measured apart. Loading the client alone takes about 3 s on a laptop. In two earlier sessions
+  the first answer took 4.6 and 4.7 s for the model.
+* These are single calls, not a benchmark.
 
 **Preview latency on the real index** (`results/demo/preview_latency.md`): p50 365 ms, p95 471 ms,
-max 522 ms over 300 previews, one at a time, of what is typed on the way to the goldset's first
-16 questions. It was timed on the Kaggle machine that served the demo, so there is no network time in
-it. In the recording, with the browser and the recorder on the same machine, the 16 previews took
-543 to 789 ms.
+max 522 ms over 300 previews, one at a time. They are the first of the 397 texts typed on the way to
+20 goldset questions and reach the 16th question. It was timed over HTTP on the Kaggle machine that
+served the demo, so there is no network time in it. In the recording, with the browser and the
+recorder on the same machine, the 16 previews took 543 to 789 ms on the server.
 
 ## Commands
 

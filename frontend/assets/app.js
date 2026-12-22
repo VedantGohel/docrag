@@ -525,7 +525,7 @@
       ['Time', `${took(d.latency_ms)} from the request to the answer`],
       ['Search', searchTime(d)],
       ...(p ? [['Preview', `${took(p.latency_ms)}, search only`]] : []),
-      ['Model', `${took(d.generate_ms)}${m.first_token_ms != null ? `, first words after ${took(m.first_token_ms)}` : ''}${m.output_tokens ? `, ${m.output_tokens} tokens written` : ''}${m.cached ? ', from the cache' : ''}`],
+      ['Model', `${took(d.generate_ms)}${m.first_token_ms != null ? `, first words after ${took(m.first_token_ms)}${startedCold(m)}` : ''}${m.output_tokens ? `, ${m.output_tokens} tokens written` : ''}${m.cached ? ', from the cache' : ''}`],
       ['Cost', `$${d.cost_usd.toFixed(4)}`],
       ['Sources', `${d.cited_elements.length} cited${ids(d.cited_elements.map((el) => el.element_id))}; ${d.ungrounded_citations.length} ungrounded${ids(d.ungrounded_citations)}`],
       ['Run', d.run_hash],
@@ -537,6 +537,12 @@
       $('ctx').append(li);
     }
     $('details').hidden = false;
+  }
+
+  // the part of the wait for the first words that was not the provider's, when it is worth telling
+  function startedCold(m) {
+    return m.provider_ms != null && m.client_ms + m.connect_ms >= 100
+      ? ` (${took(m.client_ms)} loading the client, ${took(m.connect_ms)} connecting, ${took(m.provider_ms)} the provider)` : '';
   }
 
   // what the answer waited for, and what had been done before the question was asked

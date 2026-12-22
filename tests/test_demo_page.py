@@ -501,6 +501,27 @@ def test_the_times_say_what_was_done_before_enter(
     assert p.page.is_visible("#meta")
 
 
+@pytest.mark.parametrize(
+    ("client_ms", "connect_ms", "says"),
+    [
+        (5100.0, 90.0, " (5.1 s loading the client, 90 ms connecting, 2.5 s the provider)"),
+        (0.1, 70.0, ""),  # nothing worth telling: the wait was the provider's
+        (None, None, ""),  # not known: the offline sample
+    ],
+)
+def test_the_details_say_what_the_first_words_waited_for(
+    open_page: Open, client_ms: float | None, connect_ms: float | None, says: str
+) -> None:
+    p = open_page()
+    p.type("one two three")
+    p.enter()
+    rest = None if client_ms is None else 2480.0
+    parts = {"client_ms": client_ms, "connect_ms": connect_ms, "provider_ms": rest}
+    p.finish(A, model={"output_tokens": 84, "first_token_ms": 7670.0, **parts})
+    said = p.details()["Model"]
+    assert said == f"4.7 s, first words after 7.7 s{says}, 84 tokens written"
+
+
 def test_the_last_answers_page_and_box_do_not_outlive_it(open_page: Open) -> None:
     p = open_page()
     p.type("one two three")

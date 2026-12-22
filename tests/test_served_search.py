@@ -55,8 +55,10 @@ class Reranker:
         self.model = torch.nn.Module()
         self.model.encoder = torch.nn.ModuleList([Layer(i, self) for i in range(LAYERS)])
         self.fail: Exception | None = None
+        self.loads = 0
 
     def _load(self) -> Any:
+        self.loads += 1
         return self.model
 
     def entered(self, layer: int) -> None:
@@ -76,8 +78,9 @@ class Reranker:
         if self.fail is not None:
             raise self.fail
         self.query.text = query
+        model = self._load()
         x = torch.tensor([float(sum(map(ord, query + t))) for t in texts]) / 1000
-        for layer in self.model.encoder:
+        for layer in model.encoder:
             x = layer(x)
         return [float(v) for v in x]
 
@@ -229,8 +232,10 @@ def test_a_preview_goes_first_and_the_search_then_goes_on(served: Any) -> None:
         retriever.reranker.release()
         time.sleep(0.05)
         assert ran(retriever, "what was revenue") == [0, 1]  # the running layer, and no more
+        time.sleep(0.3)
     until(lambda: "what was revenue" in search._kept)
     assert ran(retriever, "what was revenue") == list(range(LAYERS))  # each layer once
+    assert search._kept["what was revenue"].search_ms < 200  # the search, not the preview's time
     same(search.find("what was revenue").output, Retriever().retrieve("what was revenue"))
 
 
@@ -253,15 +258,64 @@ def test_a_changed_text_stops_the_old_search(served: Any, by: str) -> None:
         until(lambda: search._run is None or search._run.stop)
         retriever.reranker.release()
         t.join(5)
-    until(lambda: idle(search))
-    assert ran(retriever, "what was revenue") == [0, 1]
-    assert "what was revenue" not in search._kept
-    if by == "prepare":
-        assert search.find(new).how == "ready"
-    # asked after all: searched in full, and right
-    found = search.find("what was revenue")
-    assert found.how == "fresh"
-    same(found.output, Retriever().retrieve("what was revenue"))
+    if by == "prepare":  # a newer text took its place, for good
+        until(lambda: idle(search))
+        assert search.find(new).how == "ready" and ran(retriever, "what was revenue") == [0, 1]
+    else:  # nothing newer to prepare: it starts over, and is right
+        until(lambda: "what was revenue" in search._kept)
+        assert ran(retriever, "what was revenue") == [0, 1, *range(LAYERS)]
+    same(search.find("what was revenue").output, Retriever().retrieve("what was revenue"))
+
+
+def test_an_interrupted_search_waits_until_the_typing_rests(
+    served: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Previews of a text that is still being typed come every 250 ms: the old search must not
+    start again between two of them."""
+    search, retriever = served
+    clock = [100.0]
+    monkeypatch.setattr("docrag.api.search.time.monotonic", lambda: clock[0])
+    retriever.reranker.hold(1)
+    search.prepare("what was revenue")
+    until(lambda: ran(retriever, "what was revenue") == [0, 1], timeout_s=0.5)
+    for text in ("what was revenue i", "what was revenue in", "what was revenue in 2"):
+        with search.previewing(text):
+            retriever.reranker.release()
+        clock[0] += 0.25
+        time.sleep(0.03)
+        assert retriever.retrieved == ["what was revenue"]
+    clock[0] += 0.2  # 0.45 s after the last one
+    with search._cv:
+        search._cv.notify_all()  # the test's clock does not wake the worker
+    monkeypatch.undo()
+    until(lambda: "what was revenue" in search._kept)
+
+
+def test_another_visitors_question_does_not_lose_a_waiting_text(served: Any) -> None:
+    search, retriever = served
+    with search.answering():
+        search.prepare("the first visitor's text")
+        assert search.find("the second visitor's question").how == "fresh"
+    until(lambda: "the first visitor's text" in search._kept)
+    with search.answering():
+        search.prepare("the question itself")
+        search.find("the question itself")
+    time.sleep(0.05)
+    assert retriever.retrieved.count("the question itself") == 1 and idle(search)
+
+
+def test_the_reranker_loads_only_when_it_scores(served: Any) -> None:
+    """With every score in the cache no model is needed, so none may be loaded (or fail to)."""
+    search, retriever = served
+    real = retriever.reranker.score
+    retriever.reranker.score = lambda query, texts: [1.0] * len(texts)  # as from the cache
+    assert search.find("what was revenue").how == "fresh"
+    search.prepare("what was net income")
+    until(lambda: "what was net income" in search._kept)
+    assert retriever.reranker.loads == 0
+    retriever.reranker.score = real
+    search.find("what was the tax rate")
+    assert retriever.reranker.loads == 1
 
 
 def test_nothing_is_prepared_during_an_answer(served: Any) -> None:
@@ -272,15 +326,6 @@ def test_nothing_is_prepared_during_an_answer(served: Any) -> None:
         time.sleep(0.05)  # the model is writing the answer
         assert retriever.retrieved == ["the question"]
     until(lambda: "the next question" in search._kept)
-
-
-def test_a_question_drops_the_text_that_was_still_waiting(served: Any) -> None:
-    search, retriever = served
-    with search.answering():
-        search.prepare("the quest")
-        search.find("the question")
-    time.sleep(0.05)
-    assert retriever.retrieved == ["the question"] and idle(search)
 
 
 def test_only_the_last_searches_are_kept(served: Any) -> None:

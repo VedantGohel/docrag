@@ -480,6 +480,7 @@ class LLMClient:
         if self.cfg.provider == "stub":
             return self._call(*request) if live is None else self._call_live(*request, live)
         limiter, lim, gate = self.limiter, self.cfg.limits, self.gate
+        refused: StreamRefused | None = None  # a streamed request was: this one goes without
         est = self._estimate_tokens(messages, system, max_tokens)
         waited = 0.0
         attempt = 0
@@ -495,11 +496,13 @@ class LLMClient:
             waited += w
             t0 = time.perf_counter()
             try:
-                resp = self._call(*request) if live is None else self._call_live(*request, live)
+                if live is None:
+                    resp = self._call(*request)
+                else:
+                    resp = self._call_live(*request, live, stream=refused is None)
             except StreamRefused as e:
                 gate.release(ok=False)  # refused before any text: nothing was served or billed
-                self._streams = False
-                log.warning("%s; asking without streaming from now on", e)
+                refused = e
                 continue
             except ProviderRateLimited as e:
                 gate.release(ok=False)
@@ -532,6 +535,9 @@ class LLMClient:
                 gate.release(ok=False)
                 raise
             gate.release(ok=True)
+            if refused is not None:  # it was the streaming, not the question, that was refused
+                self._streams = False
+                log.warning("%s; asking without streaming from now on", refused)
             resp.usage.latency_ms = (time.perf_counter() - t0) * 1000.0
             resp.usage.wait_ms = waited * 1000.0
             limiter.settle(request_id, resp.usage.input_tokens, resp.usage.output_tokens)
@@ -703,10 +709,11 @@ class LLMClient:
         max_tokens: int,
         temperature: float | None,
         live: LiveReply,
+        stream: bool = True,
     ) -> LLMResponse:
         """:meth:`_call`, streamed where the provider is; ``live`` hears each piece."""
         live.sent()
-        if self.cfg.provider == "openai_compatible" and self._streams:
+        if self.cfg.provider == "openai_compatible" and self._streams and stream:
             return self._openai_stream(messages, system, json_schema, max_tokens, temperature, live)
         resp = self._call(messages, system, json_schema, max_tokens, temperature)
         if self.cfg.provider == "stub":  # in pieces, so the offline sample shows it too
@@ -828,8 +835,9 @@ class LLMClient:
         """The request of :meth:`_openai` plus ``stream: true``, read to its end (D80).
 
         A reply that breaks off is a transient failure, retried like a lost connection, never a
-        short answer. ``stream_options`` is not sent: Mistral puts the usage in the last chunk
-        anyway. Without any usage the reply is counted at the most it can have cost."""
+        short answer. One that ends in an error but was billed is returned and counted, as it is
+        without streaming. ``stream_options`` is not sent: Mistral puts the usage in the last chunk
+        anyway. Without any usage a complete reply is counted at the most it can have cost."""
         import httpx
         import openai
 
@@ -854,9 +862,10 @@ class LLMClient:
             if e.status_code in (400, 422) and not parts:
                 raise StreamRefused(f"{e} (a streamed request)") from e
             raise
-        except (httpx.HTTPError, openai.APIError) as e:  # after the reply had begun
+        except (httpx.HTTPError, openai.APIError, ValueError) as e:
+            # after the reply had begun; a ValueError is an event that is not JSON or not UTF-8
             raise ProviderUnavailable(f"{self.cfg.model}: the reply broke off: {e}") from e
-        if finish is None or finish == "error":
+        if finish is None or (finish == "error" and used is None):
             raise ProviderUnavailable(f"{self.cfg.model}: the reply ended early ({finish})")
         if used is None:
             log.warning(

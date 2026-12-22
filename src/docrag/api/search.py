@@ -12,13 +12,15 @@ What it never does:
 * It never pays. With a query transform (a model call), nothing is prepared.
 * It never holds up a preview or another answer. One text is prepared at a time and the newest
   wins. It starts only while no preview or answer runs. The reranker stops between two of its
-  layers for as long as one does, and for good when the text has changed.
+  layers for as long as one does. A preview or question for another text ends the preparation; it
+  starts over once no preview has run for a moment, unless a newer text has taken its place.
 
 Evaluation never uses this module.
 """
 
 from __future__ import annotations
 
+import functools
 import sys
 import threading
 import time
@@ -35,6 +37,7 @@ from docrag.utils.logging import get_logger
 log = get_logger("docrag.api")
 
 KEEP = 32  # prepared searches kept, and first stages; the oldest go first
+REST_S = 0.4  # without a preview before an interrupted preparation starts over
 
 
 class Superseded(Exception):
@@ -55,6 +58,7 @@ class _Run:
     found: Found | None = None
     answers: int = 0  # answers waiting for it: from then on it is part of them
     stop: bool = False
+    paused_s: float = 0.0  # while previews and other answers ran
 
 
 class FirstStage:
@@ -104,6 +108,8 @@ class ServedSearch:
         self._cv = threading.Condition()
         self._kept: OrderedDict[str, Found] = OrderedDict()
         self._next: str | None = None
+        self._again = False  # ``_next`` was interrupted: it waits for ``_rest_until``
+        self._rest_until = 0.0
         self._run: _Run | None = None
         self._previews = 0
         self._answers = 0
@@ -116,19 +122,23 @@ class ServedSearch:
             retriever._text_candidates = FirstStage(  # type: ignore[method-assign]
                 retriever._text_candidates, keep
             )
+        reranker: Any = retriever.reranker
+        if hasattr(reranker, "_load"):  # the real one; scores in the cache need no model
+            reranker._load = functools.partial(self._load_reranker, reranker._load)
 
     # -- who is running ----------------------------------------------------------------
     @contextmanager
     def previewing(self, question: str) -> Iterator[None]:
-        """Around a preview: preparation waits, and stops if it is for another text."""
+        """Around a preview: preparation waits, and starts over later if it is for another text."""
         with self._cv:
             self._previews += 1
-            self._stop_run(unless=question)
+            self._interrupt(unless=question)
         try:
             yield
         finally:
             with self._cv:
                 self._previews -= 1
+                self._rest_until = time.monotonic() + REST_S
                 self._cv.notify_all()
 
     @contextmanager
@@ -143,11 +153,20 @@ class ServedSearch:
                 self._answers -= 1
                 self._cv.notify_all()
 
-    def _stop_run(self, unless: str) -> None:
+    def _stop_run(self, unless: str) -> _Run | None:
         run = self._run
-        if run is not None and run.question != unless and not run.answers:
-            run.stop = True
-            self._cv.notify_all()
+        if run is None or run.question == unless or run.answers or run.stop:
+            return None
+        run.stop = True
+        self._cv.notify_all()
+        return run
+
+    def _interrupt(self, unless: str) -> None:
+        """Stop a preparation for another text. That text may still be asked, by this visitor or
+        by another one, so it goes back in the queue if nothing newer waits there."""
+        stopped = self._stop_run(unless)
+        if stopped is not None and self._next is None:
+            self._next, self._again = stopped.question, True
 
     # -- preparing ---------------------------------------------------------------------
     def prepare(self, question: str) -> bool:
@@ -161,7 +180,7 @@ class ServedSearch:
             if question in self._kept or (run and run.question == question and not run.stop):
                 self._next = None
                 return True
-            self._next = question
+            self._next, self._again = question, False
             self._cv.notify_all()
             if self._worker is None or not self._worker.is_alive():
                 self._closing = False
@@ -174,22 +193,18 @@ class ServedSearch:
     def _work(self) -> None:
         while True:
             with self._cv:
-                self._cv.wait_for(
-                    lambda: (
-                        self._closing
-                        or (self._next is not None and not self._previews and not self._answers)
-                    )
-                )
+                while not self._closing and (wait := self._wait_s()) != 0:
+                    self._cv.wait(wait)
                 if self._closing or self._next is None:
                     return
                 run = self._run = _Run(self._next)
                 self._next = None
             self._preparing.run = run
             try:
-                self._ready_reranker()
                 t0 = time.perf_counter()
                 out = self.retriever.retrieve(run.question)
-                run.found = Found(out, "ready", (time.perf_counter() - t0) * 1000)
+                took = time.perf_counter() - t0 - run.paused_s
+                run.found = Found(out, "ready", took * 1000)
             except Superseded:
                 log.debug("preparation stopped: the text has changed")
             except Exception:  # an answer to this text retrieves for itself and reports it
@@ -205,22 +220,24 @@ class ServedSearch:
                     self._cv.notify_all()
                 run.done.set()
 
-    def _ready_reranker(self) -> None:
-        """Load the reranker once, whoever needs it first, and let a preparation stop between
-        its layers. The hook does nothing in any other thread, and changes no number."""
-        reranker = self.retriever.reranker
-        load = getattr(reranker, "_load", None)
-        if load is None:
-            return
+    def _wait_s(self) -> float | None:
+        """How long the worker still waits: 0 to start now, None until something changes."""
+        if self._next is None or self._previews or self._answers:
+            return None
+        return max(0.0, self._rest_until - time.monotonic()) if self._again else 0.0
+
+    def _load_reranker(self, load: Callable[[], Any]) -> Any:
+        """The reranker's own ``_load``, once, whoever needs it first. A preparation can then stop
+        between its layers. The hook does nothing in any other thread, and changes no number."""
         with self._loading:
             model = load()
-            if model is self._hooked:
-                return
-            layers = _layers(model)
-            for layer in layers:
-                layer.register_forward_pre_hook(self._between_layers)
-            self._hooked = model
-            log.info("a prepared search can stop between %d reranker layers", len(layers))
+            if model is not self._hooked:
+                layers = _layers(model)
+                for layer in layers:
+                    layer.register_forward_pre_hook(self._between_layers)
+                self._hooked = model
+                log.info("a prepared search can stop between %d reranker layers", len(layers))
+            return model
 
     def _between_layers(self, *_: Any) -> None:
         run: _Run | None = getattr(self._preparing, "run", None)
@@ -228,9 +245,11 @@ class ServedSearch:
             return
         _finish_gpu_work()
         with self._cv:
+            t0 = time.perf_counter()
             self._cv.wait_for(
                 lambda: run.stop or run.answers or not (self._previews or self._answers)
             )
+            run.paused_s += time.perf_counter() - t0
             if run.stop and not run.answers:
                 raise Superseded
 
@@ -238,7 +257,8 @@ class ServedSearch:
     def find(self, question: str) -> Found:
         """The served retrieval of ``question``: prepared, being prepared, or done now."""
         with self._cv:
-            self._next = None  # the question is newer than any text still waiting
+            if self._next == question:
+                self._next = None
             found = self._kept.get(question)
             if found is not None:
                 self._kept.move_to_end(question)
@@ -248,13 +268,12 @@ class ServedSearch:
                 run.answers += 1
                 self._cv.notify_all()
             else:
-                self._stop_run(unless=question)
+                self._interrupt(unless=question)
                 run = None
         if run is not None:
             run.done.wait()
             if run.found is not None:
                 return Found(run.found.output, "joined", run.found.search_ms)
-        self._ready_reranker()
         t0 = time.perf_counter()
         out = self.retriever.retrieve(question)
         return Found(out, "fresh", (time.perf_counter() - t0) * 1000)
@@ -275,8 +294,10 @@ def _layers(model: Any) -> list[Any]:
     """The model's longest list of layers (a transformer's encoder), or the model itself."""
     import torch
 
-    lists = [m for m in model.modules() if isinstance(m, torch.nn.ModuleList) and len(m)]
-    return list(max(lists, key=len)) if lists else [model]
+    lists: list[list[Any]] = [
+        list(m) for m in model.modules() if isinstance(m, torch.nn.ModuleList) and len(m)
+    ]
+    return max(lists, key=len) if lists else [model]
 
 
 def _finish_gpu_work() -> None:

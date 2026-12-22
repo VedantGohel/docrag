@@ -363,6 +363,49 @@ def test_the_answers_text_streams_while_it_is_written(
     assert "".join(str(d["text"]) for d in deltas[at:]) == answer["answer"]
 
 
+def test_an_answer_whose_visitor_left_keeps_its_thread_until_it_ends(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its thread cannot be stopped. Freed early, its place would go to the next request, and
+    visitors who leave could pile up threads and paid calls without a limit."""
+    import asyncio
+    import threading
+
+    from anyio.to_thread import current_default_thread_limiter
+
+    import docrag.api.routes as routes
+
+    writing, go_on, ended = threading.Event(), threading.Event(), threading.Event()
+
+    def slow(question: str, items, **live):  # type: ignore[no-untyped-def]
+        writing.set()
+        assert go_on.wait(5)
+        ended.set()
+        raise RuntimeError("nobody reads this")
+
+    monkeypatch.setattr(routes.state.answerer, "answer", slow)
+
+    async def leave_early() -> tuple[int, int]:
+        events = routes.answer_events("Who is Bolt's auditor?")
+        async for ev in events:
+            if ev["event"] == "status" and "generating" in ev["data"]:
+                break
+        reading = asyncio.ensure_future(anext(events))
+        while not writing.is_set():
+            await asyncio.sleep(0.005)
+        reading.cancel()  # the visitor closes the page
+        await asyncio.gather(reading, return_exceptions=True)
+        await events.aclose()
+        held = current_default_thread_limiter().borrowed_tokens
+        go_on.set()
+        while routes._left_running:
+            await asyncio.sleep(0.005)
+        return held, current_default_thread_limiter().borrowed_tokens
+
+    assert asyncio.run(leave_early()) == (1, 0)
+    assert ended.is_set() and routes.state.search._answers == 0
+
+
 def test_a_question_prepared_while_it_was_typed(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

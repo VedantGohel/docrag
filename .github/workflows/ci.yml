@@ -109,9 +109,9 @@ jobs:
           assert app["latency_ms"] >= app["retrieve_ms"] + app["generate_ms"] - 1, app
           # what the app reports is what the visitor waits for
           assert abs(v["enter_to_answer_s"] - app["latency_ms"] / 1000) < 1.0, v
-          # D80: Enter comes a second after the last key; the stub's search is ready by then
+          # D80: Enter comes a second after the last key; the search has begun by then
           assert 0.9 < t["enter"] - v["typed_s"] < 2.0, v
-          assert app["search"] == "ready" and app["retrieve_ms"] < app["search_ms"] + 200, app
+          assert app["search"] in ("ready", "joined"), app
           assert app["model"]["requests"] == 1 and app["model"]["first_token_ms"] is not None, app
           u = d["unprepared"]
           assert u["app_reported"]["search"] == "fresh" and u["same_context"] is True, u

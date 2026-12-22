@@ -103,6 +103,8 @@ def test_no_timed_preview_is_one_the_server_remembers() -> None:
         asked.append(urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["q"][0])
         return {"search_only": True, "pages": []}
 
-    measure("http://x", SAMPLE_QUESTIONS, n=100, get=get)
+    alike = "What share of Core Health's revenue is generated in Europe?"  # starts like another
+    got = measure("http://x", [*SAMPLE_QUESTIONS, alike], n=100, get=get)
+    assert got["distinct_queries"] == len(set(asked))
     for i, q in enumerate(asked):
         assert q not in asked[max(0, i - KEEP) : i]

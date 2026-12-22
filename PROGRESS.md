@@ -1423,7 +1423,8 @@ Profile name: `cpu_api` (see `results/env.json`).
       compare it with a retriever this code never touched, for pipelines A and C.
     - One text is prepared at a time and the newest wins. It starts only while no preview or
       answer runs. When one arrives, the reranker stops between two of its layers until that is
-      done, and for good if the text has changed.
+      done. If that is for another text, the preparation ends there, and starts over once the
+      previews have rested for 0.4 s, unless a newer text has taken its place.
     - The last 32 searches are kept. A preview, a preparation and an answer to one text also
       share their first stage (dense and BM25), so it runs once.
     - It makes no model call. With a query transform, which would be one, nothing is prepared
@@ -1451,7 +1452,9 @@ Profile name: `cpu_api` (see `results/env.json`).
     once more without a prepared search, off camera, and records both times and whether the two
     searches gave the same ids and scores.
   - **Page fixes** found in a review of D79:
-    - The last answer's box and page no longer stay while the next question is answered.
+    - The last answer's box goes at once when the next question is asked, and its page as soon
+      as the new question's preview is there. A question too short for a preview clears both.
+    - An answer that fails halfway leaves no unchecked text behind.
     - A page image still loading at Enter no longer turns in afterwards.
     - An example gets its own preview, and a second click cannot start a second answer.
     - The note under the title compares the citation with the question's own preview, not with

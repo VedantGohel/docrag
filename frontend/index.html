@@ -176,7 +176,7 @@
   // ends on always gets its own. A request is never cancelled by the next key: its result shows
   // even if the text has moved on, unless a newer one is already on the page.
   let wanted = '', inFlight = false, timer = null, lastSent = -Infinity;
-  let sentSeq = 0, shownSeq = 0, shownKey = '', flightKey = '';
+  let sentSeq = 0, shownSeq = 0, shownKey = '';
   let onlyKey = null;                      // after Enter: only the question's own preview may still show
   const words = (s) => s.trim().split(/\s+/).filter(Boolean).length;
   const keyOf = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -185,6 +185,7 @@
     const q = $('q').value;
     if (mode === 'answer') { mode = 'preview'; shownKey = ''; $('answer').classList.add('stale'); performance.clearMarks('docrag:preview'); }
     onlyKey = null; clearTimeout(pause);
+    if (q.trim() !== prepared) prepared = '';              // the server may drop a text that was left
     if (words(q) < MIN_WORDS) {
       wanted = ''; shownSeq = sentSeq; shownKey = '';      // what is still on its way is too late
       $('previewnote').textContent = q.trim() ? `type ${MIN_WORDS} words or more` : '';
@@ -221,8 +222,8 @@
     if (inFlight) return;                  // pump runs again when it returns
     const wait = lastSent + EVERY_MS - performance.now();
     if (wait > 0) { timer = setTimeout(pump, wait); return; }
-    wanted = ''; inFlight = true; flightKey = key; lastSent = performance.now();
-    loadPreview(q, key, ++sentSeq).finally(() => { inFlight = false; flightKey = ''; pump(); quiet(); });
+    wanted = ''; inFlight = true; lastSent = performance.now();
+    loadPreview(q, key, ++sentSeq).finally(() => { inFlight = false; pump(); quiet(); });
   }
 
   const stillNews = (seq, key) => seq > shownSeq && (onlyKey === null || key === onlyKey);
@@ -230,11 +231,7 @@
   async function loadPreview(q, key, seq) {
     try {
       const res = await fetch(`/retrieve?q=${encodeURIComponent(q.trim())}&n=${N_PAGES}`);
-      if (!res.ok) {
-        const t = await res.text(); let msg = t;
-        try { const d = JSON.parse(t).detail; msg = typeof d === 'string' ? d : JSON.stringify(d); } catch (_) {}
-        throw new Error(`${res.status}: ${msg}`);
-      }
+      if (!res.ok) throw new Error(await reason(res));
       const d = await res.json();
       previewCache.set(key, d);
       showPreview(seq, key, d, false);
@@ -242,7 +239,15 @@
       if (!stillNews(seq, key)) return;
       shownSeq = seq; shownKey = '';
       $('previewwrap').hidden = false; $('previewnote').textContent = `preview unavailable (${e.message})`;
+      if (mode === 'answering') emptyPage('There is no search preview for this question.');
     }
+  }
+
+  // a request the server could not serve says why (D70): FastAPI puts it in "detail"
+  async function reason(res) {
+    const t = await res.text(); let msg = t;
+    try { const d = JSON.parse(t).detail; msg = typeof d === 'string' ? d : JSON.stringify(d || t); } catch (_) {}
+    return `${res.status}: ${msg}`;
   }
 
   function showPreview(seq, key, d, cached) {
@@ -270,6 +275,7 @@
     if (mode !== 'answering') mode = 'preview';
     $('viewnote').hidden = true;
     if (d.pages.length) showPreviewPage(d.pages[0]);
+    else emptyPage('No page matches these words.');
   }
 
   // Cards that stay where they are are not touched, so updates that arrive close together do not
@@ -346,18 +352,27 @@
     // same for both, so asking for it costs the answer no time. The last answer's box goes now.
     const key = asked = onlyKey = keyOf(question);
     viewShown = ++viewSeq;                 // a page that is still loading was for an earlier text
-    if (shownKey === key && preview.pages.length) showPreviewPage(preview.pages[0]);
-    else clearBoxes();
-    wanted = words(question) >= MIN_WORDS && shownKey !== key && flightKey !== key ? question : '';
-    lastSent = -Infinity; pump(); quiet();
+    clearBoxes();
+    if (question !== prepared) prepared = '';
+    if (words(question) < MIN_WORDS) {     // it gets no preview: nothing of the last one stays
+      wanted = ''; shownKey = ''; $('previewwrap').hidden = true; emptyPage('The cited page shows here.');
+    } else if (shownKey === key) {
+      wanted = ''; if (preview.pages.length) showPreviewPage(preview.pages[0]);
+    } else { wanted = question; lastSent = -Infinity; }
+    pump(); quiet();
     try {
       const res = await fetch('/query', { method: 'POST', headers: { 'content-type': 'application/json', 'accept': 'text/event-stream' }, body: JSON.stringify({ question, stream: true }) });
-      // a request the server could not serve says why (D70): FastAPI puts it in "detail"
-      if (!res.ok) { const t = await res.text(); let msg = t; try { msg = JSON.parse(t).detail || t; } catch (_) {} throw new Error(`${res.status}: ${msg}`); }
+      if (!res.ok) throw new Error(await reason(res));
       await readSSE(res, onEvent);
       if (!$('meta').textContent && !$('err').textContent) $('err').textContent = 'the answer stream ended without an answer';
     } catch (e) { $('err').textContent = String(e); }
-    finally { busyAsking(false); if (mode === 'answering') mode = 'preview'; }   // no answer came
+    finally {
+      busyAsking(false); $('stage').textContent = '';
+      if (mode === 'answering') {          // no answer came: what was written of it was never checked
+        mode = 'preview'; $('answer').textContent = '';
+        if (shownKey && preview.pages.length) showPreviewPage(preview.pages[0]);
+      }
+    }
   }
 
   async function readSSE(res, handler) {
@@ -460,6 +475,11 @@
       b.className = (e.doc_id === docId && e.page === page) ? 'active' : ''; b.onclick = () => showCitedPage(e.doc_id, e.page); pagesBox.appendChild(b);
     }
     showPage(docId, page, boxes, `${docId} · page ${page}`);
+  }
+
+  function emptyPage(text) {
+    const p = document.createElement('div'); p.className = 'empty'; p.textContent = text;
+    viewShown = ++viewSeq; $('viewerwrap').replaceChildren(p); $('pagetitle').textContent = 'Source page';
   }
 
   function clearBoxes() {

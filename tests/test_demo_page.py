@@ -362,11 +362,15 @@ def test_a_pause_in_the_typing_prepares_that_text_once(open_page: Open) -> None:
     assert p.prepared() == [question]
     p.type("what was")  # fewer than 3 words
     p.wait(1000)
+    assert p.prepared() == [question]
+    p.type(question)  # back again: the server may have dropped it meanwhile
+    p.wait(1000)
+    assert p.prepared() == [question] * 2
     p.type(question + " and 2024")
     p.wait(300)
     p.enter()  # asked before the pause was over: the answer searches for itself
     p.wait(1000)
-    assert p.prepared() == [question]
+    assert p.prepared() == [question] * 2
     assert p.page.evaluate("() => window.asked") == [question + " and 2024"]
 
 
@@ -451,6 +455,33 @@ def test_the_last_answers_page_and_box_do_not_outlive_it(open_page: Open) -> Non
     assert "best match, DOC_C page 3" in p.text("#viewnote")
 
 
+def test_the_last_box_goes_even_if_the_next_page_is_slow(open_page: Open) -> None:
+    held: list[Any] = []
+
+    def images(route: Any, path: str) -> None:
+        if "DOC_C" in path:
+            held.append(route)
+        else:
+            route.fulfill(content_type="image/png", body=PNG)
+
+    p = open_page(images=images)
+    p.type("one two three")
+    p.enter()
+    p.answer(0, A)
+    p.wait(300)
+    p.type("another question entirely")  # its preview comes while the first is answered
+    p.answer(1, C)
+    p.finish(B)
+    assert p.shown_page() == "DOC_B:2" and p.boxes() == ["cited active"]
+    p.enter()
+    assert p.boxes() == []  # its page's image is not here yet, and the old box is not its own
+    p.page.wait_for_timeout(50)
+    for route in held:
+        route.fulfill(content_type="image/png", body=PNG)
+    p.page.wait_for_selector(".viewer[data-key='DOC_C:3']")
+    assert p.shown_page() == "DOC_C:3" and p.boxes() == ["preview"]
+
+
 def test_the_comparison_is_with_the_question_not_the_text_typed_since(open_page: Open) -> None:
     p = open_page()
     p.type("one two three")
@@ -476,11 +507,61 @@ def test_a_failed_answer_leaves_the_search_on_the_page(open_page: Open) -> None:
     p = open_page()
     p.type("one two three")
     p.enter()
+    p.send("status", stage="generating")
+    p.send("answer_delta", text="$50,")  # never checked, so it must not pass for an answer
     p.send("error", status=502, error="the model call failed")
     p.page.evaluate("() => window.end()")
     p.answer(0, A)
     assert p.text("#err") == "the model call failed" and p.shown_page() == "DOC_A:1"
+    assert p.text("#answer") == "" and p.text("#stage") == ""
     assert p.page.is_hidden("#viewnote") and p.page.is_enabled("#go")
+
+    p.enter()  # and once more, while the next question is typed: its pages are the ones that stay
+    p.wait(300)
+    p.type("another question entirely")
+    p.answer(1, C)
+    assert p.cards() == ["DOC_C:3"] and p.shown_page() == "DOC_A:1"
+    p.page.evaluate("() => window.end()")  # the stream just stops
+    p.page.wait_for_selector(".viewer[data-key='DOC_C:3']")
+    assert "ended without an answer" in p.text("#err") and p.boxes() == ["preview"]
+
+
+def test_a_question_with_no_preview_shows_nothing_of_the_last_one(open_page: Open) -> None:
+    p = open_page()
+    p.type("one two three")
+    p.answer(0, A)
+    p.enter()
+    p.finish(B)
+    assert p.shown_page() == "DOC_B:2"
+    p.type("Apple revenue")  # two words: no preview will come
+    p.enter()
+    assert p.page.locator(".viewer").count() == 0 and p.text("#pagetitle") == "Source page"
+    assert p.page.is_hidden("#previewwrap")
+    p.finish(answer="not in the pages", is_refusal=True)
+    assert p.page.locator(".viewer").count() == 0
+    assert p.text("#viewnote") == "The answer cites no page region."
+
+    p.type("one two three four")
+    p.enter()
+    p.page.evaluate("() => window.calls[1].reject(new Error('offline'))")
+    p.page.wait_for_selector("#viewerwrap .empty")
+    assert "no search preview" in p.text("#viewerwrap")
+
+
+def test_the_questions_preview_shows_even_if_an_older_text_came_between(open_page: Open) -> None:
+    p = open_page()
+    p.type("one two thre")
+    p.answer(0, A)
+    p.wait(300)
+    p.type("one two three")  # in flight...
+    p.type("one two thre")  # ...a key back: from the page's cache, and newer
+    p.type("one two three")  # ...and forth
+    p.enter()
+    assert p.cards() == ["DOC_A:1"]
+    p.answer(1, B)
+    assert p.cards() == ["DOC_B:2"] and p.shown_page() == "DOC_B:2"
+    p.wait(1000)
+    assert p.sent() == ["one two thre", "one two three"]  # without asking twice
 
 
 def test_a_lower_ranked_card_is_not_called_the_best_match(open_page: Open) -> None:

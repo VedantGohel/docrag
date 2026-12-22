@@ -165,8 +165,10 @@ def test_a_cached_reply_brings_no_pieces_and_costs_nothing() -> None:
         [*_pieces('{"answer": "Reven')],  # ends without a finish_reason
         [*_pieces('{"answer": "Reven'), _chunk("", "error")],
         [*_pieces('{"answer": "Reven'), b'data: {"error": {"message": "overloaded"}}\n\n'],
+        [*_pieces('{"answer": "Reven'), b"data: upstream connect error\n\n"],
+        [*_pieces('{"answer": "Reven'), b"data: \xe2\x82"],
     ],
-    ids=["reset", "cut short", "finish error", "error event"],
+    ids=["reset", "cut short", "finish error", "error event", "not JSON", "not UTF-8"],
 )
 def test_a_reply_that_breaks_off_is_asked_again_and_never_an_answer(broken: list[Any]) -> None:
     raw = json.dumps(ANSWER)
@@ -203,11 +205,25 @@ def test_an_endpoint_that_refuses_streaming_gets_the_plain_request() -> None:
     client.complete([Message.user("next")], schema=AnswerSchema, live=LiveReply(heard.append))
     assert [r.get("stream") for r in endpoint.requests] == [True, None, None] and heard == []
 
+
+def test_a_question_refused_for_its_content_does_not_stop_the_streaming() -> None:
     bad = httpx.Response(400, json={"message": "bad request"})
+    raw = json.dumps(ANSWER)
+    endpoint = Endpoint(bad, httpx.Response(400, json={"message": "bad request"}), _full(raw))
+    client = _client(endpoint)
     with pytest.raises(ProviderHTTPError):  # refused either way: the error, as always
-        _client(Endpoint(bad, httpx.Response(400, json={"message": "bad"}))).complete(
-            [Message.user("not in the cache")], schema=AnswerSchema, live=LiveReply(print)
-        )
+        client.complete([Message.user("bad")], schema=AnswerSchema, live=LiveReply(print))
+    heard: list[str] = []
+    assert _ask(client, LiveReply(heard.append)).text == raw == "".join(heard)
+    assert [r.get("stream") for r in endpoint.requests] == [True, None, True]
+
+
+def test_a_reply_that_ends_in_an_error_but_was_billed_is_counted_once() -> None:
+    endpoint = Endpoint(_full('{"answer": "Revenue wa', finish="error"))
+    with pytest.raises(UnusableReply):  # as without streaming: not asked again, not cached
+        _ask(_client(endpoint), LiveReply(lambda _: None))
+    assert len(endpoint.requests) == 1
+    assert get_tracker().total_usd == pytest.approx((1000 * 0.15 + 40 * 0.60) / 1e6)
 
 
 def test_a_reply_cut_off_by_the_token_cap_is_unusable_and_counted() -> None:

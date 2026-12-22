@@ -170,6 +170,25 @@ def provider_failure(e: BaseException) -> tuple[int, str] | None:
     return None
 
 
+_left_running: set[asyncio.Future[Any]] = set()
+
+
+def _let_finish(job: asyncio.Future[Any]) -> None:
+    """For a job nobody waits for any more. Its thread cannot be stopped, and cancelling the job
+    would free its place among the server's threads while it still runs; so it runs to its end,
+    and its error, if any, has been read."""
+    if job.done():
+        return
+    _left_running.add(job)
+
+    def ended(j: asyncio.Future[Any]) -> None:
+        _left_running.discard(j)
+        if not j.cancelled() and j.exception() is not None:
+            log.info("an answer whose visitor had left failed: %s", j.exception())
+
+    job.add_done_callback(ended)
+
+
 async def _in_thread(fn: Any, *args: Any) -> Any:
     return await asyncio.wait_for(run_in_threadpool(fn, *args), timeout=answer_timeout_s())
 
@@ -331,7 +350,7 @@ async def answer_events(question: str) -> AsyncIterator[dict[str, Any]]:
                 yield {"event": "answer_delta", "data": json.dumps(piece)}
             answer, used = await job
         finally:
-            job.cancel()  # the visitor left; a call already sent is still read and counted
+            _let_finish(job)  # the visitor left; a call already sent is still read and counted
         t2 = time.perf_counter()
         if not shown:  # a cached reply, or one the provider does not stream
             yield {"event": "answer_delta", "data": json.dumps({"text": answer.answer})}

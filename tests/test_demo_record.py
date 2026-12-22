@@ -88,7 +88,7 @@ def test_the_gif_gets_smaller_until_it_fits(tmp_path: Path) -> None:
     calls: list[list[str]] = []
     dst = tmp_path / "demo.gif"
     run = _fake_ffmpeg([950, 820, 710], calls)
-    info = dr.to_gif("ffmpeg", tmp_path / "v.mp4", dst, 1.6, 17.8, max_bytes=800, run=run)
+    info = dr.to_gif("ffmpeg", tmp_path / "v.mov", dst, 1.6, 17.8, max_bytes=800, run=run)
     assert (info["fps"], info["width"], info["bytes"]) == (*dr.GIF_STEPS[2], 710)
     assert [t["bytes"] for t in info["tried"]] == [950, 820, 710]
     first = calls[0]
@@ -141,8 +141,10 @@ def test_the_video_shows_each_frame_for_as_long_as_the_page_did(tmp_path: Path) 
     assert shown == sorted(shown)
     # all but the slowest GIF take every nth tick, so their motion is even
     assert all(dr.VIDEO_FPS % fps == 0 for fps, _ in dr.GIF_STEPS if fps != 8)
-    cmd = dr.video_command("ffmpeg", tmp_path / "%06d.png", tmp_path / "demo.mp4")
-    assert cmd[cmd.index("-qp") + 1] == "0" and cmd[cmd.index("-framerate") + 1] == "60"
+    cmd = dr.video_command("ffmpeg", tmp_path / "%06d.png", tmp_path / "demo.mov")
+    assert cmd[cmd.index("-framerate") + 1] == "60"
+    # lossless, and part of ffmpeg itself: Kaggle's build need not have x264
+    assert (cmd[cmd.index("-c:v") + 1], cmd[cmd.index("-pix_fmt") + 1]) == ("qtrle", "rgb24")
 
 
 def test_no_gif_that_fits_is_an_error_and_none_is_left(tmp_path: Path) -> None:
@@ -150,7 +152,7 @@ def test_no_gif_that_fits_is_an_error_and_none_is_left(tmp_path: Path) -> None:
     dst = tmp_path / "demo.gif"
     run = _fake_ffmpeg([1000] * len(dr.GIF_STEPS), calls)
     with pytest.raises(RuntimeError, match="no GIF under 800 bytes"):
-        dr.to_gif("ffmpeg", tmp_path / "v.mp4", dst, 0.0, 10.0, max_bytes=800, run=run)
+        dr.to_gif("ffmpeg", tmp_path / "v.mov", dst, 0.0, 10.0, max_bytes=800, run=run)
     assert len(calls) == len(dr.GIF_STEPS) and not dst.exists()
     assert dr.MAX_GIF_BYTES == 8_000_000
 

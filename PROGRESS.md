@@ -1521,13 +1521,13 @@ Profile name: `cpu_api` (see `results/env.json`).
     at about 880 px. Recorded as before, that GIF was 10.5 MB at 960 px and the filing's small
     text was blurred: Playwright's video has a low bit rate, and its noise is what fills a GIF.
   - **What.** `demo-record` now takes the frames the browser paints, as PNG with their times
-    (DevTools `Page.startScreencast`), and joins them into a lossless `demo.mp4` that shows at
-    each sixtieth of a second what was on screen then. The GIF comes from that, without
-    dithering: 1440 px at 20 frames per second if it is at most 8 MB, else fewer frames, then a
-    smaller width.
+    (DevTools `Page.startScreencast`), and joins them into a lossless `demo.mov` that shows at
+    each sixtieth of a second what was on screen then. Its encoder (`qtrle`) is part of ffmpeg
+    itself, so any build will do. The GIF comes from that video, without dithering: 1440 px at 20
+    frames per second if it is at most 8 MB, else fewer frames, then a smaller width.
   - **Measured on the laptop** with real filing pages and staged replies, about 21 s each: 15.5 MB
     from the old video at 1200 px and 12 frames per second, 4.3 MB from the exact frames. At
-    1440 px and 20 frames per second: 6.8 MB. Typing the question took as long as before
+    1440 px and 20 frames per second: 6.5 to 6.8 MB. Typing the question took as long as before
     (9.9 s against 9.8 s). The first run against the real index and models is still to come.
   - **Also.** A still of the answered page, `demo_answered.png`, from the same recording. Session
     D's `demo.png` stays as it is.

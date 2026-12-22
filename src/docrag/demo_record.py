@@ -8,7 +8,7 @@ given), then:
 2. records headless Chromium at 1440 px, the page's full layout, while it types the question at a
    steady speed, without stops, as the page's previews follow it; it presses Enter a fixed second
    after the last key, whatever the server has done by then, and holds on the answer's cited
-   region -> ``demo.mp4`` (lossless), and a still of that last view -> ``demo_answered.png``;
+   region -> ``demo.mov`` (lossless), and a still of that last view -> ``demo_answered.png``;
 3. trims the video's start and end to the typing and the answer and converts it with ffmpeg into
    a GIF under the size limit, lowering the frame rate and the width until it fits ->
    ``demo.gif``. Nothing in between is cut or sped up.
@@ -158,10 +158,11 @@ def on_screen(frames: list[tuple[float, str]], end: float, fps: int = VIDEO_FPS)
 
 
 def video_command(ffmpeg: str, pattern: Path, dst: Path) -> list[str]:
-    """Numbered pictures as a lossless video."""
+    """Numbered pictures as a lossless video, with an encoder every ffmpeg has built in: x264 is
+    a library some builds lack, and that would show only after the answer was paid for."""
     return [
         ffmpeg, "-y", "-loglevel", "error", "-framerate", str(VIDEO_FPS), "-i", str(pattern),
-        "-c:v", "libx264rgb", "-preset", "veryfast", "-qp", "0", str(dst),
+        "-c:v", "qtrle", "-pix_fmt", "rgb24", "-g", "600", str(dst),
     ]  # fmt: skip
 
 
@@ -267,7 +268,7 @@ def ask_unprepared(
 def record_video(
     url: str,
     question: str,
-    out_mp4: Path,
+    out_video: Path,
     out_still: Path,
     ffmpeg: str = "ffmpeg",
     viewport: tuple[int, int] = VIEWPORT,
@@ -277,7 +278,7 @@ def record_video(
     answer_timeout_s: float = 300,
 ) -> dict[str, Any]:
     """Type ``question`` at a steady speed while the page previews it, press Enter ``pause_ms``
-    after the last key, and hold on the answer; the video goes to ``out_mp4`` and a picture of its
+    after the last key, and hold on the answer; the video goes to ``out_video`` and a picture of its
     last view to ``out_still``. Nothing is waited for before Enter, so what the page had ready by
     then is what a visitor would have. Times are seconds into the video, which is never sped up or
     cut inside."""
@@ -321,7 +322,7 @@ def record_video(
                 ("page", "#pagetitle"),
             )
         }
-        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        out_video.parent.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(out_still))
         browser.close()
         if not cast.frames:
@@ -331,7 +332,7 @@ def record_video(
         clock.mkdir()
         for i, name in enumerate(on_screen(cast.frames, end)):
             os.link(Path(tmp) / name, clock / f"{i:06d}.png")
-        subprocess.run(video_command(ffmpeg, clock / "%06d.png", out_mp4), check=True)
+        subprocess.run(video_command(ffmpeg, clock / "%06d.png", out_video), check=True)
     if texts["error"]:
         raise RuntimeError(f"the demo showed an error: {texts['error']}")
     return {
@@ -360,7 +361,7 @@ def record(
     unprepared: bool = False,
 ) -> dict[str, Any]:
     """Serve, time the preview (if ``latency_n``), record, ask once more (if ``unprepared``),
-    convert; writes ``demo.mp4``, ``demo_answered.png``, ``demo.gif``, ``demo_record.json`` and
+    convert; writes ``demo.mov``, ``demo_answered.png``, ``demo.gif``, ``demo_record.json`` and
     ``preview_latency.{json,md}`` to ``out_dir``."""
     from docrag.demo_shot import served
     from docrag.offload.common import write_json
@@ -385,8 +386,8 @@ def record(
                 markdown(lat, latency_label, run_hash), encoding="utf-8"
             )
             info["preview_latency"] = {k: lat[k] for k in LATENCY_KEYS}
-        mp4 = out_dir / "demo.mp4"
-        video = record_video(url, question, mp4, out_dir / "demo_answered.png", ffmpeg)
+        video_file = out_dir / "demo.mov"
+        video = record_video(url, question, video_file, out_dir / "demo_answered.png", ffmpeg)
         info["video"] = video
         if unprepared:
             write_json(out_dir / "demo_record.json", info)
@@ -397,9 +398,9 @@ def record(
                 info["unprepared"] = {"error": str(e)}
     start = max(0.0, video["start_s"] - LEAD_S)
     duration = video["end_s"] - start
-    # written before the conversion too: if no GIF fits, the record and demo.mp4 remain
+    # written before the conversion too: if no GIF fits, the record and demo.mov remain
     write_json(out_dir / "demo_record.json", info)
-    gif = to_gif(ffmpeg, mp4, out_dir / "demo.gif", start, duration, max_bytes)
+    gif = to_gif(ffmpeg, video_file, out_dir / "demo.gif", start, duration, max_bytes)
     info["gif"] = {**gif, "path": str(out_dir / "demo.gif"), "duration_s": round(duration, 2)}
     write_json(out_dir / "demo_record.json", info)
     return info

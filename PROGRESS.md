@@ -1523,12 +1523,18 @@ Profile name: `cpu_api` (see `results/env.json`).
   - **What.** `demo-record` now takes the frames the browser paints, as PNG with their times
     (DevTools `Page.startScreencast`), and joins them into a lossless `demo.mov` that shows at
     each sixtieth of a second what was on screen then. Its encoder (`qtrle`) is part of ffmpeg
-    itself, so any build will do. The GIF comes from that video, without dithering: 1440 px at 20
-    frames per second if it is at most 8 MB, else fewer frames, then a smaller width.
-  - **Measured on the laptop** with real filing pages and staged replies, about 21 s each: 15.5 MB
-    from the old video at 1200 px and 12 frames per second, 4.3 MB from the exact frames. At
-    1440 px and 20 frames per second: 6.5 to 6.8 MB. Typing the question took as long as before
-    (9.9 s against 9.8 s). The first run against the real index and models is still to come.
+    itself, so Kaggle's build need not have x264. The GIF comes from that video, without
+    dithering: 1440 px at 20 frames per second if it is at most 8 MB, else fewer frames, then a
+    smaller width.
+  - **Nothing paid for is lost.** The answer costs money, so a small trial of both conversions runs
+    before anything is served. The frames and their times stay on disk until the video exists, and
+    the record is written before the conversion, so a failed conversion needs no new run.
+  - **Measured on the laptop** with real filing pages and staged replies, about 21 s each. At
+    1200 px and 12 frames per second: 15.5 MB as recorded before, 4.3 MB from the exact frames
+    without dithering; with the same GIF settings for both, 11.5 and 3.7 MB. At 1440 px and 20
+    frames per second: 6.5 to 7.3 MB in four recordings. Typing the question took as long as
+    before (9.8 to 10.1 s against 9.8 s). The first run against the real index and models is still
+    to come.
   - **Also.** A still of the answered page, `demo_answered.png`, from the same recording. Session
     D's `demo.png` stays as it is.
   - **Checked in CI** on the offline sample: the GIF's width and length, and that the accent colour

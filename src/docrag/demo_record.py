@@ -50,7 +50,8 @@ log = get_logger(__name__)
 
 MAX_GIF_BYTES = 8_000_000  # the README's limit for the animation
 VIEWPORT = (1440, 900)
-VIDEO_FPS = 60  # the GIF's rates divide it, so its motion is even
+VIDEO_FPS = 60  # the GIF's rates divide it (all but the slowest), so its motion is even
+FRAMES_FILE = "frames.json"  # the frames' times, next to the frames
 # (frames per second, width in pixels), tried in order until the GIF fits
 GIF_STEPS: tuple[tuple[int, int], ...] = (
     (20, 1440),
@@ -122,8 +123,9 @@ def gif_command(
 
 class Screencast:
     """The frames the browser paints, exact and each with its time (DevTools
-    ``Page.startScreencast``). One comes with every change on the page and none while it stands
-    still. They are kept as PNG files in ``folder`` until ``stop``."""
+    ``Page.startScreencast``). One comes when the page changes and none while it stands still; a
+    busy machine skips some. They are kept as PNG files in ``folder``, and ``stop`` writes their
+    times next to them: the folder is all ``make_video`` needs."""
 
     def __init__(self, cdp: Any, folder: Path) -> None:
         self.cdp, self.folder = cdp, folder
@@ -140,14 +142,22 @@ class Screencast:
         self.frames.append((event["metadata"]["timestamp"], name))
         self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
 
-    def stop(self) -> None:
+    def stop(self, end: float) -> float:
+        """Ends the recording at ``end``; returns the time of its first frame."""
         self.stopped = True
         self.cdp.send("Page.stopScreencast")
+        if not self.frames:
+            raise RuntimeError("the browser sent no frames")
+        # the browser encodes several at once, so two can arrive in the wrong order
+        self.frames.sort()
+        record = {"end": end, "frames": self.frames}
+        (self.folder / FRAMES_FILE).write_text(json.dumps(record), encoding="utf-8")
+        return self.frames[0][0]
 
 
 def on_screen(frames: list[tuple[float, str]], end: float, fps: int = VIDEO_FPS) -> list[str]:
     """The frame that was on screen at each tick of a steady clock, from the first frame to
-    ``end``: the newest one painted by then."""
+    ``end``: the newest one painted by then. ``frames`` are in the order of their times."""
     t0 = frames[0][0]
     shown, i = [], 0
     for tick in range(round((end - t0) * fps)):
@@ -164,6 +174,44 @@ def video_command(ffmpeg: str, pattern: Path, dst: Path) -> list[str]:
         ffmpeg, "-y", "-loglevel", "error", "-framerate", str(VIDEO_FPS), "-i", str(pattern),
         "-c:v", "qtrle", "-pix_fmt", "rgb24", "-g", "600", str(dst),
     ]  # fmt: skip
+
+
+def make_video(
+    ffmpeg: str,
+    folder: Path,
+    out_video: Path,
+    out_still: Path,
+    run: Callable[..., Any] = subprocess.run,
+) -> None:
+    """The frames a ``Screencast`` left in ``folder`` as a video that shows each for as long as it
+    was on screen, and the last of them as a still."""
+    cast = json.loads((folder / FRAMES_FILE).read_text(encoding="utf-8"))
+    shown = on_screen([(t, name) for t, name in cast["frames"]], cast["end"])
+    shutil.copyfile(folder / shown[-1], out_still)
+    with tempfile.TemporaryDirectory(dir=folder) as clock:
+        for i, name in enumerate(shown):
+            tick = Path(clock) / f"{i:06d}.png"
+            try:
+                os.link(folder / name, tick)
+            except OSError:  # a file system without hard links
+                shutil.copyfile(folder / name, tick)
+        run(video_command(ffmpeg, Path(clock) / "%06d.png", out_video), check=True)
+
+
+def check_ffmpeg(ffmpeg: str, run: Callable[..., Any] = subprocess.run) -> None:
+    """Both conversions, on two small pictures. An ffmpeg that cannot do them has to show before
+    the answer is paid for, not after."""
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        for name, colour in (("a.png", "white"), ("b.png", "red")):
+            Image.new("RGB", (64, 40), colour).save(folder / name)
+        record = {"end": 1.0, "frames": [[0.0, "a.png"], [0.5, "b.png"]]}
+        (folder / FRAMES_FILE).write_text(json.dumps(record), encoding="utf-8")
+        video, still, gif = (folder / f"check.{kind}" for kind in ("mov", "png", "gif"))
+        make_video(ffmpeg, folder, video, still, run=run)
+        to_gif(ffmpeg, video, gif, 0.1, 0.8, steps=((20, 64),), run=run)
 
 
 def to_gif(
@@ -268,9 +316,7 @@ def ask_unprepared(
 def record_video(
     url: str,
     question: str,
-    out_video: Path,
-    out_still: Path,
-    ffmpeg: str = "ffmpeg",
+    frames_dir: Path,
     viewport: tuple[int, int] = VIEWPORT,
     type_delay_ms: int = TYPE_DELAY_MS,
     pause_ms: int = PAUSE_MS,
@@ -278,39 +324,38 @@ def record_video(
     answer_timeout_s: float = 300,
 ) -> dict[str, Any]:
     """Type ``question`` at a steady speed while the page previews it, press Enter ``pause_ms``
-    after the last key, and hold on the answer; the video goes to ``out_video`` and a picture of its
-    last view to ``out_still``. Nothing is waited for before Enter, so what the page had ready by
-    then is what a visitor would have. Times are seconds into the video, which is never sped up or
-    cut inside."""
+    after the last key, and hold on the answer; the frames go to ``frames_dir`` for ``make_video``.
+    Nothing is waited for before Enter, so what the page had ready by then is what a visitor would
+    have. Times are seconds into the video, which is never sped up or cut inside."""
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from playwright.sync_api import ViewportSize, sync_playwright
 
     size: ViewportSize = {"width": viewport[0], "height": viewport[1]}
-    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+    with sync_playwright() as pw:
         browser = pw.chromium.launch()
         ctx = browser.new_context(viewport=size)
         page = ctx.new_page()
         page.goto(url)
         page.wait_for_function(PAGE_READY_JS, timeout=60_000)
         page.wait_for_load_state("networkidle")  # the sheets behind the question
-        cast = Screencast(ctx.new_cdp_session(page), Path(tmp))
+        cast = Screencast(ctx.new_cdp_session(page), frames_dir)
         page.click("#q")
         page.wait_for_timeout(1200)  # the caret blinks: there is a frame before the first key
         start = time.time()
-        page.locator("#q").press_sequentially(question, delay=type_delay_ms)
+        page.locator("#q").press_sequentially(question, delay=type_delay_ms, timeout=120_000)
         typed = time.time()
         page.wait_for_timeout(pause_ms)
         page.keyboard.press("Enter")
         page.wait_for_function(READY_JS, timeout=answer_timeout_s * 1000)
-        page.wait_for_function(PAGE_JS, timeout=60_000)
         try:
+            page.wait_for_function(PAGE_JS, timeout=60_000)
             page.wait_for_function(BOX_DRAWN_JS, timeout=15_000)
             drawn = True
         except PlaywrightTimeout:  # no grounded citation to draw: recorded and reported
             drawn = False
         page.wait_for_timeout(hold_ms)
         end = time.time()
-        cast.stop()
+        t0 = cast.stop(end)  # the video starts with the first frame
         marks = page.evaluate(MARKS_JS)
         texts = {
             k: (page.text_content(sel) or "").replace("\u00a0", " ").strip()
@@ -322,17 +367,7 @@ def record_video(
                 ("page", "#pagetitle"),
             )
         }
-        out_video.parent.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(out_still))
         browser.close()
-        if not cast.frames:
-            raise RuntimeError("the browser sent no frames")
-        t0 = cast.frames[0][0]  # the video starts with the first frame
-        clock = Path(tmp) / "clock"
-        clock.mkdir()
-        for i, name in enumerate(on_screen(cast.frames, end)):
-            os.link(Path(tmp) / name, clock / f"{i:06d}.png")
-        subprocess.run(video_command(ffmpeg, clock / "%06d.png", out_video), check=True)
     if texts["error"]:
         raise RuntimeError(f"the demo showed an error: {texts['error']}")
     return {
@@ -362,11 +397,13 @@ def record(
 ) -> dict[str, Any]:
     """Serve, time the preview (if ``latency_n``), record, ask once more (if ``unprepared``),
     convert; writes ``demo.mov``, ``demo_answered.png``, ``demo.gif``, ``demo_record.json`` and
-    ``preview_latency.{json,md}`` to ``out_dir``."""
+    ``preview_latency.{json,md}`` to ``out_dir``. An answer costs money, so whatever fails after
+    it leaves the record and the frames, or the video made of them, in ``out_dir``."""
     from docrag.demo_shot import served
     from docrag.offload.common import write_json
     from docrag.preview_latency import get_json, markdown, measure
 
+    check_ffmpeg(ffmpeg)
     out_dir.mkdir(parents=True, exist_ok=True)
     info: dict[str, Any] = {"question": question}
     # The server retrieves once before it reports ready (no model call), so neither the timed
@@ -386,11 +423,11 @@ def record(
                 markdown(lat, latency_label, run_hash), encoding="utf-8"
             )
             info["preview_latency"] = {k: lat[k] for k in LATENCY_KEYS}
-        video_file = out_dir / "demo.mov"
-        video = record_video(url, question, video_file, out_dir / "demo_answered.png", ffmpeg)
+        frames_dir = Path(tempfile.mkdtemp(prefix="frames-", dir=out_dir))
+        video = record_video(url, question, frames_dir)
         info["video"] = video
+        write_json(out_dir / "demo_record.json", info)
         if unprepared:
-            write_json(out_dir / "demo_record.json", info)
             try:
                 info["unprepared"] = ask_unprepared(url, question, video.get("context"))
             except Exception as e:  # the recording is what matters: keep it, say what failed
@@ -398,8 +435,10 @@ def record(
                 info["unprepared"] = {"error": str(e)}
     start = max(0.0, video["start_s"] - LEAD_S)
     duration = video["end_s"] - start
-    # written before the conversion too: if no GIF fits, the record and demo.mov remain
     write_json(out_dir / "demo_record.json", info)
+    video_file = out_dir / "demo.mov"
+    make_video(ffmpeg, frames_dir, video_file, out_dir / "demo_answered.png")
+    shutil.rmtree(frames_dir)  # the video holds every one of them
     gif = to_gif(ffmpeg, video_file, out_dir / "demo.gif", start, duration, max_bytes)
     info["gif"] = {**gif, "path": str(out_dir / "demo.gif"), "duration_s": round(duration, 2)}
     write_json(out_dir / "demo_record.json", info)

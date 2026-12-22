@@ -102,7 +102,9 @@ def test_the_gif_gets_smaller_until_it_fits(tmp_path: Path) -> None:
     assert all(a[0] >= b[0] and a[1] >= b[1] for a, b in itertools.pairwise(dr.GIF_STEPS))
 
 
-def test_the_video_shows_each_frame_for_as_long_as_the_page_did(tmp_path: Path) -> None:
+def test_the_video_shows_each_frame_for_as_long_as_the_page_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     class Cdp:
         """A DevTools session that sends what the test tells it to."""
 
@@ -123,22 +125,51 @@ def test_the_video_shows_each_frame_for_as_long_as_the_page_did(tmp_path: Path) 
     cdp = Cdp()
     cast = dr.Screencast(cdp, tmp_path)
     assert cdp.sent == [("Page.startScreencast", {"format": "png"})]  # exact, not JPEG
-    for i, at in enumerate([100.0, 100.5, 100.516, 103.0, 107.0]):
+    # the third and fourth arrive in the wrong order: the browser encodes several at once
+    for i, at in enumerate([100.0, 100.5, 103.0, 100.516, 107.0]):
         cdp.frame(at, f"picture {i}".encode(), i)
         # without this the browser sends no more frames
         assert cdp.sent[-1] == ("Page.screencastFrameAck", {"sessionId": i})
-    cast.stop()
+    assert cast.stop(end=106.0) == 100.0
     assert cdp.sent[-1] == ("Page.stopScreencast", None)
-    assert (tmp_path / "000003.png").read_bytes() == b"picture 3"
 
     cdp.frame(108.0, b"too late", 9)
     assert len(cast.frames) == 5 and cdp.sent[-1] == ("Page.stopScreencast", None)
 
     # each tick of a steady clock shows what was on screen then, up to the end and not past it
     shown = dr.on_screen(cast.frames, end=106.0, fps=10)
-    assert len(shown) == 60
-    assert [shown.count(f"{i:06d}.png") for i in range(5)] == [5, 1, 24, 30, 0]
-    assert shown == sorted(shown)
+    assert [(name, len(list(ticks))) for name, ticks in itertools.groupby(shown)] == [
+        ("000000.png", 5),
+        ("000001.png", 1),
+        ("000003.png", 24),
+        ("000002.png", 30),
+    ]
+
+    # the folder alone is enough to make the video, with or without hard links
+    def no_links(src: Path, dst: Path) -> None:
+        raise OSError("not on this file system")
+
+    video, still = tmp_path / "demo.mov", tmp_path / "still.png"
+    for link in (dr.os.link, no_links):
+        monkeypatch.setattr(dr.os, "link", link)
+        pictures: list[bytes] = []
+
+        def run(cmd: list[str], check: bool, pictures: list[bytes] = pictures) -> None:
+            assert check is True and cmd[-1] == str(video)
+            clock = Path(cmd[cmd.index("-i") + 1])
+            pictures += [f.read_bytes() for f in sorted(clock.parent.iterdir())]
+
+        dr.make_video("ffmpeg", tmp_path, video, still, run=run)
+        assert len(pictures) == 6 * dr.VIDEO_FPS
+        assert [p for p, _ in itertools.groupby(pictures)] == [
+            b"picture 0", b"picture 1", b"picture 3", b"picture 2"
+        ]  # fmt: skip
+        assert still.read_bytes() == b"picture 2"  # what the video ends on
+    assert not [f for f in tmp_path.iterdir() if f.is_dir()]
+
+    empty = dr.Screencast(Cdp(), tmp_path)
+    with pytest.raises(RuntimeError, match="no frames"):
+        empty.stop(end=1.0)
     # all but the slowest GIF take every nth tick, so their motion is even
     assert all(dr.VIDEO_FPS % fps == 0 for fps, _ in dr.GIF_STEPS if fps != 8)
     cmd = dr.video_command("ffmpeg", tmp_path / "%06d.png", tmp_path / "demo.mov")
@@ -178,6 +209,14 @@ def test_ffmpeg_is_found_or_installed_on_linux_only(monkeypatch: pytest.MonkeyPa
     assert calls == [["apt-get", "update", "-qq"], ["apt-get", "install", "-y", "-qq", "ffmpeg"]]
 
 
+@pytest.fixture
+def no_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``record`` without ffmpeg's part."""
+    monkeypatch.setattr(dr, "check_ffmpeg", lambda ffmpeg: None)
+    monkeypatch.setattr(dr, "make_video", lambda *a: None)
+
+
+@pytest.mark.usefixtures("no_ffmpeg")
 def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -214,11 +253,12 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
 
     monkeypatch.setattr(ds, "served", served)
     monkeypatch.setattr(pl, "measure", measure)
-    monkeypatch.setattr(dr, "record_video", lambda url, q, *out: {**video, "typed": q})
+    monkeypatch.setattr(dr, "record_video", lambda url, q, frames: {**video, "typed": q})
     monkeypatch.setattr(dr, "to_gif", to_gif)
     info = dr.record(
         tmp_path, "a b c d", latency_questions=["a b c d"], latency_n=7, latency_label="L"
     )
+    assert not list(tmp_path.glob("frames-*"))  # the video holds them
     assert cut == pytest.approx({"start": 2.0 - dr.LEAD_S, "dur": 19.4 - 2.0 + dr.LEAD_S})
     saved = json.loads((tmp_path / "demo_record.json").read_text(encoding="utf-8"))
     assert saved == info
@@ -309,6 +349,7 @@ def test_the_comparison_asks_the_same_words_as_a_text_the_server_has_not_seen() 
         dr.ask_unprepared(url, "What is the total?", CONTEXT)
 
 
+@pytest.mark.usefixtures("no_ffmpeg")
 def test_a_failed_comparison_keeps_the_recording(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -329,7 +370,7 @@ def test_a_failed_comparison_keeps_the_recording(
     video = {"start_s": 1.0, "end_s": 9.0, "context": CONTEXT}
     gif = {"fps": 12, "width": 960, "bytes": 5, "tried": []}
     monkeypatch.setattr(ds, "served", served)
-    monkeypatch.setattr(dr, "record_video", lambda url, q, *out: video)
+    monkeypatch.setattr(dr, "record_video", lambda url, q, frames: video)
     monkeypatch.setattr(dr, "to_gif", lambda *a: gif)
     monkeypatch.setattr(dr, "ask_unprepared", ask)
     info = dr.record(tmp_path, "a b c", unprepared=True)
@@ -340,8 +381,10 @@ def test_a_failed_comparison_keeps_the_recording(
     assert calls == [("a b c", CONTEXT)] * 2
 
 
-def test_a_gif_that_does_not_fit_leaves_the_record(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.usefixtures("no_ffmpeg")
+@pytest.mark.parametrize("step", ["make_video", "to_gif"])
+def test_a_failed_conversion_leaves_what_was_paid_for(
+    step: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     @contextmanager
     def served(
@@ -349,17 +392,48 @@ def test_a_gif_that_does_not_fit_leaves_the_record(
     ) -> Iterator[Any]:
         yield "http://127.0.0.1:1", {"ready": True, "run_hash": "abc123", "warm_up_s": 1.0}
 
-    def to_gif(*args: Any) -> Any:
-        raise RuntimeError("no GIF under 8000000 bytes")
+    def fails(*args: Any) -> Any:
+        raise RuntimeError("ffmpeg failed")
 
     video = {"start_s": 1.0, "end_s": 9.0, "cited_box_drawn": True}
+
+    def record_video(url: str, question: str, frames_dir: Path) -> dict[str, Any]:
+        (frames_dir / "000000.png").write_bytes(b"a frame")
+        return video
+
     monkeypatch.setattr(ds, "served", served)
-    monkeypatch.setattr(dr, "record_video", lambda url, q, *out: video)
-    monkeypatch.setattr(dr, "to_gif", to_gif)
-    with pytest.raises(RuntimeError, match="no GIF"):
-        dr.record(tmp_path, "a b c")
+    monkeypatch.setattr(dr, "record_video", record_video)
+    monkeypatch.setattr(dr, "ask_unprepared", lambda *a: {"same_context": True})
+    monkeypatch.setattr(dr, step, fails)
+    with pytest.raises(RuntimeError, match="ffmpeg failed"):
+        dr.record(tmp_path, "a b c", unprepared=True)
     saved = json.loads((tmp_path / "demo_record.json").read_text(encoding="utf-8"))
     assert saved["video"] == video and "gif" not in saved
+    assert saved["unprepared"] == {"same_context": True}
+    # the frames stay until the video is made of them
+    frames = [f.read_bytes() for f in tmp_path.glob("frames-*/*.png")]
+    assert frames == ([b"a frame"] if step == "make_video" else [])
+
+
+def test_an_ffmpeg_that_cannot_convert_stops_before_anything_is_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def served(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the demo was served: an answer could be paid for")
+
+    cmds: list[list[str]] = []
+
+    def run(cmd: list[str], check: bool) -> None:
+        cmds.append(cmd)
+        Path(cmd[-1]).write_bytes(b"x")
+
+    monkeypatch.setattr(ds, "served", served)
+    with pytest.raises(FileNotFoundError):
+        dr.record(tmp_path, "a b c", ffmpeg=str(tmp_path / "no-ffmpeg"))
+    # the check runs both conversions as the recording does
+    dr.check_ffmpeg("ffmpeg", run=run)
+    assert "qtrle" in cmds[0] and "paletteuse" in cmds[1][cmds[1].index("-vf") + 1]
+    assert len(cmds) == 2
 
 
 def test_the_recording_session_is_minimal_and_types_c0216() -> None:

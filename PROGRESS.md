@@ -1442,8 +1442,8 @@ Profile name: `cpu_api` (see `results/env.json`).
     - A streamed reply that reports no token usage is counted at its worst case.
     - The evaluation does not stream and does not prepare: its path is unchanged.
   - **The model's 4.7 s.** That call read 5,189 tokens and wrote 104 (corrected in D83), in one
-    request without a retry. How long the first token took was not measured. The page and the record now report it
-    (`model.first_token_ms`), so the next recording will show it.
+    request without a retry. How long the first token took was not measured. The page and the record
+    now report it (`model.first_token_ms`), so the next recording will show it.
   - **The reported times.** `retrieve_ms` is what the answer waited for the search, and `search`
     and `search_ms` say whether it was prepared and how long it took. The page's line says "search
     done while typing" or "begun while typing".
@@ -1556,7 +1556,7 @@ Profile name: `cpu_api` (see `results/env.json`).
     | | recorded | asked again, no prepared search |
     |---|---|---|
     | request to answer | 10,438 ms | 3,999 ms |
-    | waited for the search | 2,277 ms (of 2,554; begun while typing) | 3,011 ms |
+    | waited for the search | 2,277 ms (of 2,554; begun before Enter) | 3,011 ms |
     | model | 8,161 ms | 988 ms |
     | of that, to its first token | 7,673 ms | 568 ms |
     | tokens read / written | 5,189 / 81 | 5,190 / 76 |
@@ -1572,11 +1572,12 @@ Profile name: `cpu_api` (see `results/env.json`).
       connection, which it does at the first model call; the warm-up (D78) does not. So the 7.7 s
       are the app's own start and the provider's time together, and the run does not tell them
       apart. On the laptop, importing the package and creating the client take about 3 s.
-    - Every first answer after a server start was slow on the model's side: 4.6 s in Session D,
-      4.7 s in the second run, 8.2 s here. The one answer that was not the first took 1.0 s.
+    - Every first answer that was timed after a server start was slow on the model's side: 4.6 s in
+      Session D's third run, 4.7 s in this session's second run, 8.2 s here. The one answer that was
+      not the first took 1.0 s.
     - The client could be loaded during the warm-up, which needs no API call. D84 does that.
   - **The GIF.** 20 frames per second at 1440 px came to 8.78 MB, over the 8 MB limit. 15 frames
-    per second came to 7.50 MB, and that one is kept.
+    per second came to 7.50 MB, and the recorder used that one.
   - **Preview latency on the real index**: client p50 365 ms, p95 471 ms, max 522 ms over 300
     previews, one at a time (the typed prefixes of the goldset's first 15 questions and most of the
     16th's); server p50 360 ms, p95 465 ms. In the recording, while the browser
@@ -1590,12 +1591,12 @@ Profile name: `cpu_api` (see `results/env.json`).
     unchanged from the session's output, as `results/demo/demo_record_run3.json`.
 
 - **D84 (the warm-up also loads the answer model's client; 2026-12-22)**
-  - **Why.** In the third run of Session R (D83, whose record comes with the README animation) the
-    recorded answer took 10.4 s, and the same question asked again 4.0 s. The wait for the model's
-    first token was 7.1 s longer (7.7 against 0.6 s). That is more than the whole difference,
-    because the recorded answer waited 0.7 s less for its search. The 7.7 s hold what the app does
-    at its first model call after a start, importing the `openai` package and creating its client,
-    and the provider's own time. The run did not tell them apart.
+  - **Why.** In the third run of Session R (D83) the recorded answer took 10.4 s, and the same
+    question asked again 4.0 s. The wait for the model's first token was 7.1 s longer (7.7 against
+    0.6 s). That is more than the whole difference, because the recorded answer waited 0.7 s less
+    for its search. The 7.7 s hold what the app does at its first model call after a start,
+    importing the `openai` package and creating its client, and the provider's own time. The run did
+    not tell them apart.
   - **What.** With `DOCRAG_WARM_UP=1` the service now loads that client after the warm-up retrieval
     and before it reports ready, with everything a streamed answer imports. Nothing is sent to the
     provider. If the load fails, a missing key included, the service starts anyway; the first
@@ -1628,7 +1629,8 @@ Profile name: `cpu_api` (see `results/env.json`).
     $0.0016 for two answers. The spend is now $5.1361 of $19 (Google $1.0014, Mistral $4.1347).
   - **The recording** (18.8 s) typed goldset c0216 without a stop, in 11.0 s, and pressed Enter one
     second later. It shows 16 previews. For the whole question the best match was again MSFT_2023
-    page 87, the same table two years earlier.
+    page 87, the same table two years earlier. The server had warmed up (85.5 s for the retrieval,
+    3.3 s for the client) and then answered the timed previews before the page was opened.
   - **The answer** is "$50,567 million", which matches the goldset, with one citation,
     `MSFT_2025:p78:table1`, a gold element, and none ungrounded. The cited box was drawn.
   - **The times.** From the page, Enter to the first text was 2.75 s and to the answer 3.15 s. From
@@ -1637,7 +1639,7 @@ Profile name: `cpu_api` (see `results/env.json`).
     | | recorded | asked again, no prepared search | recorded in the third run |
     |---|---|---|---|
     | request to answer | 3,134 ms | 3,791 ms | 10,438 ms |
-    | waited for the search | 2,002 ms (of 2,510; begun while typing) | 2,974 ms | 2,277 ms (of 2,554; begun while typing) |
+    | waited for the search | 2,002 ms (of 2,510; begun before Enter) | 2,974 ms | 2,277 ms (of 2,554; begun before Enter) |
     | model | 1,132 ms | 817 ms | 8,161 ms |
     | of that, to its first token | 714 ms | 417 ms | 7,673 ms |
     | ... loading the client | 0 ms | 0 ms | included, not told apart |
@@ -1645,14 +1647,14 @@ Profile name: `cpu_api` (see `results/env.json`).
     | ... the provider | 616 ms | 361 ms | included, not told apart |
     | tokens read / written | 5,189 / 76 | 5,190 / 76 | 5,189 / 81 |
 
-    - The client took 3.3 s to load, in the warm-up. That is the number D84 left open.
+    - The client's 3.3 s in the warm-up are the number D84 left open.
     - The recorded answer was again the server's first model call, and its model part took 1.1 s.
-      The three first answers before it, on servers that had not loaded the client, took 4.6, 4.7
-      and 8.2 s there (D83).
-    - The recorded answer took 7.3 s less than the third run's, 7.0 s of it before the first token.
-      If the client took as long to load then, that explains 3.3 s. The other 3.7 s are probably
-      mostly the provider's, whose reply time varies and is not in this project's control. Another
-      recording could be slower.
+      The three timed first answers before it, on servers that had not loaded the client, took
+      4.6, 4.7 and 8.2 s there (D83).
+    - The recorded answer took 7.3 s less than the third run's, 7.0 s of it in the wait for the
+      model's first token. If the client took as long to load then, that explains 3.3 s. The other
+      3.7 s are probably mostly the provider's, whose reply time varies and is not in this project's
+      control. Another recording could be slower.
     - The wait for the search was 0.97 s shorter than for the second answer: 0.51 s of the search
       ran before the request, and the search itself took 0.46 s less, probably for the reason in
       D83. Both searches gave the same 12 chunks in the same order with the same scores, and so did

@@ -22,7 +22,8 @@ by hand. Every number below links to the table it comes from.
 ![DocRAG demo: a question about Microsoft's 10-K is typed, the closest filing pages follow the typing, then the answer $50,567 million appears with its source table outlined in red on page 78](results/demo/demo.gif)
 
 *The demo page answering c0216, one of the 150 hand-checked questions, recorded live on Kaggle
-(2 x T4) at commit `a9e5340`. Nothing between the first key and the answer is cut or sped up.*
+(2 x T4) at commit `a9e5340`. The question was picked because the evaluation had already
+answered it correctly. Nothing between the first key and the answer is cut or sped up.*
 
 * *While the question is typed, the page shows the closest pages so far, by search only. The
   dashed box is the best match. For the whole question, that is the same table in the fiscal 2023
@@ -87,7 +88,7 @@ transform, pipeline, page retriever, top-k, answer model).
 |---|---|---|---|
 | Every table and figure from the stored results | `uv sync`, then `uv run docrag report` (reads `results/runs.duckdb`) | any CPU, no key | $0 |
 | The API on a tiny offline sample | `uv run docrag sample`, then `DOCRAG_STUB=1 DOCRAG_CONFIG=configs/sample.yaml uv run docrag serve` | any CPU, no key | $0 |
-| The whole evaluation: parse, embed, index, 26 runs, judge | the Kaggle sessions in [docs/KAGGLE.md](docs/KAGGLE.md), each `uv run docrag kaggle push <session>` and started from the Kaggle editor | Kaggle T4 x2 | $5.136 of metered API spend for the whole project so far: Google $1.001, Mistral $4.135 (`docrag spend`, 2026-12-22; [Limitations](#limitations-honest-list-updated-as-results-come-in)) |
+| The whole evaluation: parse, embed, index, 26 runs, judge | the Kaggle sessions in [docs/KAGGLE.md](docs/KAGGLE.md), each `uv run docrag kaggle push <session>` and started from the Kaggle editor | Kaggle T4 x2 | $5.136 of API spend for the whole project so far, $0.34 of it an estimate: Google $1.001, Mistral $4.135 (`docrag spend`, 2026-12-22; [Limitations](#limitations-honest-list-updated-as-results-come-in)) |
 
 ## Engineering notes
 
@@ -331,7 +332,7 @@ filing page takes most of the window; the question, the answer and its sources s
   source fit on one screen; after a longer answer the source is the next thing below it. "Show the
   whole page", or a tap on it, unfolds the rest and the zoom.
 * **Details**, closed at first, has the time from the request to the answer, the time waited for
-  the search and how much of it ran while you typed, the preview's and the model's time, the cost,
+  the search and how much of it ran before you asked, the preview's and the model's time, the cost,
   the element ids, the run hash and the passages the model was given. If loading the API client
   and connecting took 0.1 s or more, the model's time shows both, and the provider's part.
 * **Thumbnails.** `docrag thumbs` writes a 300-px WebP of every page to
@@ -363,13 +364,14 @@ matches the checked answer. Its one citation, `MSFT_2025:p78:table1`, is grounde
 question's gold elements.*
 
 **The recording** at the top is Session R's (`docrag demo-record`, D85). The server had warmed up
-first (`DOCRAG_WARM_UP=1`): it ran one retrieval, which loads the embedder and the reranker, and it
-loaded the answer model's API client, which took 3.3 s. The recorder typed the question without a
-stop, in 11.0 s, and pressed Enter one second later. Then it asked the same question once more, off
-camera and without the search's head start (with one extra space in it, so that nothing came from a
+first (`DOCRAG_WARM_UP=1`): it ran one retrieval, which loads the embedder and the reranker
+(85.5 s), and it loaded the answer model's API client (3.3 s). Then it answered the previews timed
+below, and the recording came after them. The recorder typed the question without a stop, in
+11.0 s, and pressed Enter one second later. Then it asked the same question once more, off camera
+and without the search's head start (with one extra space in it, so that nothing came from a
 cache). The record of both is `results/demo/demo_record.json`.
 
-| | Recorded: search begun while typing | Asked again: no head start |
+| | Recorded: search begun before Enter | Asked again: no head start |
 |---|---|---|
 | Enter to the answer on the page | 3.15 s | - |
 | Request to answer | 3.13 s | 3.79 s |
@@ -382,7 +384,7 @@ cache). The record of both is `results/demo/demo_record.json`.
   Enter, and the search itself took 0.5 s less, probably because the preview had already done its
   first stage. Both searches gave the model the same passages in the same order with the same
   scores.
-* **An earlier recording took 10.5 s** from Enter to the answer (D83,
+* **An earlier recording, which this one replaced, took 10.5 s** from Enter to the answer (D83,
   `results/demo/demo_record_run3.json`). 7.7 s of that were the wait for the model's first token,
   which then included loading the API client. In the newer run that load took 3.3 s, so it probably
   explains only part of the difference. The rest is probably mostly the provider's reply time,
@@ -521,7 +523,7 @@ tier; see "Models and API cost"). The heavy CPU/GPU work runs on Kaggle (docs/KA
   21 companies.
 * Paid API tiers. Both providers billed every call (PROGRESS.md D38, D40).
   - The project's whole API spend so far is $5.136 of the $19 cap, from the merged spend ledger
-    (`docrag spend`, 2026-12-22). The citation re-measure and the demo screenshot (Session D)
+    (`docrag spend`, 2026-12-22). The citation re-measure and an earlier demo screenshot (Session D)
     cost $0.45 of it, and the animation (five answers in three runs of Session R) $0.0041.
   - The "$0.4619" in `citation_remeasure.md` is the re-measure's cap accounting, not metered
     spend: it counts 11 answers replayed from the session's own cache at their original cost.

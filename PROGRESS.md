@@ -1516,6 +1516,25 @@ Profile name: `cpu_api` (see `results/env.json`).
     disappears, what a screen reader hears, zoom, and an empty browser console after every test.
   - **Unchanged.** Retrieval, prompts, models, `serve.yaml`, run ids, the official results and the
     evaluation code.
+- **D82 (the recorder keeps the browser's exact frames; 2026-12-22)**
+  - **Why.** The new page (D81) shows its full layout at 1440 px, and GitHub shows a README image
+    at about 880 px. Recorded as before, that GIF was 10.5 MB at 960 px and the filing's small
+    text was blurred: Playwright's video has a low bit rate, and its noise is what fills a GIF.
+  - **What.** `demo-record` now takes the frames the browser paints, as PNG with their times
+    (DevTools `Page.startScreencast`), and joins them into a lossless `demo.mp4` that shows at
+    each sixtieth of a second what was on screen then. The GIF comes from that, without
+    dithering: 1440 px at 20 frames per second if it is at most 8 MB, else fewer frames, then a
+    smaller width.
+  - **Measured on the laptop** with real filing pages and staged replies, about 21 s each: 15.5 MB
+    from the old video at 1200 px and 12 frames per second, 4.3 MB from the exact frames. At
+    1440 px and 20 frames per second: 6.8 MB. Typing the question took as long as before
+    (9.9 s against 9.8 s). The first run against the real index and models is still to come.
+  - **Also.** A still of the answered page, `demo_answered.png`, from the same recording. Session
+    D's `demo.png` stays as it is.
+  - **Checked in CI** on the offline sample: the GIF's width and length, and that the accent colour
+    appears in it only once the page says the answer is shown.
+  - **Unchanged.** The steady typing, Enter one second after the last key, the times taken from
+    the page, no cut and no speed-up (D79), the second, unprepared answer (D80), and the cost.
 
 ## Phase log
 

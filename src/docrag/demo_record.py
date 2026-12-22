@@ -5,12 +5,17 @@ given), then:
 
 1. times the search preview on the served index (``docrag.preview_latency``: the typing
    prefixes of the given questions; no model call) -> ``preview_latency.{json,md}``;
-2. records headless Chromium (Playwright's video) while it types the question at a steady speed,
-   without stops, as the page's previews follow it; it presses Enter a fixed second after the last
-   key, whatever the server has done by then, and holds on the answer's cited region;
+2. records headless Chromium at 1440 px, the page's full layout, while it types the question at a
+   steady speed, without stops, as the page's previews follow it; it presses Enter a fixed second
+   after the last key, whatever the server has done by then, and holds on the answer's cited
+   region -> ``demo.mp4`` (lossless), and a still of that last view -> ``demo_answered.png``;
 3. trims the video's start and end to the typing and the answer and converts it with ffmpeg into
    a GIF under the size limit, lowering the frame rate and the width until it fits ->
    ``demo.gif``. Nothing in between is cut or sped up.
+
+The video is made of the browser's own frames, each shown for as long as it was on screen (D82).
+Playwright's recorder compresses them to a low bit rate: small text blurs, and the noise makes a
+GIF about three times as large.
 
 ``demo_record.json`` says what was shown and when (D79): each preview, and the six steps of the
 answer the page marks (Enter, request received, retrieval done, first text, answer shown, box
@@ -24,8 +29,10 @@ recorded, to compare the two times: a second generator call.
 
 from __future__ import annotations
 
+import base64
 import functools
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -42,9 +49,19 @@ from docrag.utils.logging import get_logger
 log = get_logger(__name__)
 
 MAX_GIF_BYTES = 8_000_000  # the README's limit for the animation
-VIEWPORT = (1280, 800)
+VIEWPORT = (1440, 900)
+VIDEO_FPS = 60  # the GIF's rates divide it, so its motion is even
 # (frames per second, width in pixels), tried in order until the GIF fits
-GIF_STEPS: tuple[tuple[int, int], ...] = ((12, 960), (10, 960), (10, 800), (8, 800), (8, 640))
+GIF_STEPS: tuple[tuple[int, int], ...] = (
+    (20, 1440),
+    (15, 1440),
+    (15, 1200),
+    (12, 1200),
+    (10, 1080),
+    (10, 960),
+    (8, 960),
+    (8, 800),
+)
 TYPE_DELAY_MS = 60  # between keystrokes, steady: a fast typist
 PAUSE_MS = 1000  # between the last key and Enter: a fixed glance at the page, never a wait
 HOLD_MS = 2000  # on the cited region once it is drawn
@@ -89,16 +106,62 @@ def find_ffmpeg(
 def gif_command(
     ffmpeg: str, src: Path, dst: Path, start_s: float, duration_s: float, fps: int, width: int
 ) -> list[str]:
-    """One pass: a palette made from the clip itself, then the clip drawn with it."""
+    """One pass: a palette made from the clip itself, then the clip drawn with it. The page has
+    few colours and flat areas, so there is no dithering: it would be noise, and larger."""
     vf = (
         f"fps={fps},scale={width}:-1:flags=lanczos,split[a][b];"
-        "[a]palettegen=max_colors=128:stats_mode=diff[p];"
-        "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"
+        "[a]palettegen=max_colors=128:stats_mode=full[p];"
+        "[b][p]paletteuse=dither=none:diff_mode=rectangle"
     )
     return [
         ffmpeg, "-y", "-loglevel", "error",
         "-ss", f"{start_s:.2f}", "-t", f"{duration_s:.2f}", "-i", str(src),
         "-vf", vf, "-loop", "0", str(dst),
+    ]  # fmt: skip
+
+
+class Screencast:
+    """The frames the browser paints, exact and each with its time (DevTools
+    ``Page.startScreencast``). One comes with every change on the page and none while it stands
+    still. They are kept as PNG files in ``folder`` until ``stop``."""
+
+    def __init__(self, cdp: Any, folder: Path) -> None:
+        self.cdp, self.folder = cdp, folder
+        self.frames: list[tuple[float, str]] = []  # (seconds since the epoch, file name)
+        self.stopped = False
+        cdp.on("Page.screencastFrame", self._keep)
+        cdp.send("Page.startScreencast", {"format": "png"})
+
+    def _keep(self, event: dict[str, Any]) -> None:
+        if self.stopped:  # it was on its way
+            return
+        name = f"{len(self.frames):06d}.png"
+        (self.folder / name).write_bytes(base64.b64decode(event["data"]))
+        self.frames.append((event["metadata"]["timestamp"], name))
+        self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
+
+    def stop(self) -> None:
+        self.stopped = True
+        self.cdp.send("Page.stopScreencast")
+
+
+def on_screen(frames: list[tuple[float, str]], end: float, fps: int = VIDEO_FPS) -> list[str]:
+    """The frame that was on screen at each tick of a steady clock, from the first frame to
+    ``end``: the newest one painted by then."""
+    t0 = frames[0][0]
+    shown, i = [], 0
+    for tick in range(round((end - t0) * fps)):
+        while i + 1 < len(frames) and frames[i + 1][0] <= t0 + tick / fps + 1e-6:
+            i += 1
+        shown.append(frames[i][1])
+    return shown
+
+
+def video_command(ffmpeg: str, pattern: Path, dst: Path) -> list[str]:
+    """Numbered pictures as a lossless video."""
+    return [
+        ffmpeg, "-y", "-loglevel", "error", "-framerate", str(VIDEO_FPS), "-i", str(pattern),
+        "-c:v", "libx264rgb", "-preset", "veryfast", "-qp", "0", str(dst),
     ]  # fmt: skip
 
 
@@ -204,7 +267,9 @@ def ask_unprepared(
 def record_video(
     url: str,
     question: str,
-    out_webm: Path,
+    out_mp4: Path,
+    out_still: Path,
+    ffmpeg: str = "ffmpeg",
     viewport: tuple[int, int] = VIEWPORT,
     type_delay_ms: int = TYPE_DELAY_MS,
     pause_ms: int = PAUSE_MS,
@@ -212,25 +277,27 @@ def record_video(
     answer_timeout_s: float = 300,
 ) -> dict[str, Any]:
     """Type ``question`` at a steady speed while the page previews it, press Enter ``pause_ms``
-    after the last key, and hold on the answer; the video goes to ``out_webm``. Nothing is waited
-    for before Enter, so what the page had ready by then is what a visitor would have. Times are
-    seconds into the video, which is never sped up or cut inside."""
+    after the last key, and hold on the answer; the video goes to ``out_mp4`` and a picture of its
+    last view to ``out_still``. Nothing is waited for before Enter, so what the page had ready by
+    then is what a visitor would have. Times are seconds into the video, which is never sped up or
+    cut inside."""
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from playwright.sync_api import ViewportSize, sync_playwright
 
     size: ViewportSize = {"width": viewport[0], "height": viewport[1]}
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         browser = pw.chromium.launch()
-        ctx = browser.new_context(viewport=size, record_video_dir=tmp, record_video_size=size)
-        t0 = time.time()  # the video starts with the page
+        ctx = browser.new_context(viewport=size)
         page = ctx.new_page()
         page.goto(url)
         page.wait_for_function(PAGE_READY_JS, timeout=60_000)
+        page.wait_for_load_state("networkidle")  # the sheets behind the question
+        cast = Screencast(ctx.new_cdp_session(page), Path(tmp))
         page.click("#q")
-        page.wait_for_timeout(600)
-        start = time.time() - t0
+        page.wait_for_timeout(1200)  # the caret blinks: there is a frame before the first key
+        start = time.time()
         page.locator("#q").press_sequentially(question, delay=type_delay_ms)
-        typed = time.time() - t0
+        typed = time.time()
         page.wait_for_timeout(pause_ms)
         page.keyboard.press("Enter")
         page.wait_for_function(READY_JS, timeout=answer_timeout_s * 1000)
@@ -241,7 +308,8 @@ def record_video(
         except PlaywrightTimeout:  # no grounded citation to draw: recorded and reported
             drawn = False
         page.wait_for_timeout(hold_ms)
-        end = time.time() - t0
+        end = time.time()
+        cast.stop()
         marks = page.evaluate(MARKS_JS)
         texts = {
             k: (page.text_content(sel) or "").replace("\u00a0", " ").strip()
@@ -253,20 +321,25 @@ def record_video(
                 ("page", "#pagetitle"),
             )
         }
-        video = page.video
-        ctx.close()  # writes the video
-        if video is None:
-            raise RuntimeError("Playwright recorded no video")
-        out_webm.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(video.path(), out_webm)
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(out_still))
         browser.close()
+        if not cast.frames:
+            raise RuntimeError("the browser sent no frames")
+        t0 = cast.frames[0][0]  # the video starts with the first frame
+        clock = Path(tmp) / "clock"
+        clock.mkdir()
+        for i, name in enumerate(on_screen(cast.frames, end)):
+            os.link(Path(tmp) / name, clock / f"{i:06d}.png")
+        subprocess.run(video_command(ffmpeg, clock / "%06d.png", out_mp4), check=True)
     if texts["error"]:
         raise RuntimeError(f"the demo showed an error: {texts['error']}")
     return {
-        "start_s": round(start, 2),
-        "typed_s": round(typed, 2),
+        "start_s": round(start - t0, 2),
+        "typed_s": round(typed - t0, 2),
         "pause_before_enter_s": pause_ms / 1000,
-        "end_s": round(end, 2),
+        "end_s": round(end - t0, 2),
+        "frames": len(cast.frames),
         **on_video(marks, t0),
         "cited_box_drawn": drawn,
         **texts,
@@ -287,7 +360,7 @@ def record(
     unprepared: bool = False,
 ) -> dict[str, Any]:
     """Serve, time the preview (if ``latency_n``), record, ask once more (if ``unprepared``),
-    convert; writes ``demo.webm``, ``demo.gif``, ``demo_record.json`` and
+    convert; writes ``demo.mp4``, ``demo_answered.png``, ``demo.gif``, ``demo_record.json`` and
     ``preview_latency.{json,md}`` to ``out_dir``."""
     from docrag.demo_shot import served
     from docrag.offload.common import write_json
@@ -312,8 +385,8 @@ def record(
                 markdown(lat, latency_label, run_hash), encoding="utf-8"
             )
             info["preview_latency"] = {k: lat[k] for k in LATENCY_KEYS}
-        webm = out_dir / "demo.webm"
-        video = record_video(url, question, webm)
+        mp4 = out_dir / "demo.mp4"
+        video = record_video(url, question, mp4, out_dir / "demo_answered.png", ffmpeg)
         info["video"] = video
         if unprepared:
             write_json(out_dir / "demo_record.json", info)
@@ -324,9 +397,9 @@ def record(
                 info["unprepared"] = {"error": str(e)}
     start = max(0.0, video["start_s"] - LEAD_S)
     duration = video["end_s"] - start
-    # written before the conversion too: if no GIF fits, the record and demo.webm remain
+    # written before the conversion too: if no GIF fits, the record and demo.mp4 remain
     write_json(out_dir / "demo_record.json", info)
-    gif = to_gif(ffmpeg, webm, out_dir / "demo.gif", start, duration, max_bytes)
+    gif = to_gif(ffmpeg, mp4, out_dir / "demo.gif", start, duration, max_bytes)
     info["gif"] = {**gif, "path": str(out_dir / "demo.gif"), "duration_s": round(duration, 2)}
     write_json(out_dir / "demo_record.json", info)
     return info

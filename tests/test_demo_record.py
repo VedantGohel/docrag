@@ -4,6 +4,8 @@ session's definition."""
 
 from __future__ import annotations
 
+import base64
+import itertools
 import json
 import threading
 from collections.abc import Iterator
@@ -86,7 +88,7 @@ def test_the_gif_gets_smaller_until_it_fits(tmp_path: Path) -> None:
     calls: list[list[str]] = []
     dst = tmp_path / "demo.gif"
     run = _fake_ffmpeg([950, 820, 710], calls)
-    info = dr.to_gif("ffmpeg", tmp_path / "v.webm", dst, 1.6, 17.8, max_bytes=800, run=run)
+    info = dr.to_gif("ffmpeg", tmp_path / "v.mp4", dst, 1.6, 17.8, max_bytes=800, run=run)
     assert (info["fps"], info["width"], info["bytes"]) == (*dr.GIF_STEPS[2], 710)
     assert [t["bytes"] for t in info["tried"]] == [950, 820, 710]
     first = calls[0]
@@ -95,6 +97,52 @@ def test_the_gif_gets_smaller_until_it_fits(tmp_path: Path) -> None:
         [f"fps={fps}", f"scale={w}:-1:flags=lanczos"] for fps, w in dr.GIF_STEPS[:3]
     ]
     assert dst.stat().st_size == 710
+    # the page's full layout first (D82); never faster or wider than the step before
+    assert dr.VIEWPORT[0] == dr.GIF_STEPS[0][1] == 1440
+    assert all(a[0] >= b[0] and a[1] >= b[1] for a, b in itertools.pairwise(dr.GIF_STEPS))
+
+
+def test_the_video_shows_each_frame_for_as_long_as_the_page_did(tmp_path: Path) -> None:
+    class Cdp:
+        """A DevTools session that sends what the test tells it to."""
+
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, Any]] = []
+
+        def on(self, event: str, handler: Any) -> None:
+            assert event == "Page.screencastFrame"
+            self.handler = handler
+
+        def send(self, method: str, params: Any = None) -> None:
+            self.sent.append((method, params))
+
+        def frame(self, at: float, picture: bytes, n: int) -> None:
+            data = base64.b64encode(picture).decode()
+            self.handler({"data": data, "metadata": {"timestamp": at}, "sessionId": n})
+
+    cdp = Cdp()
+    cast = dr.Screencast(cdp, tmp_path)
+    assert cdp.sent == [("Page.startScreencast", {"format": "png"})]  # exact, not JPEG
+    for i, at in enumerate([100.0, 100.5, 100.516, 103.0, 107.0]):
+        cdp.frame(at, f"picture {i}".encode(), i)
+        # without this the browser sends no more frames
+        assert cdp.sent[-1] == ("Page.screencastFrameAck", {"sessionId": i})
+    cast.stop()
+    assert cdp.sent[-1] == ("Page.stopScreencast", None)
+    assert (tmp_path / "000003.png").read_bytes() == b"picture 3"
+
+    cdp.frame(108.0, b"too late", 9)
+    assert len(cast.frames) == 5 and cdp.sent[-1] == ("Page.stopScreencast", None)
+
+    # each tick of a steady clock shows what was on screen then, up to the end and not past it
+    shown = dr.on_screen(cast.frames, end=106.0, fps=10)
+    assert len(shown) == 60
+    assert [shown.count(f"{i:06d}.png") for i in range(5)] == [5, 1, 24, 30, 0]
+    assert shown == sorted(shown)
+    # all but the slowest GIF take every nth tick, so their motion is even
+    assert all(dr.VIDEO_FPS % fps == 0 for fps, _ in dr.GIF_STEPS if fps != 8)
+    cmd = dr.video_command("ffmpeg", tmp_path / "%06d.png", tmp_path / "demo.mp4")
+    assert cmd[cmd.index("-qp") + 1] == "0" and cmd[cmd.index("-framerate") + 1] == "60"
 
 
 def test_no_gif_that_fits_is_an_error_and_none_is_left(tmp_path: Path) -> None:
@@ -102,7 +150,7 @@ def test_no_gif_that_fits_is_an_error_and_none_is_left(tmp_path: Path) -> None:
     dst = tmp_path / "demo.gif"
     run = _fake_ffmpeg([1000] * len(dr.GIF_STEPS), calls)
     with pytest.raises(RuntimeError, match="no GIF under 800 bytes"):
-        dr.to_gif("ffmpeg", tmp_path / "v.webm", dst, 0.0, 10.0, max_bytes=800, run=run)
+        dr.to_gif("ffmpeg", tmp_path / "v.mp4", dst, 0.0, 10.0, max_bytes=800, run=run)
     assert len(calls) == len(dr.GIF_STEPS) and not dst.exists()
     assert dr.MAX_GIF_BYTES == 8_000_000
 
@@ -164,7 +212,7 @@ def test_record_times_the_preview_then_cuts_the_video_to_the_typing(
 
     monkeypatch.setattr(ds, "served", served)
     monkeypatch.setattr(pl, "measure", measure)
-    monkeypatch.setattr(dr, "record_video", lambda url, q, webm: {**video, "typed": q})
+    monkeypatch.setattr(dr, "record_video", lambda url, q, *out: {**video, "typed": q})
     monkeypatch.setattr(dr, "to_gif", to_gif)
     info = dr.record(
         tmp_path, "a b c d", latency_questions=["a b c d"], latency_n=7, latency_label="L"
@@ -279,7 +327,7 @@ def test_a_failed_comparison_keeps_the_recording(
     video = {"start_s": 1.0, "end_s": 9.0, "context": CONTEXT}
     gif = {"fps": 12, "width": 960, "bytes": 5, "tried": []}
     monkeypatch.setattr(ds, "served", served)
-    monkeypatch.setattr(dr, "record_video", lambda url, q, webm: video)
+    monkeypatch.setattr(dr, "record_video", lambda url, q, *out: video)
     monkeypatch.setattr(dr, "to_gif", lambda *a: gif)
     monkeypatch.setattr(dr, "ask_unprepared", ask)
     info = dr.record(tmp_path, "a b c", unprepared=True)
@@ -304,7 +352,7 @@ def test_a_gif_that_does_not_fit_leaves_the_record(
 
     video = {"start_s": 1.0, "end_s": 9.0, "cited_box_drawn": True}
     monkeypatch.setattr(ds, "served", served)
-    monkeypatch.setattr(dr, "record_video", lambda url, q, webm: video)
+    monkeypatch.setattr(dr, "record_video", lambda url, q, *out: video)
     monkeypatch.setattr(dr, "to_gif", to_gif)
     with pytest.raises(RuntimeError, match="no GIF"):
         dr.record(tmp_path, "a b c")
@@ -332,6 +380,7 @@ def test_the_recording_session_is_minimal_and_types_c0216() -> None:
     assert r.datasets == ["raw", "state", "eval"]
     assert {
         "results/demo/demo.gif",
+        "results/demo/demo_answered.png",
         "results/demo/demo_record.json",
         "results/demo/preview_latency.json",
         "results/demo/preview_latency.md",

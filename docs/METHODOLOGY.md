@@ -136,9 +136,9 @@ only after checking the answer against the evidence (D52).
 What the author decided: 182 of the 304 candidates were reviewed until the quotas were full, with 79
 accepted, 71 edited and 32 rejected. The first two decisions were made without the pre-screen on
 screen. Of the other 180, 178 match its suggestion: 76 accepted, 70 edited exactly as proposed and
-32 rejected. The author changed one proposed edit and accepted one candidate it had suggested
-rejecting, c0255, whose label turned out to be wrong (section 5, "Known scoring errors"). So 70 of
-the 150 questions carry an edit that the pre-screen proposed.
+32 rejected. The two that differ are c0198, whose question text was lost in the edit, and c0255,
+which the pre-screen had suggested rejecting and whose label is wrong (section 5, "Known scoring
+errors"). So 70 of the 150 questions carry an edit exactly as the pre-screen proposed it.
 
 Final goldset composition (150 questions; more in `docs/DATASHEET.md`):
 
@@ -214,27 +214,44 @@ unanswerable included: it is not a refusal), is never sent to the judge, keeps i
 counted per run (`NoAns` in the report). Retrieval metrics for that question are scored as
 usual, since retrieval happened. A run with no-answers is still a complete run (PROGRESS.md D60).
 
-**Known scoring errors.** Two were found on 2026-12-22, after the results were frozen (PROGRESS.md
-D87). The official results keep both.
+**Known scoring errors.** They were found on 2026-12-22, after the results were frozen (PROGRESS.md
+D87, D89). The official results keep them.
 
 - *One gold label is wrong.* c0255 asks for AbbVie's common shares outstanding at the end of
   fiscal 2023 and is labelled unanswerable, but the filing gives the number: 1,766 million (page
   61). It is the one question in the goldset that the pre-screen had suggested rejecting. 23 of the
   26 runs answered with a number within 0.2% of the filing's and were counted wrong; the 3 that
   refused (pipeline_B, reranker_off, retrieval_sparse) were counted right.
-- *The numeric check misses some right answers*, because it reads only the last number and converts
-  no unit beyond the four factors above. Eight of generator_alt's longer answers state the right
-  value and then another number, and were counted wrong. Its accuracy, 63.3%, is therefore too low:
-  with those eight it would be 68.7%. On c0141, whose gold answer is 2.0 percentage points, 23 other
-  runs answered "200 basis points", as the filing's text puts it, and were counted wrong. The
-  opposite did not happen: in every numeric answer counted right, the first number is right too.
-- *Effect.* With all of this corrected, generator_alt gains 9 of the 150 questions and every other
-  run gains between 0 and 2. No accuracy comparison becomes significant or stops being significant.
-  The closest is top_k_12 against base, with Holm p 0.064 before and after. With a tolerance of
-  0.05% instead of 1% on c0255 it would be 0.037.
+- *One question lost its text.* c0198 reads only "In Cisco's fiscal 2025 Form 10-K: p". It was
+  drafted as "What is the approximate number of employees located in the United States as of July
+  26, 2025?" (page 11). In the review a single "p" was stored as the question, probably the key that
+  takes a proposed edit, typed at the wrong prompt. No run found the page, and all 26 were counted
+  wrong.
+- *The numeric check misses some right answers.* It reads only the last number, converts no unit
+  beyond the four factors above, and reads an amount in parentheses as negative, as in financial
+  statements.
+  - Eight of generator_alt's longer answers state the right value and then another number, or (c0139
+    and c0140) the same amount again in parentheses.
+  - On c0141, whose gold answer is 2.0 percentage points, 23 other runs answered "200 basis points",
+    as the filing's text puts it.
+  - Eleven more answers in ten runs give the right amount in parentheses, for example
+    "$(239) million" for 239 (c0028, c0068, c0139, c0140).
+  - The opposite did not happen: in every numeric answer counted right, the first number is right
+    too, and no sign or unit contradicts the gold answer.
+- *Effect.* With the label and the numeric check corrected, generator_alt gains 10 of the 150
+  questions, pipeline_C 4 and every other run between 0 and 3. One accuracy comparison changes its
+  outcome: pipeline A's gain over the naive baseline becomes significant, with Holm p 0.041 instead
+  of 0.055 (40 wins / 21 losses instead of 39 / 21). A single answer decides that, base's
+  "$(239) million" on c0139. No other comparison becomes significant or stops being significant;
+  top_k_12 against base goes from Holm p 0.064 to 0.111. The outcomes are the same whether c0255 is
+  scored with a tolerance of 1%, 0.05% or 0.001%. Leaving c0198 out changes no accuracy comparison,
+  because every run was counted wrong on it. Repairing it needs new answers, and those could tip
+  the comparison of pipeline A with the naive baseline again.
 - *What was checked.* The 8 unanswerable questions, and the 33 others where at least 10 runs share
   an answer that was counted wrong, were looked up again in the filings. Those 33 labels are
-  right. The other 109 were not looked up again.
+  right. The other 109 were not looked up again. Every numeric answer counted wrong was searched for
+  the gold value in any sign and scale, and all 150 question texts were compared with their drafts
+  and with the pre-screen's proposed edits.
 
 Systems: p50/p95 end-to-end latency, cost per query (from token usage at configured prices),
 index size, and the time to build the run's index ("ingest wall-clock" in the tables: chunking and

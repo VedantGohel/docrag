@@ -81,10 +81,12 @@ B and C; the arms are compared with base.
     match its chunks (`results/README.md`).
 - **No-answers.** A no-answer counts as incorrect (D60). generator_alt has 2.
 - **Known scoring errors** (found after the results were frozen, which keep them; METHODOLOGY
-  section 5, PROGRESS.md D87). The gold label of c0255, one of the 8 unanswerable questions, is
-  wrong, and the numeric check counted some right answers as wrong. With both corrected,
-  generator_alt gains 9 of the 150 questions and every other run between 0 and 2, and no accuracy
-  comparison becomes significant or stops being significant.
+  section 5, PROGRESS.md D87, D89). The gold label of c0255, one of the 8 unanswerable questions, is
+  wrong. c0198 lost its question text, so every run was counted wrong on it. The numeric check
+  counted some right answers as wrong. With the label and the numeric check corrected,
+  generator_alt gains 10 of the 150 questions, pipeline C 4 and every other run between 0 and 3. One
+  accuracy comparison changes its outcome: pipeline A's gain over the naive baseline becomes
+  significant (Finding 1).
 
 ## Finding 1 — Pipelines A and C find the right page far more often than the naive baseline; pipeline B with ColSmol does not
 
@@ -97,7 +99,10 @@ p < 0.001).
 
 A's accuracy gain is not significant:
 - it is +0.120 (39 / 21), with raw p 0.027 and Holm p 0.055;
-- its unadjusted bootstrap CI, [+0.020, +0.213], excludes 0 even so.
+- its unadjusted bootstrap CI, [+0.020, +0.213], excludes 0 even so;
+- if one wrong label and the numeric check were corrected ("Known scoring errors" above), it would
+  be significant: +0.127 (40 / 21), raw p 0.020, Holm p 0.041. A single answer decides that
+  (PROGRESS.md D89).
 
 Pipeline B uses the small page retriever ColSmol-256M. It retrieves no better than the naive
 baseline (page recall@5 -0.021, p 0.775) and does not answer significantly better (+0.033,
@@ -289,10 +294,10 @@ representation and text embedder is within 0.027 of base.
 | generator_alt | generator | -0.033 | [-0.100, +0.033] | 10/15 | 0.424 | 1.000 |
 
 generator_alt (Mistral Large 4 as the answerer) includes its 2 no-answers, scored incorrect
-(`results/README.md`). Its difference is also too low, because the numeric check counted eight of
-its right answers as wrong. With the known scoring errors corrected it is +0.013 (11 / 9, raw p
-0.824; PROGRESS.md D87). So the sweep does not show that the larger model answers worse than Mistral
-Small. Source of the table: `results/tables/significance.md`.
+(`results/README.md`). Its difference is also too low, because the numeric check counted nine of
+its right answers as wrong. With the label and the numeric check corrected it is +0.013 (10 / 8, raw
+p 0.815; PROGRESS.md D89). So the sweep does not show that the larger model answers worse than
+Mistral Small. Source of the table: `results/tables/significance.md`.
 
 ## VLM chart-reading hallucination (headline study)
 

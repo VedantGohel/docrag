@@ -1715,6 +1715,8 @@ Profile name: `cpu_api` (see `results/env.json`).
   - **Left as they are.** The labels and their recorded times (D67), and the generated plans
     `quota_plan.md` and `index_plan.md`, which keep the wording of the day they were made.
 - **D87 (two known scoring errors are disclosed; the official results keep them; 2026-12-22)**
+  - **Completed by D89.** The check described here missed two more errors. With the one in the
+    numeric check corrected too, one outcome changes, and D89's table replaces the one below.
   - **How they were found.** While the documents were corrected (D86), the stored answers were
     compared with the goldset: the 8 unanswerable questions, and the 33 other questions where at
     least 10 runs share an answer that was counted wrong. For those 33 the gold value was looked up
@@ -1757,9 +1759,10 @@ Profile name: `cpu_api` (see `results/env.json`).
     - top_k_12 is close to the threshold, and one question can tip it. If c0255's answers had to
       match the filing within 0.05% instead of 1%, its Holm p would be 0.037.
   - **Decision.** The results are frozen at `v1.0-results` (D75), so the goldset, the database and
-    every table stay as they are. The README, METHODOLOGY (section 5), the datasheet, FINDINGS and
-    results/README say what is wrong and what it would change. The scores could be corrected from
-    the stored answers without a model call, but that would be a new version of the results.
+    every table stay as they are. The README, METHODOLOGY (section 5), FINDINGS and results/README
+    say what is wrong and what it would change, and the datasheet names the wrong label. The scores
+    could be corrected from the stored answers without a model call, but that would be a new version
+    of the results.
 - **D88 (the README checked statement by statement against code and data; 2026-12-22)**
   - **Why.** Before the merge, each statement in the README was checked once more against the code,
     the configs and the stored answers. Only wording changes: no run, result, table, label or run
@@ -1823,6 +1826,62 @@ Profile name: `cpu_api` (see `results/env.json`).
       refused in a clone, because the sample is frozen.
     - Three comments in the code said, as METHODOLOGY had (D86), that the goldset carries nothing
       from the pre-screen.
+- **D89 (two more scoring errors, one of which would change an outcome; the official results keep
+  them; 2026-12-23)**
+  - **Why D87 missed them.** It had looked at wrong answers that at least 10 runs share, and had
+    compared the numbers in an answer together with their sign. An error in only a few runs, or a
+    question to which the runs gave many different answers, escaped it. This time every numeric
+    answer counted wrong was searched for the gold value in any sign and scale, and the text of all
+    150 questions was compared with its draft and with the pre-screen's proposed edit. There are no
+    further cases of either kind.
+  - **The numeric check reads an amount in parentheses as negative.** `parse_numbers` follows the
+    convention of financial statements, so "$(239) million" becomes -239 million and does not match
+    239. Two of D87's eight answers of generator_alt (c0139, c0140) repeat the right amount in
+    parentheses and failed for this reason. Eleven more right answers in ten runs were counted
+    wrong:
+    - c0028 (gold $547 million): pipeline_C, reranker_off, table_repr_linearized and
+      table_repr_markdown;
+    - c0068 (gold 146): generator_alt and pipeline_C;
+    - c0139 (gold 239): base, chart_vlm_table_summary, chunking_fixed and qt_multi_query;
+    - c0140 (gold 43929): qt_rewrite.
+  - **c0198 lost its question text.** It reads only "In Cisco's fiscal 2025 Form 10-K: p". It was
+    drafted as "What is the approximate number of employees located in the United States as of July
+    26, 2025?", and the pre-screen proposed a corrected answer, 40,773 instead of 40,686. The review
+    stored that answer, and a single "p" as the question: probably the key that takes a proposed
+    edit, typed at the prompt for the question. No run found the page, and all 26 were counted
+    wrong.
+  - **What correcting them would change**, together with D87's errors, computed from the stored
+    answers, with no file changed and no model called. c0198 stays counted wrong here, because no
+    run was asked the real question:
+
+    | run | official | corrected |
+    |---|---|---|
+    | naive_baseline | 82 of 150 (54.7%) | 84 (56.0%) |
+    | base (pipeline A) | 100 (66.7%) | 103 (68.7%) |
+    | pipeline_B | 87 (58.0%) | 87 (58.0%) |
+    | vision_colqwen | 114 (76.0%) | 116 (77.3%) |
+    | pipeline_C | 114 (76.0%) | 118 (78.7%) |
+    | top_k_12 | 114 (76.0%) | 116 (77.3%) |
+    | generator_alt | 95 (63.3%) | 105 (70.0%) |
+
+    - generator_alt gains 10 questions, pipeline_C 4, base and five other runs 3, the rest 0 to 2.
+    - **Pipeline A's accuracy gain over the naive baseline would be significant**: 40 wins / 21
+      losses instead of 39 / 21, raw p 0.020 instead of 0.027, Holm p 0.041 instead of 0.055. A
+      single answer decides that, base's "$(239) million" on c0139.
+    - No other comparison changes its outcome. Pipeline C against the naive baseline stays at Holm
+      p < 0.001 and ColQwen2.5 against ColSmol at p < 0.001. C against A goes from Holm p 0.535 to
+      0.311, top_k_12 against A from 0.064 to 0.111, and no arm differs significantly from base.
+      generator_alt's difference from base is +0.013 (10 / 8, raw p 0.815).
+    - The outcomes are the same whether c0255 is scored with a tolerance of 1%, 0.05% or 0.001%.
+      D87's 0.037 for top_k_12 at 0.05% becomes 0.064 once the parentheses are corrected.
+    - Without c0198 every accuracy would be 0.4 to 0.5 points higher, and no accuracy comparison
+      would change. Repaired and answered again, it could tip pipeline A against the naive baseline
+      back: if only the naive baseline got it right, 40 / 22 would give Holm p 0.060.
+  - **Decision.** As in D87, the results stay frozen at `v1.0-results`, and the goldset, the
+    database, the tables and the scoring code stay as they are. The README, METHODOLOGY (section 5),
+    FINDINGS and results/README say what is wrong and what it would change; the datasheet names the
+    wrong label and the broken question. Corrected scores would be a new version of the results. The
+    label and the numeric check need no model call for that; c0198 needs new answers from every run.
 
 ## Phase log
 

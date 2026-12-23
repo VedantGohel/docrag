@@ -58,16 +58,22 @@ Run-4-vs-base comparisons therefore carry this cross-session answerer noise.
 - **generator_alt.** It has 2 no-answers: Mistral Large 4 used its whole output budget, 5,120
   tokens, with stop_reason `length`. Under the rule set before the official runs (D60), a no-answer
   is scored incorrect and counted. Its accuracy, 0.633, includes them. It is also too low because
-  the numeric check counted eight of its right answers as wrong (next point).
+  the numeric check counted nine of its right answers as wrong (next point).
 - **Known scoring errors** (found after the results were frozen; METHODOLOGY section 5, PROGRESS.md
-  D87). The tables, the database and the goldset keep them.
+  D87, D89). The tables, the database and the goldset keep them.
   - The gold label of c0255 is wrong: the question is labelled unanswerable, but the filing gives
     the answer. 23 runs that gave it were counted wrong, and 3 that refused were counted right.
+  - c0198 lost its question text in the review and reads only "In Cisco's fiscal 2025 Form 10-K: p".
+    All 26 runs were counted wrong on it.
   - The numeric check reads only the last number of an answer. It accepts a missing "million" or the
-    like, but converts no other unit. It counted eight right answers of generator_alt as wrong, and
-    "200 basis points" for 2.0 percentage points (c0141) in 23 other runs.
-  - With all of this corrected, generator_alt gains 9 of the 150 questions (0.693) and every other
-    run between 0 and 2. No accuracy comparison becomes significant or stops being significant.
+    like, but converts no other unit, and it reads an amount in parentheses as negative. It counted
+    as wrong eight right answers of generator_alt that go on to another number or repeat the amount
+    in parentheses, "200 basis points" for 2.0 percentage points (c0141) in 23 other runs, and 11
+    more answers in 10 runs (one of them generator_alt's) such as "$(239) million" for 239.
+  - With the label and the numeric check corrected, generator_alt gains 10 of the 150 questions
+    (0.700), pipeline_C 4 (0.787) and every other run between 0 and 3. One accuracy comparison
+    changes its outcome: base's gain over naive_baseline becomes significant (Holm p 0.041 instead
+    of 0.055). A single answer decides that.
 - **naive_baseline.** Its element-level metrics (element recall, nDCG, MRR) are not comparable:
   only 6 of 185 gold element IDs can match its chunks. Compare it on page recall and accuracy.
 - **Page-retrieving runs** (pipeline_B, vision_colqwen, and the page part of pipeline_C). A

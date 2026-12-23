@@ -463,7 +463,9 @@ recall@5. "Significant" means Holm p < 0.05 within the comparison's own family.
   - A and C find a gold page in the top 5 significantly more often: page recall@5 +0.236 and
     +0.261, both with Holm p < 0.001.
   - C also answers significantly more questions correctly: +0.213, Holm p < 0.001.
-  - A's accuracy gain, +0.120, is not significant (raw p 0.027, Holm p 0.055).
+  - A's accuracy gain, +0.120, is not significant (raw p 0.027, Holm p 0.055). If one
+    wrong label and the numeric check were corrected, it would be significant (Holm p 0.041; "Known
+    scoring errors" in [Limitations](#limitations-honest-list)).
   - B with ColSmol is no better than naive on page recall@5 (-0.021, p 0.775).
   - B and vision_colqwen retrieve 3 pages per question, while naive, A and C retrieve 5 passages, so
     their page recall@5 is their recall@3. Over the first 3 results of each run, page recall is
@@ -575,20 +577,25 @@ the machine the runs used.
     of these decisions were made with a suggestion on screen, and 178 of them match it.
   - For the judge-validation labels, the author kept the pre-screen's suggestion on all 50 items
     (`results/tables/judge_validation.md`).
-* Known scoring errors, found after the results were frozen (PROGRESS.md D87). The official results
-  keep them.
+* Known scoring errors, found after the results were frozen (PROGRESS.md D87, D89). The official
+  results keep them.
   - One of the 150 gold labels is wrong. c0255 asks for AbbVie's common shares outstanding at the
     end of fiscal 2023 and is labelled unanswerable, but the filing gives the number (1,766 million,
     page 61). 23 of the 26 runs gave about that number and were counted wrong; the 3 that refused
     were counted right.
+  - One question lost its text in the review. c0198 reads only "In Cisco's fiscal 2025 Form 10-K: p"
+    and cannot be answered. All 26 runs were counted wrong on it. Without it, every accuracy would
+    be 0.4 to 0.5 points higher, and no accuracy comparison would change.
   - The check for numeric answers reads only the last number. It accepts a missing "million" or the
-    like, but converts no other unit. It counted eight right answers of generator_alt (Mistral
-    Large) as wrong, so that run's 63.3% is too low; with them it would be 68.7%. On c0141 it
-    counted "200 basis points" as wrong in 23 other runs, because the gold answer is 2.0 percentage
-    points.
-  - With all of this corrected, every other run gains between 0 and 2 of the 150 questions, and no
-    accuracy comparison becomes significant or stops being significant. The closest, pipeline A
-    with 12 passages against 5, stays at Holm p 0.064.
+    like, but converts no other unit, and it reads an amount in parentheses as negative. So it
+    counted some right answers as wrong: eight of generator_alt (Mistral Large) that go on to
+    another number or repeat the amount in parentheses, "200 basis points" for 2.0 percentage points
+    in 23 other runs (c0141), and 11 more answers in 10 runs such as "$(239) million" for 239.
+  - With the label and the numeric check corrected, one accuracy comparison changes its outcome:
+    pipeline A's gain over the naive baseline becomes significant (68.7% against 56.0%, Holm p 0.041
+    instead of 0.055). A single answer decides that. No other comparison becomes significant or
+    stops being significant. generator_alt would gain 10 of the 150 questions (70.0% instead of
+    63.3%), pipeline C 4 (78.7%), and every other run between 0 and 3.
 * Answerer noise. The Mistral answerer is not deterministic at temperature 0. The same run's
   accuracy differed by at most one question of 150 between two sessions
   (`results/reproducibility_run2_vs_run3.md`).

@@ -30,8 +30,8 @@ answer is really absent.
 the recommendation (accept / edit / reject), its reasons and evidence (quote or number and page)
 and any proposed edit. The decision is still the reviewer's keypress, typed explicitly: Enter
 alone does nothing in assist mode; ``p`` takes the proposed edit as shown, and ``e`` starts the
-edit prompts from it. The goldset records the reviewer as ``verified_by`` and nothing from the
-pre-screen; the progress file notes what was recommended, for agreement counts.
+edit prompts from it. The goldset records the reviewer as ``verified_by`` and does not mark an edit
+taken from the pre-screen; the progress file notes what was recommended, for agreement counts.
 """
 
 from __future__ import annotations

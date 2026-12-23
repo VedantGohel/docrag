@@ -1,4 +1,4 @@
-"""A screenshot of the demo answering one question (``docrag demo-screenshot``), for the README.
+"""A screenshot of the demo answering one question (``docrag demo-screenshot``).
 
 Starts ``docrag serve`` on a local port with the base config, waits until the pipeline is
 ready, opens the demo page in headless Chromium (Playwright), asks the question, waits for the

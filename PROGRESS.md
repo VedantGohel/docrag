@@ -569,6 +569,7 @@ Profile name: `cpu_api` (see `results/env.json`).
   "unanswerable" candidates whose answer is in the filing (no reclassification into another
   category); and **accepts** only after checking the answer against the evidence shown.
 - **D53 (pre-screen; every final decision is the author's; 2026-12-13)** A pre-screening tool
+  (an AI model, named in D86)
   checked every candidate with the protocol of D52 (answer against the evidence digit by digit with
   units and the year column; one clear answer; right category; page-number and unspecific questions
   flagged; "the page/table/chart" reworded; unanswerable candidates searched in the PDF for the key
@@ -1222,8 +1223,8 @@ Profile name: `cpu_api` (see `results/env.json`).
       0.120 and 0.173.
     - Copied `element_id=` tags: 70 of 229 citations, 80 of 210, 19 of 171 and 28 of 206.
     - 13 citations stay ungrounded under the fixed check. 11 are not element ids: 10 end in
-      `:table_summary`, an id form the model made up (the context shows a table's summary under
-      the table's own element id), and 1 names a page. The other 2, both top_k_12's, name real
+      `:table_summary`, an id form the model made up (a table found through its summary is shown
+      under its own element id), and 1 names a page. The other 2, both top_k_12's, name real
       elements that were not in the shown context.
     - 114 to 131 of each arm's 150 answers have the sweep's text, so the values stand apart from
       the official ones.
@@ -1441,9 +1442,9 @@ Profile name: `cpu_api` (see `results/env.json`).
       over. A provider that refuses to stream gets the plain request.
     - A streamed reply that reports no token usage is counted at its worst case.
     - The evaluation does not stream and does not prepare: its path is unchanged.
-  - **The model's 4.7 s.** That call read 2,419 tokens and wrote 84, in one request without a
-    retry. How long the first token took was not measured. The page and the record now report it
-    (`model.first_token_ms`), so the next recording will show it.
+  - **The model's 4.7 s.** That call read 5,189 tokens and wrote 104 (corrected in D83), in one
+    request without a retry. How long the first token took was not measured. The page and the record
+    now report it (`model.first_token_ms`), so the next recording will show it.
   - **The reported times.** `retrieve_ms` is what the answer waited for the search, and `search`
     and `search_ms` say whether it was prepared and how long it took. The page's line says "search
     done while typing" or "begun while typing".
@@ -1541,13 +1542,62 @@ Profile name: `cpu_api` (see `results/env.json`).
     appears in it only once the page says the answer is shown.
   - **Unchanged.** The steady typing, Enter one second after the last key, the times taken from
     the page, no cut and no speed-up (D79), the second, unprepared answer (D80), and the cost.
+- **D83 (Session R's third run: the redesigned page, with a slow first answer; 2026-12-22)**
+  - **The run.** Started from the editor at `a67f225`, queued for a GPU from 10:20 UTC, then
+    0.98 h on 2 x Tesla T4: index 5.5 min, thumbnails 5.5 min, `demo-record` 4.9 min. It spent
+    $0.0017 for two answers. The spend is now $5.1345 of $19 (Google $1.0014, Mistral $4.1330).
+  - **The recording** (26.0 s) typed goldset c0216 without a stop, in 10.8 s, and pressed Enter one
+    second later. It shows 16 previews. For the whole question the best match was MSFT_2023 page 87,
+    the same table two years earlier.
+  - **The answer** is "$50,567 million", which matches the goldset, with one citation,
+    `MSFT_2025:p78:table1`, a gold element, and none ungrounded. The cited box was drawn.
+  - **The times.** From the page, Enter to the first text was 10.0 s and to the answer 10.5 s. From
+    the app:
+
+    | | recorded | asked again, no prepared search |
+    |---|---|---|
+    | request to answer | 10,438 ms | 3,999 ms |
+    | waited for the search | 2,277 ms (of 2,554; begun before Enter) | 3,011 ms |
+    | model | 8,161 ms | 988 ms |
+    | of that, to its first token | 7,673 ms | 568 ms |
+    | tokens read / written | 5,189 / 81 | 5,190 / 76 |
+
+    - The second question has one extra space, so that no kept search or cached reply is used.
+      That is its one extra token.
+    - The wait for the search was 0.73 s shorter: 0.28 s of the search ran before the request, and
+      the search itself took 0.45 s less, probably because the question's preview had already done
+      its first stage (D80). Both searches gave the same 12 chunks in the same order with the same
+      scores.
+    - The recorded answer still took longer in total, because its first token took 7.7 s. That
+      clock starts before the app imports the `openai` package, creates its client and opens the
+      connection, which it does at the first model call; the warm-up (D78) does not. So the 7.7 s
+      are the app's own start and the provider's time together, and the run does not tell them
+      apart. On the laptop, importing the package and creating the client take about 3 s.
+    - Every first answer that was timed after a server start was slow on the model's side: 4.5 and
+      4.6 s in Session D's second and third runs, 4.7 s in this session's second run, 8.2 s here.
+      The one answer that was not the first took 1.0 s.
+    - The client could be loaded during the warm-up, which needs no API call. D84 does that.
+  - **The GIF.** 20 frames per second at 1440 px came to 8.78 MB, over the 8 MB limit. 15 frames
+    per second came to 7.50 MB, and the recorder used that one.
+  - **Preview latency on the real index**: client p50 365 ms, p95 471 ms, max 522 ms over 300
+    previews, one at a time (the typed prefixes of the goldset's first 15 questions and most of the
+    16th's); server p50 360 ms, p95 465 ms. In the recording, while the browser
+    and the recorder shared the machine, the 16 previews took 543 to 789 ms on the server.
+  - **Correction to D80.** It said the second run's answer read 2,419 tokens and wrote 84. Those
+    are the counts of Session D's calls of 2026-12-20. The ledger has 5,189 and 104 for the second
+    run, as many tokens read as in this one.
+  - **The second run's recording** (`8d8a6e7`, 2026-12-22, $0.0008) showed the page before its
+    redesign and never reached main.
+  - **Replaced** by the fourth run's recording (D85) before it reached main. Its record is kept,
+    unchanged from the session's output, as `results/demo/demo_record_run3.json`.
+
 - **D84 (the warm-up also loads the answer model's client; 2026-12-22)**
-  - **Why.** In the third run of Session R (D83, whose record comes with the README animation) the
-    recorded answer took 10.4 s, and the same question asked again 4.0 s. The wait for the model's
-    first token was 7.1 s longer (7.7 against 0.6 s). That is more than the whole difference,
-    because the recorded answer waited 0.7 s less for its search. The 7.7 s hold what the app does
-    at its first model call after a start, importing the `openai` package and creating its client,
-    and the provider's own time. The run did not tell them apart.
+  - **Why.** In the third run of Session R (D83) the recorded answer took 10.4 s, and the same
+    question asked again 4.0 s. The wait for the model's first token was 7.1 s longer (7.7 against
+    0.6 s). That is more than the whole difference, because the recorded answer waited 0.7 s less
+    for its search. The 7.7 s hold what the app does at its first model call after a start,
+    importing the `openai` package and creating its client, and the provider's own time. The run did
+    not tell them apart.
   - **What.** With `DOCRAG_WARM_UP=1` the service now loads that client after the warm-up retrieval
     and before it reports ready, with everything a streamed answer imports. Nothing is sent to the
     provider. If the load fails, a missing key included, the service starts anyway; the first
@@ -1573,6 +1623,265 @@ Profile name: `cpu_api` (see `results/env.json`).
   - **Unchanged.** The evaluation's client has the same settings as before, and the prompts,
     models, `serve.yaml`, run ids and results are the same. So is the recorder's pause of one
     second.
+
+- **D85 (the README animation, from Session R's fourth run; 2026-12-22)**
+  - **The run.** Started from the editor at `a9e5340`, queued for a GPU from 13:30 UTC, then
+    0.88 h on 2 x Tesla T4: index 5.9 min, thumbnails 5.8 min, `demo-record` 5.0 min. It spent
+    $0.0016 for two answers. The spend is now $5.1361 of $19 (Google $1.0014, Mistral $4.1347).
+  - **The recording** (18.8 s) typed goldset c0216 without a stop, in 11.0 s, and pressed Enter one
+    second later. It shows 16 previews. For the whole question the best match was again MSFT_2023
+    page 87, the same table two years earlier. The server had warmed up (85.5 s for the retrieval,
+    3.3 s for the client) and then answered the timed previews before the page was opened.
+  - **The answer** is "$50,567 million", which matches the goldset, with one citation,
+    `MSFT_2025:p78:table1`, a gold element, and none ungrounded. The cited box was drawn.
+  - **The times.** From the page, Enter to the first text was 2.75 s and to the answer 3.15 s. From
+    the app, next to the third run's recording (D83):
+
+    | | recorded | asked again, no prepared search | recorded in the third run |
+    |---|---|---|---|
+    | request to answer | 3,134 ms | 3,791 ms | 10,438 ms |
+    | waited for the search | 2,002 ms (of 2,510; begun before Enter) | 2,974 ms | 2,277 ms (of 2,554; begun before Enter) |
+    | model | 1,132 ms | 817 ms | 8,161 ms |
+    | of that, to its first token | 714 ms | 417 ms | 7,673 ms |
+    | ... loading the client | 0 ms | 0 ms | included, not told apart |
+    | ... opening the connection | 98 ms | 56 ms | included, not told apart |
+    | ... the provider | 616 ms | 361 ms | included, not told apart |
+    | tokens read / written | 5,189 / 76 | 5,190 / 76 | 5,189 / 81 |
+
+    - The client's 3.3 s in the warm-up are the number D84 left open.
+    - The recorded answer was again the server's first model call, and its model part took 1.1 s.
+      The four timed first answers before it, on servers that had not loaded the client, took
+      4.5, 4.6, 4.7 and 8.2 s there (D83).
+    - The recorded answer took 7.3 s less than the third run's, 7.0 s of it in the wait for the
+      model's first token. If the client took as long to load then, that explains 3.3 s. The other
+      3.7 s are probably mostly the provider's, whose reply time varies and is not in this project's
+      control. Another recording could be slower.
+    - The wait for the search was 0.97 s shorter than for the second answer: 0.51 s of the search
+      ran before the request, and the search itself took 0.46 s less, probably for the reason in
+      D83. Both searches gave the same 12 chunks in the same order with the same scores, and so did
+      the third run's.
+  - **The choice.** This recording is in the README, not the third run's. The answer, the citation
+    and the passages are the same in both. This one shows the app as it is on main and answers
+    sooner. It also fits the 8 MB limit at 20 frames per second (7.09 MB at 1440 px), where the
+    third run's needed 15. The README names the slower time too.
+  - **Preview latency on the real index**: client p50 374 ms, p95 472 ms, max 911 ms over 300
+    previews, one at a time (the same texts as in D83); server p50 367 ms, p95 466 ms. In the
+    recording, while the browser and the recorder shared the machine, the 16 previews took 0.34 to
+    0.91 s on the server.
+  - **In the README.** The animation is at the top, with what it shows and how long it took. "The
+    demo page" has the still of its last view and both answers' times. Session D's screenshot of
+    the old page stays in `results/demo/`.
+  - **Committed** unchanged from the session's output: `demo.gif`, `demo_answered.png`,
+    `demo_record.json` and `preview_latency.{json,md}`. They are live answers, not results. The run
+    hash, `69f1d41182b637c2`, is the top_k_12 run's.
+
+- **D86 (accuracy corrections in the README and docs, wording only; 2026-12-22)**
+  - **Why.** Before the animation is merged, the README was read once more the way a sceptical
+    reader would. Some statements said too little, and others were no longer true. No run, result,
+    table, run id or label changes, the `v1.0-results` tag stays where it is, and nothing was spent.
+  - **What the pre-screen was.** The texts called it "a pre-screen" or "a tool" (D53). It was an AI
+    model, Claude Opus 5.5, both for the goldset's candidates and for the judge-validation sample.
+    It suggested each decision with evidence; the author made every final decision. The questions
+    were drafted by Gemini Flash-Lite, which also judges the string answers. The README,
+    METHODOLOGY, the datasheet, results/README and FINDINGS now name them.
+  - **What the author decided on the goldset**, counted from `review_progress.json` and
+    `prescreen.jsonl`: 182 of the 304 candidates reviewed, 79 accepted, 71 edited, 32 rejected. The
+    suggestion was on screen for 180 of these decisions, and 178 of them match it. 70 of the 150
+    questions carry an edit that the pre-screen proposed. METHODOLOGY had said that the goldset
+    "carries nothing from the pre-screen", which was wrong.
+  - **The README's summary** no longer counts the judge's agreement among its headline results. It
+    is in the section "Headline results", with its kept-50-of-50 line. Next to pipeline C's 76.0%,
+    the summary now says that pipeline A with 12 passages scores the same 76.0% and is what the app
+    serves, and that C's gain over A with 5 passages is not significant after correction (Holm p
+    0.535).
+  - **Limitations added.** The same model drafted the questions and judges the string answers. Every
+    question names its company and fiscal year, which makes retrieval easier than for open
+    questions, and accuracy without that prefix was not measured. There is no held-out set.
+  - **Corrected.**
+    - The hardware. The official runs used 2 x Tesla T4 on Kaggle, not the laptop's CPU. Every run
+      record says `env_profile: cpu_api`, because the harness copies that label from the committed
+      `results/env.json`. The records stay as they are; the README and results/README explain it.
+    - The models. ColQwen2.5 is in the model table, and the model ids are no longer called
+      unverified: `docrag check-models` passed for all four on 2026-12-10 (D40).
+    - Finished work that was described as planned: the re-parse, the session times in
+      docs/KAGGLE.md, and the open [TBD] entries in METHODOLOGY and the datasheet.
+    - "Free tier", where both providers billed every call, and the datasheet's corpus numbers, which
+      were those of the first parse (now `29c5c8b1ecc18fe4`).
+    - D83 and D85 counted three timed first answers. There were four: 4.5, 4.6, 4.7 and 8.2 s.
+    - Descriptions in METHODOLOGY and the datasheet that did not fit the code or the data: how the
+      numeric check works, which pages and figures are left out, what the run hash ignores, which
+      tables are split by category, what each seed drives, and the commands to reproduce.
+    - `.env.example` suggested trying Mistral's free mode first. It has no API access.
+  - **Left as they are.** The labels and their recorded times (D67), and the generated plans
+    `quota_plan.md` and `index_plan.md`, which keep the wording of the day they were made.
+- **D87 (two known scoring errors are disclosed; the official results keep them; 2026-12-22)**
+  - **Completed by D89.** The check described here missed two more errors. With the one in the
+    numeric check corrected too, one outcome changes, and D89's table replaces the one below.
+  - **How they were found.** While the documents were corrected (D86), the stored answers were
+    compared with the goldset: the 8 unanswerable questions, and the 33 other questions where at
+    least 10 runs share an answer that was counted wrong. For those 33 the gold value was looked up
+    again on its page or chart, and all 33 labels are right. The other 109 labels were not looked up
+    again.
+  - **The gold label of c0255 is wrong.** The question asks for AbbVie's common shares outstanding
+    at the end of fiscal 2023 and is labelled unanswerable. The filing gives them: 1,766 million in
+    the statement of equity (page 61), and 1,823,046,087 issued less 57,105,354 in treasury on the
+    balance sheet (page 60). It is the one goldset question that the pre-screen had suggested
+    rejecting, with this evidence; the author accepted it. 23 of the 26 runs answered with a number
+    within 0.2% of the filing's and were counted wrong. The 3 that refused (pipeline_B,
+    reranker_off, retrieval_sparse) were counted right.
+  - **The numeric check misses some right answers.** `numeric_match` compares the last number in an
+    answer, and the only units it converts are thousands, millions, billions and trillions.
+    - Eight of generator_alt's longer answers state the right value and then another number, for
+      example "1,791 restaurants (from 40,031 in 2021 to 41,822 in 2023)". All eight were counted
+      wrong. With them its accuracy would be 103 of 150 (68.7%). No other run has such an answer.
+    - c0141's gold answer is 2.0 percentage points, as the chart prints it. The filing's text says
+      "200 basis points", and so did 23 other runs. They were counted wrong.
+    - The opposite did not happen: in all 1,518 numeric answers counted right, the first number is
+      right too.
+  - **What correcting them would change**, computed from the stored answers, with no file changed
+    and no model called (c0255 as 1,766 million at the default tolerance of 1%):
+
+    | run | official | corrected |
+    |---|---|---|
+    | naive_baseline | 82 of 150 (54.7%) | 84 (56.0%) |
+    | base (pipeline A) | 100 (66.7%) | 102 (68.0%) |
+    | pipeline_B | 87 (58.0%) | 87 (58.0%) |
+    | vision_colqwen | 114 (76.0%) | 116 (77.3%) |
+    | pipeline_C | 114 (76.0%) | 116 (77.3%) |
+    | top_k_12 | 114 (76.0%) | 116 (77.3%) |
+    | generator_alt | 95 (63.3%) | 104 (69.3%) |
+
+    - Every other run gains 0, 1 or 2 questions. generator_alt's difference from base goes from
+      -0.033 (10 / 15, raw p 0.424) to +0.013 (11 / 9, raw p 0.824).
+    - No accuracy comparison becomes significant or stops being significant. Pipeline C against the
+      naive baseline stays at Holm p < 0.001, A against it at 0.055, C against A goes from 0.535 to
+      0.510, top_k_12 against A stays at 0.064, and ColQwen2.5 against ColSmol stays at p < 0.001.
+    - top_k_12 is close to the threshold, and one question can tip it. If c0255's answers had to
+      match the filing within 0.05% instead of 1%, its Holm p would be 0.037.
+  - **Decision.** The results are frozen at `v1.0-results` (D75), so the goldset, the database and
+    every table stay as they are. The README, METHODOLOGY (section 5), FINDINGS and results/README
+    say what is wrong and what it would change, and the datasheet names the wrong label. The scores
+    could be corrected from the stored answers without a model call, but that would be a new version
+    of the results.
+- **D88 (the README checked statement by statement against code and data; 2026-12-22)**
+  - **Why.** Before the merge, each statement in the README was checked once more against the code,
+    the configs and the stored answers. Only wording changes: no run, result, table, label or run
+    id.
+  - **Pipeline B's answerer reads text too.** Each retrieved page goes to it as an image together
+    with the page's PDF text (`Retriever.text_of`, `Answerer.build_context`). The README and
+    FINDINGS had said "as images".
+  - **How deep each pipeline looks.** pipeline_B and vision_colqwen retrieve 3 pages per question
+    (`vision.top_k_pages`), while the naive baseline, base and pipeline C retrieve 5 passages. The
+    two runs' page recall@5 is therefore their recall@3. No text had said so. Over the first 3
+    results of each run, from the run files (142 answerable questions, paired permutation test):
+
+    | run | page recall@5 | over the first 3 | against base | against naive |
+    |---|---|---|---|---|
+    | naive_baseline | 0.503 | 0.426 | -0.250 (p < 0.001) | |
+    | base (pipeline A) | 0.739 | 0.676 | | +0.250 (p < 0.001) |
+    | pipeline_B | 0.482 | 0.482 | -0.194 (p < 0.001) | +0.056 (p 0.30) |
+    | vision_colqwen | 0.736 | 0.736 | +0.060 (p 0.20) | |
+    | pipeline_C | 0.764 | 0.701 | +0.025 (p 0.48) | +0.275 (p < 0.001) |
+
+    vision_colqwen against pipeline_B is the same at both depths (+0.254, p < 0.001). No comparison
+    changes its outcome.
+  - **"12 chunks" is a maximum.** The answerer's context is limited to 6,000 tokens
+    (`generation.max_context_tokens`), and chunks that do not fit are left out. All 12 of
+    top_k_12's fit for 83 of the 150 questions (10.3 on average), all 8 of top_k_8's for 122 and
+    all 5 of base's for 141.
+  - **Corrected.**
+    - The charts with printed values hold 37% of the values that the VLM read (880 of 2,404), not
+      45%.
+    - The numeric check accepts a factor of a thousand to a trillion (a missing "million") and
+      converts no other unit. Three texts had said that it converts none.
+    - Two results hold for pipeline A's arms only: the list of the largest accuracy differences, and
+      dense-only retrieval as the one factor with a significant page recall@5 change.
+    - The runs repeated in two sessions: 1,115 of the 1,350 answers were identical, and the judge
+      had scored 360 of those in both. The texts gave 360 as the number of identical answers. Up to
+      six verdicts per run changed; it is the accuracy that moved by at most one question.
+    - The page files were compared with Qdrant on two filings, and the peak memory is known for run
+      4's 15 runs only.
+    - NVDA_2025 holds the largest single axis-read error, not "the largest errors": 26 of the 44
+      above 2% are in Johnson & Johnson's ten-year graph (JNJ_2023).
+    - The axis-read errors are a small share of the chart's highest value, not a near-constant one:
+      the charts' means run from 0.03% to 0.98%.
+    - The 34 chart labels were made by confirming or correcting the VLM's rows against the image
+      (METHODOLOGY section 7), and every row was confirmed. FINDINGS had called them "the human
+      table".
+    - FINDINGS' third heading counted "reading charts into tables" among the largest effects. The
+      +0.053 comes from adding the VLM's summaries to the tables that base already has.
+    - Two differences that are only not significant were called "the same" and "within noise":
+      pipeline C's page recall@5 against base's, and page recall@5 without the reranker (raw p
+      0.045).
+    - The no-answer rule (D60) was set after run 2 had stopped on such answers, before the official
+      runs, not before the sweep.
+    - For 15 of the 38 chart-reading questions the same page also prints the values in a table.
+    - Commands and settings: what `docrag report` rebuilds, which sessions start with `--run`, that
+      `docrag serve` needs all 60 filings indexed, that the evaluation refuses `base_paid.yaml`, how
+      the two spend caps were set, and the three API settings that `.env.example` left out. All
+      indexes of the sweep take about 11 GB, not 8. Nothing reads `DOCRAG_API_CONCURRENCY`, and
+      `HF_TOKEN` in `.env` reaches the Hugging Face libraries only through Docker Compose.
+    - METHODOLOGY: Docling reads the PDF itself, and the 200 DPI renders serve the figure crops and
+      page images. Round 2's candidates go to a file of their own, and `judge-validate --draw` is
+      refused in a clone, because the sample is frozen.
+    - Three comments in the code said, as METHODOLOGY had (D86), that the goldset carries nothing
+      from the pre-screen.
+- **D89 (two more scoring errors, one of which would change an outcome; the official results keep
+  them; 2026-12-23)**
+  - **Why D87 missed them.** It had looked at wrong answers that at least 10 runs share, and had
+    compared the numbers in an answer together with their sign. An error in only a few runs, or a
+    question to which the runs gave many different answers, escaped it. This time every numeric
+    answer counted wrong was searched for the gold value in any sign and scale, and the text of all
+    150 questions was compared with its draft and with the pre-screen's proposed edit. There are no
+    further cases of either kind.
+  - **The numeric check reads an amount in parentheses as negative.** `parse_numbers` follows the
+    convention of financial statements, so "$(239) million" becomes -239 million and does not match
+    239. Two of D87's eight answers of generator_alt (c0139, c0140) repeat the right amount in
+    parentheses and failed for this reason. Eleven more right answers in ten runs were counted
+    wrong:
+    - c0028 (gold $547 million): pipeline_C, reranker_off, table_repr_linearized and
+      table_repr_markdown;
+    - c0068 (gold 146): generator_alt and pipeline_C;
+    - c0139 (gold 239): base, chart_vlm_table_summary, chunking_fixed and qt_multi_query;
+    - c0140 (gold 43929): qt_rewrite.
+  - **c0198 lost its question text.** It reads only "In Cisco's fiscal 2025 Form 10-K: p". It was
+    drafted as "What is the approximate number of employees located in the United States as of July
+    26, 2025?", and the pre-screen proposed a corrected answer, 40,773 instead of 40,686. The review
+    stored that answer, and a single "p" as the question: probably the key that takes a proposed
+    edit, typed at the prompt for the question. No run found the page, and all 26 were counted
+    wrong.
+  - **What correcting them would change**, together with D87's errors, computed from the stored
+    answers, with no file changed and no model called. c0198 stays counted wrong here, because no
+    run was asked the real question:
+
+    | run | official | corrected |
+    |---|---|---|
+    | naive_baseline | 82 of 150 (54.7%) | 84 (56.0%) |
+    | base (pipeline A) | 100 (66.7%) | 103 (68.7%) |
+    | pipeline_B | 87 (58.0%) | 87 (58.0%) |
+    | vision_colqwen | 114 (76.0%) | 116 (77.3%) |
+    | pipeline_C | 114 (76.0%) | 118 (78.7%) |
+    | top_k_12 | 114 (76.0%) | 116 (77.3%) |
+    | generator_alt | 95 (63.3%) | 105 (70.0%) |
+
+    - generator_alt gains 10 questions, pipeline_C 4, base and five other runs 3, the rest 0 to 2.
+    - **Pipeline A's accuracy gain over the naive baseline would be significant**: 40 wins / 21
+      losses instead of 39 / 21, raw p 0.020 instead of 0.027, Holm p 0.041 instead of 0.055. A
+      single answer decides that, base's "$(239) million" on c0139.
+    - No other comparison changes its outcome. Pipeline C against the naive baseline stays at Holm
+      p < 0.001 and ColQwen2.5 against ColSmol at p < 0.001. C against A goes from Holm p 0.535 to
+      0.311, top_k_12 against A from 0.064 to 0.111, and no arm differs significantly from base.
+      generator_alt's difference from base is +0.013 (10 / 8, raw p 0.815).
+    - The outcomes are the same whether c0255 is scored with a tolerance of 1%, 0.05% or 0.001%.
+      D87's 0.037 for top_k_12 at 0.05% becomes 0.064 once the parentheses are corrected.
+    - Without c0198 every accuracy would be 0.4 to 0.5 points higher, and no accuracy comparison
+      would change. Repaired and answered again, it could tip pipeline A against the naive baseline
+      back: if only the naive baseline got it right, 40 / 22 would give Holm p 0.060.
+  - **Decision.** As in D87, the results stay frozen at `v1.0-results`, and the goldset, the
+    database, the tables and the scoring code stay as they are. The README, METHODOLOGY (section 5),
+    FINDINGS and results/README say what is wrong and what it would change; the datasheet names the
+    wrong label and the broken question. Corrected scores would be a new version of the results. The
+    label and the numeric check need no model call for that; c0198 needs new answers from every run.
 
 ## Phase log
 

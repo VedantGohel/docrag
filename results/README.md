@@ -1,8 +1,16 @@
 # Results: provenance
 
 These are the official results of the ablation sweep: 26 runs on the 150 verified goldset
-questions (layout v3, `29c5c8b1ecc18fe4`), produced in two Kaggle sessions. The two-session
-setup and the page-index change between them are described in PROGRESS.md D62 and D63.
+questions (layout v3, `29c5c8b1ecc18fe4`), produced in two Kaggle sessions on 2 x Tesla T4. The
+two-session setup and the page-index change between them are described in PROGRESS.md D62 and D63.
+
+The questions were drafted by an LLM (Gemini Flash-Lite) and pre-screened by an AI model (Claude
+Opus 5.5), which suggested each decision with evidence; the author made every final decision
+([METHODOLOGY section 3](../docs/METHODOLOGY.md#3-evaluation-set-construction)).
+
+`runs.duckdb` and the run files give `env_profile: cpu_api` for every run. That is the development
+laptop's profile, which the harness copies from the committed `env.json`. It is not the machine
+the runs used.
 
 ## Where each run comes from
 
@@ -14,10 +22,11 @@ setup and the page-index change between them are described in PROGRESS.md D62 an
 Each run's commit is recorded in `runs.git_commit` and in its run file (`runs/<run id>_<name>.json`).
 The run IDs did not change between the two commits; `tests/test_run_ids.py` pins all 26.
 
-Between `e61a6a7` and `0ead624`, only the page indexes changed. The two page-index arms store
-their page vectors as float32 page files, and search them with exact in-process MaxSim instead
-of embedded Qdrant. They also run each page-index arm in its own process. The text indexes,
-retrieval, generation, judging and scoring code are the same.
+Between `e61a6a7` and `0ead624`, only the page indexes changed. There are two, ColSmol-256M's
+(pipeline_B and pipeline_C) and ColQwen2.5's (vision_colqwen). They are now stored as float32 page
+files and searched with exact in-process MaxSim instead of embedded Qdrant, and each of these three
+runs has its own process. The text indexes, retrieval, generation, judging and scoring code are the
+same.
 
 ## Checks before run 4's first API call (`parity/`)
 
@@ -39,15 +48,32 @@ retrieval, generation, judging and scoring code are the same.
 
 `reproducibility_run2_vs_run3.md` compares the runs that sessions 2 and 3 both finished.
 Retrieval was identical, and the judge changed 0 verdicts on 360 identical answers. The Mistral
-answerer is not deterministic at temperature 0: about ±1 question per run.
+answerer is not deterministic at temperature 0: up to six verdicts per run changed, and a run's
+accuracy moved by at most one question.
 
-Run-4-vs-base comparisons therefore carry cross-session answerer noise of about ±1 question.
+Run-4-vs-base comparisons therefore carry this cross-session answerer noise.
 
 ## Notes for reading the tables
 
 - **generator_alt.** It has 2 no-answers: Mistral Large 4 used its whole output budget, 5,120
-  tokens, with stop_reason `length`. Under the rule set before the sweep (D60), a no-answer is
-  scored incorrect and counted. Its accuracy, 0.633, includes them.
+  tokens, with stop_reason `length`. Under the rule set before the official runs (D60), a no-answer
+  is scored incorrect and counted. Its accuracy, 0.633, includes them. It is also too low because
+  the numeric check counted nine of its right answers as wrong (next point).
+- **Known scoring errors** (found after the results were frozen; METHODOLOGY section 5, PROGRESS.md
+  D87, D89). The tables, the database and the goldset keep them.
+  - The gold label of c0255 is wrong: the question is labelled unanswerable, but the filing gives
+    the answer. 23 runs that gave it were counted wrong, and 3 that refused were counted right.
+  - c0198 lost its question text in the review and reads only "In Cisco's fiscal 2025 Form 10-K: p".
+    All 26 runs were counted wrong on it.
+  - The numeric check reads only the last number of an answer. It accepts a missing "million" or the
+    like, but converts no other unit, and it reads an amount in parentheses as negative. It counted
+    as wrong eight right answers of generator_alt that go on to another number or repeat the amount
+    in parentheses, "200 basis points" for 2.0 percentage points (c0141) in 23 other runs, and 11
+    more answers in 10 runs (one of them generator_alt's) such as "$(239) million" for 239.
+  - With the label and the numeric check corrected, generator_alt gains 10 of the 150 questions
+    (0.700), pipeline_C 4 (0.787) and every other run between 0 and 3. One accuracy comparison
+    changes its outcome: base's gain over naive_baseline becomes significant (Holm p 0.041 instead
+    of 0.055). A single answer decides that.
 - **naive_baseline.** Its element-level metrics (element recall, nDCG, MRR) are not comparable:
   only 6 of 185 gold element IDs can match its chunks. Compare it on page recall and accuracy.
 - **Page-retrieving runs** (pipeline_B, vision_colqwen, and the page part of pipeline_C). A
@@ -109,6 +135,14 @@ Run-4-vs-base comparisons therefore carry cross-session answerer noise of about 
 - **The demo screenshot.** Run 4 did not take it (step 5 was not run). Session D took it
   separately (D66), at commit `d110f2b`: `demo/demo.png`, with its question, answer and run in
   `demo/demo.json`. It is one live answer, not a result.
+  It shows the demo page before its redesign (D81).
+- **The demo animation.** Session R recorded it (D85), at commit `a9e5340`: `demo/demo.gif`, with
+  its last view in `demo/demo_answered.png`, its previews, times, answer and run in
+  `demo/demo_record.json`, and the search preview's latency on the real index in
+  `demo/preview_latency.md` (300 previews). The record also has the times of a second, unrecorded
+  answer to the same question. `demo/demo_record_run3.json` is the record of the earlier, slower
+  recording it replaced (D83, commit `a67f225`). Like the screenshot, these are live answers, not
+  results.
 
 ## Citation re-measure (Session D)
 
@@ -127,15 +161,15 @@ from the official ones and replace none of them.
 - **Both checks on the same answers.** "exact" is the sweep's string comparison and "fixed" the
   check since D69. The tags the model copied (`element_id=...`) explain nearly all of the gap.
 - **What stays ungrounded.** 13 citations under the fixed check (4, 5, 0 and 4).
-  - 11 are not element ids: 10 end in `:table_summary`, an id form the model made up (the
-    context shows a table's summary under the table's own element id), and 1 names a page
+  - 11 are not element ids: 10 end in `:table_summary`, an id form the model made up (a table
+    found through its summary is shown under its own element id), and 1 names a page
     (`KO_2025:page:136`). These are the table's "no id" column.
   - 2, both top_k_12's, name real elements that were not in the context it was shown.
 - **The cited strings are kept.** `tables/citation_remeasure_<arm>_answers.jsonl` has each
   answer with its citations as the model wrote them, the form of each, and both checks.
 - **Not the sweep's text.** 118, 131, 114 and 122 of 150 answers have the sweep's text.
 - **Cost.** The spend ledger (`docrag spend`) billed $0.4521 for the whole session, the demo
-  included, which brings the project to $5.1320 (Google $1.0014, Mistral $4.1306).
+  included, which brought the project to $5.1320 at that point (Google $1.0014, Mistral $4.1306).
   - The "$" column and "Spent $0.4619" in `citation_remeasure.md` are the re-measure's cap
     accounting, not metered spend. They count 11 answers that the session replayed from its own
     content cache at their original cost: 10 identical prompts in two arms, and c0216, which the
@@ -143,13 +177,15 @@ from the official ones and replace none of them.
   - The ledger plus those 11 equals the cap accounting plus the demo, to the micro-dollar, so
     none of the answers came from the sweep's cache.
 
-## Judge validation (from the owner's labels)
+## Judge validation (from the author's labels)
 
 `tables/judge_validation.md` and `.json` compare the author's labels with the LLM judge's
 verdicts. They use 50 judged string answers sampled from every official run (METHODOLOGY
 section 6, PROGRESS.md D64).
 
 - Raw agreement: 98.0% (49/50; Wilson 95% CI 89.5% to 99.6%). Cohen's kappa: 0.959.
+- The pre-screen was an AI model (Claude Opus 5.5). It suggested a label for each item, with
+  evidence; the author typed every label.
 - Pre-screen suggestions: the author kept 50 and changed 0 of 50 (0.0% changed).
 - Scope: the judge scored 1,212 of the 3,900 answers (31%, `tables/scoring_scope.md`). The
   agreement applies to those answers only.
@@ -163,8 +199,9 @@ The files in `data/judge_validation/`:
 - `sample.jsonl`: the frozen sample. It was drawn once, at 2026-12-20 12:52:59 UTC, with seed
   42, from the 26 runs, and it is read-only. `sample.manifest.json` records its SHA-256
   (`cb3826c7…`) and the results database it was drawn from.
-- `prescreen.jsonl`: one suggested label per item. It was made from the frozen sample only
-  (each record names the sample's SHA-256), never from the judge's verdict.
+- `prescreen.jsonl`: Claude's suggested label for each item, with reasons and evidence. It was made
+  from the frozen sample only (each record names the sample's SHA-256), never from the judge's
+  verdict.
 - `labels.json`: the author's 50 labels. They were typed in `docrag judge-validate --assist`,
   which shows no verdict and no run name.
 
@@ -177,9 +214,9 @@ Line endings: `sample.jsonl` and `prescreen.jsonl` are stored byte for byte, so 
 SHA-256 still matches. `labels.json` and `sample.manifest.json` were written with CRLF on
 Windows; git stores them with LF.
 
-## Chart-reading tables (from the owner's chart labels)
+## Chart-reading tables (from the author's chart labels)
 
-The chart-reading tables come from the owner's hand labels, made on the laptop on 2026-12-11.
+The chart-reading tables come from the author's hand labels, made on the laptop on 2026-12-11.
 - `docrag chart-label` wrote `tables/chart_hallucination.md`, `.csv` and `.json`, and
   `figures/chart_hallucination_by_type.png` and `.svg`. They cover 34 hand-labelled charts read
   from printed labels, at 2% relative tolerance.

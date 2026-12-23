@@ -980,7 +980,7 @@ def demo_screenshot(
     ] = False,
 ) -> None:
     """Serve the demo, ask one question in headless Chromium and save a screenshot of the
-    answer with its cited region (results/demo/demo.png, for the README). One generator call."""
+    answer with its cited region (results/demo/demo.png). One generator call."""
     from docrag.demo_shot import DEFAULT_QUESTION, capture, install_browser
     from docrag.offload.common import write_json
 

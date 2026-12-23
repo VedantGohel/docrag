@@ -144,7 +144,7 @@ def numeric_match(
     ``tolerance`` is relative (``|p-g| <= tol*|g|``); an absolute floor of ``tol`` handles gold==0.
     Returns ``None`` when the gold value cannot be parsed (question is malformed).
     Scale mismatches (e.g. gold ``383.3`` in billions vs predicted ``383,300,000,000``) are
-    accepted when the values differ by an exact factor of 1e3/1e6/1e9.
+    accepted when the values differ by an exact factor of 1e3/1e6/1e9/1e12.
     """
     gold_nums = parse_numbers(gold)
     if not gold_nums:

@@ -234,7 +234,8 @@ sessions:
       - [index]                    # base's text index only, from the cache; no API key
       - [thumbs]                   # every page's thumbnail for the preview's cards; no API key
       # goldset c0216 (D69), the screenshot's question, typed at a steady speed; the preview is
-      # timed first on the goldset's first 20 questions as typed (300 requests, no model call)
+      # timed first on what is typed on the way to the goldset's first questions (300 requests,
+      # which reach the 16th; no model call)
       - [demo-record, --install, --question, "In Microsoft's fiscal 2025 Form 10-K: What is the total unearned revenue for the Productivity and Business Processes segment as of June 30, 2025?", --latency-goldset, data/eval/goldset.jsonl, --latency-n, "300", --unprepared]
     summary_files: [summary.json, summary.md, ledgers.json, results/demo/demo.gif, results/demo/demo_answered.png, results/demo/demo_record.json, results/demo/preview_latency.json, results/demo/preview_latency.md]
     expected_hours: 0.8
